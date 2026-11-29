@@ -3,7 +3,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { query, tx, type Db } from '@/lib/db';
 import { HttpError } from '@/lib/http/errors';
 import type { InviteKind, InviteRow, MintInvite, RevokeInvitesBy, Session } from '@/lib/types';
-import { joinGroup } from './wishlistSeam';
+import { joinGroup } from './seams';
 
 const MAX_TTL_DAYS = 14;
 

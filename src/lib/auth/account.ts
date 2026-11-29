@@ -6,13 +6,13 @@ import { query, tx, type Db } from '@/lib/db';
 import { HttpError } from '@/lib/http/errors';
 import type { Me, Session } from '@/lib/types';
 import { revokeInvitesBy } from './invites';
-import { clearFailures, enforceThrottle, recordFailure, unlockUser } from './lockout';
+import { clearFailures, reserveAttempt, unlockUser } from './lockout';
 import { hashPassword } from './password';
 import { createSession, revokeAllSessions } from './session';
 import { emailFingerprint } from './signup';
 import { verifyCredentials } from './stepup';
 import { confirmEnrollment, newRecoveryCodes, startEnrollment } from './totp';
-import { leaveAllGroups, removeAllItemsForUser } from './wishlistSeam';
+import { deleteSavedSearchesForUser, leaveAllGroups, removeAllItemsForUser } from './seams';
 
 const RESET_TTL_S = 24 * 3600;
 let zones: Set<string> | null = null;
@@ -59,6 +59,7 @@ export async function deleteAccount(userId: string, ipPrefix: string): Promise<v
     await revokeInvitesBy({ createdBy: userId }, c);
     await removeAllItemsForUser(userId, c);
     await leaveAllGroups(userId, c);
+    await deleteSavedSearchesForUser(userId, c);
     await audit({ action: 'user.delete', actorId: userId, ipPrefix, target: userId, meta: { emailFp: emailFingerprint(u.email)[0] } }, c);
   });
   await unlockUser(userId);
@@ -148,7 +149,7 @@ export async function beginTotp(s: Session, stepUpFresh: boolean): Promise<{ otp
  * @returns Recovery codes (shown once) and the new session cookie.
  */
 export async function finishTotp(userId: string, code: string, ctx: { ipPrefix: string; ua: string | null }): Promise<{ recoveryCodes: string[]; cookie: string }> {
-  await enforceThrottle(userId, ctx.ipPrefix);
+  await reserveAttempt(userId, ctx.ipPrefix, { userId });
   const out = await tx(async (c) => {
     const recoveryCodes = await confirmEnrollment(userId, code, c);
     if (!recoveryCodes) return null;
@@ -157,7 +158,6 @@ export async function finishTotp(userId: string, code: string, ctx: { ipPrefix: 
     return { recoveryCodes, cookie: (await createSession(userId, { ipPrefix: ctx.ipPrefix, ua: ctx.ua }, c)).cookie };
   });
   if (!out) {
-    await recordFailure(userId, ctx.ipPrefix, { userId });
     throw new HttpError('bad_request', 400, 'invalid code');
   }
   await clearFailures(userId, ctx.ipPrefix);

@@ -2,7 +2,7 @@ import 'server-only';
 import { audit } from '@/lib/audit/audit';
 import { query, tx } from '@/lib/db';
 import { HttpError } from '@/lib/http/errors';
-import { clearFailures, enforceThrottle, recordFailure, throttleSubject } from './lockout';
+import { clearFailures, reserveAttempt, throttleSubject } from './lockout';
 import { verifyDecoy, verifyPassword } from './password';
 import { rotateSession } from './session';
 import { needsSetup } from './setup';
@@ -14,10 +14,10 @@ const invalid = () => new HttpError('unauthenticated', 401, 'invalid email or pa
 
 /**
  * POST /api/auth/login (`code`) and /api/auth/recovery (`recoveryCode`). Order (H3): setup gate →
- * lockout → one scrypt verify (decoy for unknown/inactive accounts) → second factor. Every failure
- * counts (H3b). Admins without TOTP get a `totp_pending` session (enrollment only).
+ * attempt reservation (lockout/delay, P8-1) → one scrypt verify (decoy for unknown/inactive accounts) →
+ * second factor. Every attempt counts until a success clears it (H3b). Admins without TOTP get a `totp_pending` session (enrollment only).
  * @returns The rotated session's Set-Cookie value.
- * @throws 404 before setup, 423 `locked`, 401 `unauthenticated` (generic) or 401 `totp_code_required`.
+ * @throws 404 before setup, 423 `locked`, 429 `rate_limited`, 401 `unauthenticated` (generic) or 401 `totp_code_required`.
  */
 export async function login(
   req: Request,
@@ -30,19 +30,16 @@ export async function login(
     [b.email],
   );
   const subject = throttleSubject(u?.id ?? null, b.email);
-  await enforceThrottle(subject, ctx.ipPrefix);
+  await reserveAttempt(subject, ctx.ipPrefix, { userId: u?.id ?? null });
   const live = u && u.status === 'active' && u.password_hash ? u : null;
   const ok = live ? await verifyPassword(b.password, live.password_hash!) : await verifyDecoy(b.password);
-  const fail = async (err: HttpError): Promise<never> => {
-    await recordFailure(subject, ctx.ipPrefix, { userId: u?.id ?? null });
-    throw err;
-  };
-  if (!ok || !live) return fail(invalid());
+  // The reservation already counted this attempt; failures just answer.
+  if (!ok || !live) throw invalid();
   const recovery = b.recoveryCode !== undefined;
   if (recovery) {
-    if (!live.totp_enabled || !(await consumeRecoveryCode(live.id, b.recoveryCode!))) return fail(invalid());
+    if (!live.totp_enabled || !(await consumeRecoveryCode(live.id, b.recoveryCode!))) throw invalid();
   } else if (live.totp_enabled && !(await checkSecondFactor(live, b.code, { allowRecovery: false }))) {
-    return fail(new HttpError('totp_code_required', 401, 'a current authenticator code is required'));
+    throw new HttpError('totp_code_required', 401, 'a current authenticator code is required');
   }
   await clearFailures(subject, ctx.ipPrefix);
   return tx(async (c) => {

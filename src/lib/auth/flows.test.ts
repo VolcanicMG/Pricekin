@@ -149,14 +149,17 @@ describe('login (H3/H3b/H4c)', () => {
     expect((await meGET(get(cookieOf(res)))).status).toBe(200);
   });
 
-  it('locks (account, IP) after 5 fails with 423 before hashing; other IPs still work', async () => {
+  it('locks (account, IP) after 5 fails with 423 before hashing; other prefixes only wait', async () => {
     const u = await mkUser();
     for (let i = 0; i < 5; i++) await loginPOST(rq({ email: u.email, password: 'wrong-password-123' }));
     const locked = await loginPOST(rq({ email: u.email, password: PW }));
     expect(locked.status).toBe(423);
     expect(locked.headers.get('retry-after')).toBeTruthy();
     ip = '192.0.2.200';
-    expect((await loginPOST(rq({ email: u.email, password: PW }))).status).toBe(200); // ~1 s account delay
+    // Another prefix is never hard-locked, only held off by the account-wide delay (early 429, P8-1).
+    expect((await loginPOST(rq({ email: u.email, password: PW }))).status).toBe(429);
+    await query("update login_throttle set updated_at = now() - interval '1 minute' where key = $1", [`a:${u.id}`]);
+    expect((await loginPOST(rq({ email: u.email, password: PW }))).status).toBe(200);
   });
 
   it('TOTP users: missing/bad code → 401 totp_code_required; codes are single-use; recovery login works once', async () => {
@@ -268,6 +271,35 @@ describe('signup + invites (Access model)', () => {
   });
 });
 
+describe('pending caps (P8-4)', () => {
+  it('group-invite pendings: ≤10 live per inviter, and they count toward the overall 50', async () => {
+    await query("delete from users where status = 'pending'");
+    const owner = await mkUser();
+    const [g] = await query<{ id: string }>("insert into groups (name, created_by) values ('Cap', $1) returning id", [owner.id]);
+    const { token } = await mintInvite({ kind: 'group', groupId: g!.id, createdBy: owner.id, maxUses: 25 });
+    for (let i = 0; i < 10; i++) {
+      __resetRateLimitsForTests();
+      expect(await (await signupPOST(rq({ email: fresh(), displayName: 'K', password: PW, inviteToken: token }))).json()).toEqual({ status: 'pending' });
+    }
+    const over = await signupPOST(rq({ email: fresh(), displayName: 'K', password: PW, inviteToken: token }));
+    expect(over.status).toBe(409);
+    const overBody = await over.json();
+    const [inv] = await query<{ uses: number }>('select uses from invites where group_id = $1', [g!.id]);
+    expect(inv!.uses).toBe(10); // the refused signup consumed nothing
+
+    // 10 group pendings + 40 others = 50 → an approval-mode signup is refused with the same 409.
+    await setMode('approval');
+    await query(
+      `insert into users (email, display_name, password_hash, status) select 'q' || g || '.' || $1 || '@x.test', 'P', 'x', 'pending' from generate_series(1, 40) g`,
+      [Date.now()],
+    );
+    const res = await signupPOST(rq({ email: fresh(), displayName: 'N', password: PW }));
+    expect(res.status).toBe(409);
+    expect(await res.json()).toEqual(overBody); // same answer for both caps
+    await setMode('invite_only');
+  });
+});
+
 describe('/api/me', () => {
   it('GET / PATCH (tz validated) / sessions list + revoke', async () => {
     const u = await mkUser();
@@ -284,7 +316,9 @@ describe('/api/me', () => {
     expect((await sessionDELETE(rq(undefined, c, 'DELETE'), { params: Promise.resolve({ id: 'not-a-uuid' }) })).status).toBe(404);
     expect((await sessionDELETE(rq(undefined, c, 'DELETE'), { params: Promise.resolve({ id: other.id }) })).status).toBe(204);
     expect((await meGET(get(c2))).status).toBe(401);
-    expect((await logoutPOST(rq(undefined, c))).headers.get('set-cookie')).toMatch(/Max-Age=0/);
+    const out = await logoutPOST(rq(undefined, c));
+    expect(out.headers.get('set-cookie')).toMatch(/Max-Age=0/);
+    expect(out.headers.get('clear-site-data')).toBe('"cache", "storage"');
     expect((await meGET(get(c))).status).toBe(401);
   });
 

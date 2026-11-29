@@ -2,7 +2,7 @@ import 'server-only';
 import { audit } from '@/lib/audit/audit';
 import { query, tx } from '@/lib/db';
 import { HttpError } from '@/lib/http/errors';
-import { clearFailures, enforceThrottle, recordFailure } from './lockout';
+import { clearFailures, reserveAttempt } from './lockout';
 import { verifyPassword } from './password';
 import { hashToken, sessionToken } from './session';
 import { checkSecondFactor } from './totp';
@@ -17,7 +17,7 @@ export type CredUser = { id: string; email: string; role: 'admin' | 'member'; pa
  * @throws 423 `locked`, or 403 `step_up_required` on bad credentials.
  */
 export async function verifyCredentials(userId: string, ipPrefix: string, c: { password: string; code?: string }): Promise<CredUser> {
-  await enforceThrottle(userId, ipPrefix);
+  await reserveAttempt(userId, ipPrefix, { userId });
   const [u] = await query<CredUser>(
     "select id, email, role, password_hash, totp_enabled, totp_secret_enc from users where id = $1 and status = 'active'",
     [userId],
@@ -25,7 +25,6 @@ export async function verifyCredentials(userId: string, ipPrefix: string, c: { p
   const ok =
     !!u && (await verifyPassword(c.password, u.password_hash)) && (!u.totp_enabled || (await checkSecondFactor(u, c.code, { allowRecovery: true })));
   if (!ok) {
-    await recordFailure(userId, ipPrefix, { userId });
     throw new HttpError('step_up_required', 403, 'invalid credentials');
   }
   await clearFailures(userId, ipPrefix);
