@@ -1,0 +1,176 @@
+'use client';
+import type { DealStats as Deal, Watch } from '@/lib/types';
+import type { ProductPageV08 as ProductPage } from '../v08';
+import { ApiFailure, money, useApi, when } from '../api';
+import { Note } from '../forms';
+import { Empty, ExtLink, Panel, ProductImage, Status, Trunc, VerdictBadge } from '../ui';
+import { safeHref } from '@/lib/http/safeHref';
+import { PriceChart } from './PriceChart';
+import { WatchEditor } from './WatchEditor';
+
+/** Product detail: deal math (focal), price history, retailers, watch. */
+export function ProductView({ id }: { id: string }) {
+  const { data: p, error, loading } = useApi<ProductPage>(`/api/products/${encodeURIComponent(id)}`);
+  const watches = useApi<Watch[]>('/api/watches');
+
+  if (loading && !p) return <div><p className="dim label" role="status">Loading…</p></div>;
+  if (error instanceof ApiFailure && error.code === 'not_found') return <div><h1>Not found</h1><Empty>This product doesn&apos;t exist or isn&apos;t available to you.</Empty></div>;
+  if (error || !p) return <div><h1>Product</h1><Note error={error} /></div>;
+
+  const watch = watches.data?.find((w) => w.productId === p.id);
+  return (
+    <div className="stack">
+      <header className="row product-head" style={{ alignItems: 'flex-start' }}>
+        <ProductImage imageId={p.imageId} size={72} />
+        <div className="grow">
+          <h1 className="product-title">{p.title}</h1>
+          <p className="mono dim small" style={{ margin: 0 }}>{[p.brand, p.model, p.gtin && `GTIN ${p.gtin}`].filter(Boolean).join(' · ') || '—'}</p>
+        </div>
+      </header>
+      <div className="grid-2">
+        <div className="stack">
+          <DealPanel deal={p.deal} />
+          <PriceChart product={p} />
+        </div>
+        <div className="stack">
+          <Panel title="Watch">
+            {watches.loading && !watches.data ? <p className="dim small">Loading…</p> : watches.error ? <Note error={watches.error} /> : (
+              <WatchEditor key={watch ? `w${watch.targetPriceCents}` : 'none'} productId={p.id} watch={watch} onChange={watches.reload} primary />
+            )}
+          </Panel>
+          <Listings product={p} />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function DealPanel({ deal }: { deal: Deal }) {
+  const cur = deal.currency;
+  const c = deal.current;
+  const off = c && deal.listCents && deal.listCents > c.cents ? Math.round((1 - c.cents / deal.listCents) * 100) : null;
+  return (
+    <Panel title="Deal" focal>
+      <div className="stack">
+        <div className="row-between" style={{ alignItems: 'flex-start' }}>
+          <div className="stack-sm" style={{ gap: 4, minWidth: 0 }}>
+            <span className="mono deal-price">{money(c?.cents, cur)}</span>
+            {c && (
+              <span className="row small" style={{ gap: 10 }}>
+                <Trunc text={c.retailer} className="muted" />
+                <Status label={c.inStock ? 'In stock' : 'Out of stock'} tone={c.inStock ? 'buy' : 'unknown'} />
+              </span>
+            )}
+            {deal.listCents !== null && <span className="mono dim small">list {money(deal.listCents, cur)}{off ? ` · ${off}% off` : ''}</span>}
+          </div>
+          <div className="stack-sm" style={{ alignItems: 'flex-end', gap: 4 }}>
+            <span className="verdict-lg"><VerdictBadge verdict={deal.verdict} /></span>
+            <span className="mono dim small">{deal.historyDays} day{deal.historyDays === 1 ? '' : 's'} of history</span>
+          </div>
+        </div>
+
+        {deal.verdict === 'unknown' && <p className="muted small" style={{ margin: 0 }}>Not enough history yet. Pricekin needs a few weeks of prices before it calls a deal; it keeps checking in the background.</p>}
+
+        {deal.fakeSale?.flagged && <p className="note note-error small" style={{ margin: 0 }}><strong>Suspicious discount.</strong> {deal.fakeSale.reason ?? 'The advertised “was” price doesn’t match the history we’ve seen.'}</p>}
+
+        {deal.reasons.length > 0 && (
+          <div>
+            <h3 className="label">Why</h3>
+            <ul className="reasons">{deal.reasons.map((r, i) => <li key={i}>{r}</li>)}</ul>
+          </div>
+        )}
+
+        <HowScored />
+
+        {deal.percentile365 !== null && (
+          <div className="stack-sm" style={{ gap: 6 }}>
+            <span className="label">Where today sits in the last year · <span className="mono">{Math.round(deal.percentile365)}th</span> percentile</span>
+            <div className="pct-track" role="img" aria-label={`${Math.round(deal.percentile365)}th percentile: cheaper than ${100 - Math.round(deal.percentile365)}% of prices in the last 365 days`}>
+              <span className="pct-mark" style={{ left: `${Math.min(100, Math.max(0, deal.percentile365))}%` }} />
+            </div>
+            <div className="row-between label" aria-hidden><span>Lowest</span><span>Highest</span></div>
+          </div>
+        )}
+
+        {deal.windows.length > 0 && (
+          <div className="table-wrap" tabIndex={0} role="region" aria-label="Scrollable table">
+            <table className="mono windows">
+              <caption className="sr-only">Price windows</caption>
+              <thead><tr><th className="label">Window</th><th className="label">Low</th><th className="label">Median</th><th className="label">High</th><th className="label">Points</th></tr></thead>
+              <tbody>
+                {deal.windows.map((w) => (
+                  <tr key={w.days}><td>{w.days}d</td><td>{money(w.lowCents, cur)}</td><td>{money(w.medianCents, cur)}</td><td>{money(w.highCents, cur)}</td><td>{w.points}</td></tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+
+        {deal.seasonal && <p className="dim small" style={{ margin: 0 }}>Seasonal: {deal.seasonal}</p>}
+      </div>
+    </Panel>
+  );
+}
+
+const STATUS_BADGE = { ok: '', blocked: 'badge-wait', gone: 'badge-unknown', error: 'badge-wait' } as const;
+
+/** Listing status pill (ok / blocked / gone / error). */
+export function ListingStatus({ status }: { status: keyof typeof STATUS_BADGE }) {
+  return <span className={`badge ${STATUS_BADGE[status]}`}>{status}</span>;
+}
+
+const STORE_NAME: Record<string, string> = { 'amazon.com': 'Amazon', 'walmart.com': 'Walmart' };
+
+function Listings({ product }: { product: ProductPage }) {
+  const { deal } = product;
+  const row = (l: ProductPage['listings'][number]) => {
+    const cheaper = deal.current && deal.otherRetailers.some((o) => o.listingId === l.id && o.cents < deal.current!.cents);
+    return (
+      <li key={l.id} className={`stack-sm listing ${cheaper ? 'listing-cheaper' : ''}`} style={{ gap: 4 }}>
+        <div className="row-between" style={{ flexWrap: 'nowrap' }}>
+          <ExtLink url={l.url} className="trunc grow"><span title={l.retailer}>{l.retailer}</span></ExtLink>
+          <span className="mono nowrap">{money(l.currentCents, deal.currency)}</span>
+        </div>
+        <div className="row small" style={{ gap: 6 }}>
+          <ListingStatus status={l.status} />
+          {l.id === deal.current?.listingId && <span className="badge badge-accent">best</span>}
+          {cheaper && <span className="badge badge-buy">cheaper</span>}
+          {l.inStock === false && <span className="badge">out of stock</span>}
+          {l.hadAffiliateTag && <span className="badge" title="Pricekin stripped an affiliate/tracking tag from this link">affiliate tag removed</span>}
+        </div>
+        <span className="dim small mono">checked {when(l.lastCheckedAt, true)}</span>
+        {l.status === 'blocked' && (
+          <p className="small muted" style={{ margin: 0 }}>
+            {STORE_NAME[l.retailer] ?? 'This store'} blocks automated price checks, so Pricekin can&apos;t keep this price current. It never tries to get around that.
+          </p>
+        )}
+      </li>
+    );
+  };
+  return (
+    <Panel title="Retailers">
+      <ul className="list">{product.listings.map(row)}</ul>
+      {product.externalHistory && (
+        <p className="small" style={{ margin: '12px 0 0' }}>
+          {/* v0.8: link only — never fetched or embedded. */}
+          <a href={safeHref(product.externalHistory.url) ?? undefined} target="_blank" rel="noopener noreferrer nofollow">Amazon price history on camelcamelcamel ↗</a>
+        </p>
+      )}
+    </Panel>
+  );
+}
+
+/** Plain-language summary of docs/deal-score.md (the reasons above are its verbatim strings). */
+function HowScored() {
+  return (
+    <details className="small muted how-scored">
+      <summary className="label">How is this scored?</summary>
+      <div className="stack-sm" style={{ marginTop: 8 }}>
+        <p>Pricekin looks at the cheapest in-stock price per day across the stores it tracks for this product.</p>
+        <p><strong>With 30+ days of history:</strong> <em>Good price</em> when today is within 3% of the window low or cheaper than 85% of the year&apos;s prices; <em>Wait</em> when it&apos;s pricier than 60% of them; otherwise <em>Fair</em>.</p>
+        <p><strong>With less history:</strong> it leans on the list price and other stores. Another store 5% cheaper means <em>Wait</em>; a 20%+ discount nobody beats means <em>Good price</em>. Often it honestly says <em>Not enough data</em>.</p>
+        <p>Another store 5% cheaper, or being out of stock, never rates above <em>Fair</em>. A discount off an inflated list price is flagged.</p>
+      </div>
+    </details>
+  );
+}
