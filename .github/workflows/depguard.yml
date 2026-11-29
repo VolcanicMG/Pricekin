@@ -1,0 +1,23 @@
+# depguard PR gate — installed by 'guard init --ci'.
+# Blocks merge when an installed dependency is hit by a new advisory or a
+# lockfile change introduces a version still inside the cooldown.
+name: depguard
+on: pull_request
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2 # guard check diffs the lockfile against the parent
+      # FIXME(one-time setup): point at YOUR pinned guard release and its
+      # checksum. Never use a floating tag here — this workflow guards your
+      # supply chain and must not be a supply-chain risk itself.
+      - name: Fetch guard binary (pinned)
+        run: |
+          echo "FIXME: download a pinned guard release, e.g.:" >&2
+          echo "  curl -fsSLo guard https://YOUR-HOST/guard-vX.Y.Z-linux-amd64" >&2
+          echo "  echo '<sha256>  guard' | sha256sum -c -" >&2
+          echo "  chmod +x guard && sudo mv guard /usr/local/bin/" >&2
+          exit 1
+      - run: guard check
