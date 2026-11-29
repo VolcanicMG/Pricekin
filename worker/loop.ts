@@ -5,16 +5,19 @@ import {
 } from '@/lib/ingest/caps';
 import { checkListing, sweepRetention } from '@/lib/ingest/check';
 import type { JobHandlers } from '@/lib/types';
-import { registry as defaultRegistry } from './registry';
+import { RECURRING, registry as defaultRegistry } from './registry';
 
 const MAX_ATTEMPTS = 5;
 const STALE_LOCK = '10 minutes';
 
-type Job = { id: string; kind: string; payload: unknown; attempts: number };
+type Job = { id: string; kind: string; payload: unknown; attempts: number; dedupe_key: string | null };
+type Recurring = { kind: string; everyMs: number }[];
 
 /** Worker knobs; defaults come from `caps.ts`. Tests override. */
 export type WorkerOpts = {
   registry?: Readonly<JobHandlers>;
+  /** Hourly kinds kept as exactly one pending row each (defaults to registry's RECURRING). */
+  recurring?: Recurring;
   concurrency?: number;
   idleMs?: number;
   graceMs?: number;
@@ -30,7 +33,7 @@ export type WorkerOpts = {
 export async function claimJob(): Promise<Job | 'parked' | null> {
   return tx(async (c) => {
     const { rows } = await c.query<Job>(
-      `select id, kind, payload, attempts from jobs
+      `select id, kind, payload, attempts, dedupe_key from jobs
         where run_at <= now() and (locked_at is null or locked_at < now() - $1::interval)
         order by run_at, id
         limit 1
@@ -40,8 +43,10 @@ export async function claimJob(): Promise<Job | 'parked' | null> {
     const job = rows[0];
     if (!job) return null;
     if (job.attempts >= MAX_ATTEMPTS) {
+      // a parked recurring row would block its kind forever (unique dedupe_key): reschedule it instead
       await c.query(
-        `update jobs set locked_at = null, run_at = 'infinity',
+        `update jobs set locked_at = null, run_at = case when dedupe_key is null then 'infinity'::timestamptz else now() + interval '1 hour' end,
+                attempts = case when dedupe_key is null then attempts else 0 end,
                 last_error = coalesce(last_error, 'max attempts reached (stale lock)') where id = $1`,
         [job.id],
       );
@@ -76,12 +81,19 @@ export async function claimListings(n: number, busy: string[]): Promise<{ id: st
 }
 
 /** Runs one job under a time box: delete on success; back off or park on failure; on shutdown release it unspent. */
-async function runJob(job: Job, registry: Readonly<JobHandlers>, signal: AbortSignal, released: { done: boolean }): Promise<void> {
+async function runJob(job: Job, registry: Readonly<JobHandlers>, recurring: Recurring, signal: AbortSignal, released: { done: boolean }): Promise<void> {
   const handler = registry[job.kind];
   try {
     if (!handler) throw new Error(`no handler for job kind "${job.kind}"`);
     await handler(job.payload, AbortSignal.any([signal, AbortSignal.timeout(JOB_TIMEOUT_MS)]));
-    await pool.query('delete from jobs where id = $1', [job.id]);
+    const every = job.dedupe_key ? recurring.find((r) => r.kind === job.kind)?.everyMs : undefined;
+    // recurring: re-enqueue in place (always exactly one pending row); otherwise the job is done
+    if (every) {
+      await pool.query(
+        `update jobs set locked_at = null, attempts = 0, last_error = null, run_at = now() + make_interval(secs => $2::float8) where id = $1`,
+        [job.id, every / 1000],
+      );
+    } else await pool.query('delete from jobs where id = $1', [job.id]);
     released.done = true;
   } catch (err) {
     if (released.done) return;
@@ -95,12 +107,20 @@ async function runJob(job: Job, registry: Readonly<JobHandlers>, signal: AbortSi
     const message = String((err as Error)?.message ?? err).slice(0, 2000);
     await pool.query(
       `update jobs set locked_at = null, last_error = $2,
-              run_at = case when $3::int >= $4::int then 'infinity'::timestamptz
-                            else now() + make_interval(secs => 30 * power(2, $3::int)) end
+              run_at = case when $3::int >= $4::int then (case when dedupe_key is null then 'infinity'::timestamptz else now() + interval '1 hour' end)
+                            else now() + make_interval(secs => 30 * power(2, $3::int)) end,
+              attempts = case when $3::int >= $4::int and dedupe_key is not null then 0 else attempts end
         where id = $1`,
       [job.id, message, attempts, MAX_ATTEMPTS],
     );
     console.error(JSON.stringify({ msg: 'job failed', id: job.id, kind: job.kind, attempts, error: message }));
+  }
+}
+
+/** Inserts the single pending row for each recurring kind if it is missing (first boot, or deleted). */
+async function ensureRecurring(recurring: Recurring): Promise<void> {
+  for (const r of recurring) {
+    await pool.query("insert into jobs (kind, dedupe_key) values ($1, $1) on conflict (dedupe_key) where dedupe_key is not null do nothing", [r.kind]);
   }
 }
 
@@ -115,6 +135,7 @@ const releaseListing = (id: string) => pool.query('update listings set next_chec
  */
 export async function runWorker(signal: AbortSignal, o: WorkerOpts = {}): Promise<void> {
   const registry = o.registry ?? defaultRegistry;
+  const recurring = o.recurring ?? RECURRING;
   const concurrency = o.concurrency ?? WORKER_CONCURRENCY;
   const idleMs = o.idleMs ?? WORKER_IDLE_MS;
   const grace = o.graceMs ?? SHUTDOWN_GRACE_MS;
@@ -124,6 +145,7 @@ export async function runWorker(signal: AbortSignal, o: WorkerOpts = {}): Promis
   const held = new Map<Promise<void>, () => Promise<unknown>>(); // lock-release per task
   const busy = new Map<string, number>(); // retailer -> in-flight listing checks
   let lastSweep = 0;
+  let lastEnsure = 0;
 
   const start = (p: Promise<void>, release: () => Promise<unknown>) => {
     const t: Promise<void> = p.catch((err: unknown) => console.error('task failed', err)).finally(() => {
@@ -137,7 +159,10 @@ export async function runWorker(signal: AbortSignal, o: WorkerOpts = {}): Promis
   while (!signal.aborted) {
     let claimed = 0;
     try {
-      // v0.5: keep one pending row per RECURRING kind here (jobs.dedupe_key), once registry exports it.
+      if (Date.now() - lastEnsure > 30_000) {
+        lastEnsure = Date.now();
+        await ensureRecurring(recurring);
+      }
       if (Date.now() - lastSweep > SWEEP_EVERY_MS) {
         lastSweep = Date.now();
         await sweepRetention();
@@ -148,7 +173,7 @@ export async function runWorker(signal: AbortSignal, o: WorkerOpts = {}): Promis
         claimed++;
         if (job === 'parked') continue;
         const flag = { done: false };
-        start(runJob(job, registry, signal, flag), async () => {
+        start(runJob(job, registry, recurring, signal, flag), async () => {
           if (flag.done) return;
           flag.done = true;
           await pool.query('update jobs set locked_at = null, attempts = greatest(attempts - 1, 0) where id = $1', [job.id]);

@@ -23,7 +23,7 @@ const until = async (f: () => Promise<boolean>, ms = 8000) => {
 /** Runs the loop until `f` holds, then shuts it down. */
 async function withWorker(opts: Parameters<typeof runWorker>[1], f: () => Promise<boolean>) {
   const ac = new AbortController();
-  const p = runWorker(ac.signal, { idleMs: 20, graceMs: 300, ...opts });
+  const p = runWorker(ac.signal, { idleMs: 20, graceMs: 300, recurring: [], ...opts });
   try {
     await until(f);
   } finally {
@@ -97,6 +97,29 @@ describe('jobs', () => {
     const j = (await job(id))!;
     expect(j.locked_at).toBeNull();
     expect(j.attempts).toBe(0);
+  });
+});
+
+describe('recurring jobs', () => {
+  it('keeps exactly one pending row per kind and reschedules it in place after each run', async () => {
+    let ran = 0;
+    const recurring = [{ kind: 'test.rec', everyMs: 3_600_000 }];
+    const registry = { 'test.rec': async () => void ran++ };
+    await withWorker({ registry, recurring }, async () => ran === 1 && (await query('select 1 from jobs where locked_at is null and run_at > now()')).length === 1);
+    const rows = await query<{ dedupe_key: string; attempts: number; run_at: Date }>("select dedupe_key, attempts, run_at from jobs where kind = 'test.rec'");
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ dedupe_key: 'test.rec', attempts: 0 });
+    expect(rows[0]!.run_at.getTime()).toBeGreaterThan(Date.now() + 50 * 60_000);
+    // a second worker boot does not add a duplicate
+    await withWorker({ registry, recurring }, async () => true);
+    expect(await query("select 1 from jobs where kind = 'test.rec'")).toHaveLength(1);
+    expect(ran).toBe(1);
+  });
+
+  it('a failing recurring job stays a single row (backoff, never duplicated or dead)', async () => {
+    const recurring = [{ kind: 'test.recfail', everyMs: 3_600_000 }];
+    await withWorker({ registry: { 'test.recfail': async () => { throw new Error('x'); } }, recurring }, async () => (await query("select 1 from jobs where kind = 'test.recfail' and last_error = 'x'")).length === 1);
+    expect(await query("select 1 from jobs where kind = 'test.recfail'")).toHaveLength(1);
   });
 });
 
