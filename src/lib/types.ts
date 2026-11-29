@@ -13,7 +13,7 @@ export type Session = { userId: string; role: 'admin' | 'member'; totpPending: b
 /** Every error code the API can return (H9). Body shape: `{ error: { code, message } }`. */
 export type ErrorCode =
   | 'bad_request' | 'unauthenticated' | 'not_found' | 'rate_limited' | 'busy' | 'locked' | 'csrf'
-  | 'step_up_required' | 'totp_required' | 'totp_enroll_required' | 'pending_approval' | 'invalid_invite'
+  | 'step_up_required' | 'totp_required' | 'totp_enroll_required' | 'totp_code_required' | 'pending_approval' | 'invalid_invite'
   | 'conflict' | 'ai_unavailable' | 'internal';
 
 /** JSON error body every failing route returns (H9). */
@@ -63,7 +63,7 @@ export type RouteHandler<A extends AuthLevel = AuthLevel> = (req: Request, ctx: 
 // ───────────── platform ─────────────
 
 /** Names in `app_secrets` (C1-C6). `ai_key`'s AAD is `ai_key|<provider>` (v0.4). */
-export type SecretName = 'bestbuy_api_key' | 'ebay_client_id' | 'ebay_client_secret' | 'ai_key' | 'vapid_private_key';
+export type SecretName = 'ai_key' | 'vapid_private_key';
 
 /**
  * One audit_log row to write (H11). The action namespace excludes grabs and reveals by type (A8).
@@ -188,6 +188,8 @@ export interface SearchResult {
 /** Emitted by the catalog worker after a new price point; consumed by wishlist `onPriceChange`. */
 export type PriceChange = {
   productId: string;
+  /** v0.11: every product id this change applies to (target + `merged_into` placeholders), so one change alerts each user once. */
+  productIds: string[];
   listingId: string;
   retailer: string;
   previousCents: number | null;
@@ -209,6 +211,8 @@ export type ProductPage = {
   imageId: string | null;
   listings: { id: string; retailer: string; url: string; status: 'ok' | 'blocked' | 'gone' | 'error'; hadAffiliateTag: boolean; currentCents: number | null; inStock: boolean | null; lastCheckedAt: string | null }[];
   deal: DealStats;
+  /** v0.8: plain outbound link to camelcamelcamel for Amazon listings with an ASIN; never fetched. */
+  externalHistory: { label: 'camelcamelcamel'; url: string } | null;
 };
 
 /** GET /api/products/:id/history?days=. */
@@ -230,7 +234,10 @@ export type MyListingRow = {
 // ───────────── wishlist ─────────────
 
 /** GET /api/watches row. Explicit watches only; implicit grabber watches are never shown (price alerts). */
-export type Watch = { productId: string; title: string; imageId: string | null; targetPriceCents: number | null; armed: boolean; createdAt: string };
+export type Watch = { productId: string; title: string; imageId: string | null; targetPriceCents: number | null; armed: boolean; createdAt: string; sourceSearchId: string | null };
+
+/** v0.8 saved search (catalog). `aiDiscovery` sends `q` to the admin-connected AI provider. */
+export type SavedSearch = { id: string; q: string; maxCents: number | null; aiDiscovery: boolean; lastRunAt: string | null; nextRunAt: string; createdAt: string; matchCount: number };
 
 export type ItemMode = 'solo' | 'group';
 export type ItemStatus = 'active' | 'past' | 'removed';
@@ -336,6 +343,8 @@ export type NotificationPayloads = {
   member_joined: { groupId: string; groupName: string; member: UserRef };
   /** To admins. */
   approval_needed: { userId: string; email: string; displayName: string };
+  /** v0.8: a saved search found a new match and started watching it. */
+  search_match: { searchId: string; q: string; productId: string; title: string };
 };
 
 export type NotificationKind = keyof NotificationPayloads;
@@ -365,19 +374,55 @@ export type RequireSession = (opts?: { admin?: boolean; allowTotpPending?: boole
 /** S1. `headers` never carry cookies/auth (platform enforces). */
 export type SafeFetch = (
   url: string,
-  opts?: { method?: 'GET' | 'HEAD' | 'POST'; body?: Uint8Array | string; headers?: Record<string, string>; maxBytes?: number; signal?: AbortSignal },
+  opts?: {
+    method?: 'GET' | 'HEAD' | 'POST'; body?: Uint8Array | string; headers?: Record<string, string>; maxBytes?: number; signal?: AbortSignal;
+    /** 'manual' (default): ≤3 re-validated hops. 'error': any 3xx rejects (AI + API adapters, S1b). */
+    redirect?: 'manual' | 'error';
+    /** Total budget, default 5000, capped at 10000 (AI uses 10000). */
+    timeoutMs?: number;
+  },
 ) => Promise<Response>;
 /** S1's vetted-address undici dispatcher, for clients that need one directly (web-push delivery, N1). */
 export type GetVettedDispatcher = () => Dispatcher;
 export type SafeHref = (url: string) => string | null;
 export type GetSecret = (name: SecretName) => Promise<string | null>;
 export type RewriteQuery = (q: string, userId: string) => Promise<ParsedQuery | null>;
-export type Audit = (e: AuditEvent) => Promise<void>;
+/** H11. Pass the transaction client so the audit row commits atomically with the change it records (P3-2). */
+export type Audit = (e: AuditEvent, db?: import('pg').Pool | import('pg').PoolClient) => Promise<void>;
 export type TrackUrl = (url: string, userId: string) => Promise<{ productId: string; listingId: string }>;
-export type GetDealStats = (productId: string) => Promise<DealStats>;
+/** A7: stats are viewer-relative — listings another user created <30 d ago (and not tracked by the viewer) are invisible. */
+export type GetDealStats = (productId: string, viewerId: string) => Promise<DealStats>;
 export type Search = (q: SearchQuery, userId: string) => Promise<SearchResult>;
 export type OnPriceChange = (e: PriceChange) => Promise<void>;
 export type RunOccasionLifecycle = (now: Date) => Promise<void>;
+
+// ───────────── v0.5 seam signatures (module paths pinned in the contract) ─────────────
+/** Postgres pool or a transaction client; seams that take it run inside the caller's transaction. */
+export type DbClient = import('pg').Pool | import('pg').PoolClient;
+/** R1 link hygiene (catalog, `@/lib/ingest/cleanUrl`). Throws `HttpError('bad_request')` for non-http(s) or credentialed URLs. */
+export type CleanUrl = (url: string) => { url: string; stripped: boolean };
+/** Mint an invite (platform, `@/lib/auth/invites`). Returns the raw token once; only its hash is stored (S6). */
+export type MintInvite = (
+  i: { kind: InviteKind; groupId: string | null; createdBy: string; email?: string | null; maxUses?: number; ttlDays?: number },
+  db?: DbClient,
+) => Promise<{ token: string; row: InviteRow }>;
+/** Revoke unrevoked invites a user minted, for one group or all (platform, `@/lib/auth/invites`). */
+export type RevokeInvitesBy = (i: { createdBy: string; groupId?: string }, db?: DbClient) => Promise<void>;
+/** Idempotent join + "X joined" notifications in the same tx (wishlist, `@/lib/wishlist/groups`). */
+export type JoinGroup = (userId: string, groupId: string, db?: DbClient) => Promise<void>;
+/** Account deletion helpers (wishlist): run inside platform's deletion tx. */
+export type LeaveAllGroups = (userId: string, db: DbClient) => Promise<void>;
+export type RemoveAllItemsForUser = (userId: string, db: DbClient) => Promise<void>;
+/** C2 fail-closed boot check (platform, `@/lib/crypto/secrets`); throws when APP_KEY / APP_KEY_OLD are missing or malformed. */
+export type AssertAppKey = () => void;
+/** v0.8 AI web lookup (platform, `@/lib/ai/discover`): ≤10 validated product-page URLs, or null when AI is off/invalid. */
+export type DiscoverProducts = (q: string, userId: string) => Promise<{ urls: string[] } | null>;
+/** v0.8 (wishlist, `@/lib/wishlist/watches`): create or update a watch; saved searches pass their id. */
+export type UpsertWatch = (userId: string, productId: string, targetCents: number | null, sourceSearchId?: string | null, db?: DbClient) => Promise<void>;
+/** v0.8 (wishlist, `@/lib/notify/notify`): insert a notification (and queue push) for one user. */
+/** v0.10 (catalog, `@/lib/savedSearch/searches`): delete a user's saved searches inside platform's account-deletion tx. */
+export type DeleteSavedSearchesForUser = (userId: string, db: DbClient) => Promise<void>;
+export type Notify = <K extends NotificationKind>(userId: string, kind: K, payload: NotificationPayloads[K], db?: DbClient) => Promise<void>;
 
 // A1 by type: adding any grab-derived key to OwnerItem breaks the build.
 type GrabKey = 'claim' | 'contributors' | 'funded' | 'myGrab' | 'grabbed' | 'grabs' | 'grabCount' | 'viewer';
