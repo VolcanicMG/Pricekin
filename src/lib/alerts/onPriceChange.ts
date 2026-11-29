@@ -41,10 +41,10 @@ export function decide(w: WatchState, e: Pick<PriceChange, 'cents' | 'previousCe
  * Listing visibility gates explicit watches only: A7 protects the owner, and grabbers should see
  * drops on the owner's own fresh listing (lead decision, v0.10).
  */
-export const onPriceChange: OnPriceChange = async (e: PriceChange & { productIds?: string[] }) => {
+export const onPriceChange: OnPriceChange = async (e) => {
   const now = new Date();
   // v0.11: the target plus its merged placeholders; one event alerts each user at most once.
-  const ids = [...new Set([e.productId, ...(e.productIds ?? [])])];
+  const ids = [...new Set([e.productId, ...e.productIds])];
   await tx(async (c) => {
     const [p] = await query<{ title: string }>('select title from products where id = $1', [e.productId], c);
     if (!p) return;
