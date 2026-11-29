@@ -74,6 +74,7 @@ export const ebay: Adapter = {
     const mk = isObj(p.marketingPrice) && isObj(p.marketingPrice.originalPrice) ? toCents(p.marketingPrice.originalPrice.value) : null;
     const avail = Array.isArray(p.estimatedAvailabilities) ? p.estimatedAvailabilities.filter(isObj)[0] : undefined;
     return {
+      source: 'ebay',
       title,
       brand: cleanText(p.brand, 120),
       category: cleanText(typeof p.categoryPath === 'string' ? p.categoryPath.split('|').pop() : null, 120),

@@ -50,7 +50,8 @@ export async function checkListing(listingId: string, signal: AbortSignal, deps:
       [l.id],
     );
     let productId = l.product_id;
-    if (!prev && !l.external_id) productId = await attachProduct(db, l.id, l.product_id, l.retailer, ex);
+    let enriched = false;
+    if (!prev && !l.external_id) ({ id: productId, enriched } = await attachProduct(db, l.id, l.product_id, l.retailer, ex));
     const { rows: [pt] } = await db.query<{ observed_at: Date }>(
       `insert into price_points (listing_id, observed_at, price_cents, in_stock, list_price_cents)
        values ($1, now(), $2, $3, $4) on conflict do nothing returning observed_at`,
@@ -61,7 +62,8 @@ export async function checkListing(listingId: string, signal: AbortSignal, deps:
               next_check_at = now() + make_interval(secs => $2::float8) where id = $1`,
       [l.id, nextInterval(l.retailer) / 1000],
     );
-    await enqueueImage(db, productId, ex.imageUrl);
+    // C2-5: only a freshly enriched placeholder may set the image, never an existing shared product
+    if (enriched) await enqueueImage(db, productId, ex.imageUrl);
     if (!pt || (prev && prev.price_cents === ex.priceCents && prev.in_stock === ex.inStock)) return null;
     return {
       productId, listingId: l.id, retailer: l.retailer, previousCents: prev?.price_cents ?? null,
@@ -80,7 +82,8 @@ export async function checkListing(listingId: string, signal: AbortSignal, deps:
 /** Records a failed extraction: blocked/gone/error transitions and the next check time. */
 async function recordFailure(l: Row, err: unknown): Promise<void> {
   const fails = l.fail_count + 1;
-  if (err instanceof GoneError) {
+  // ponytail: match by name until platform exports UnsafeTargetError; then use instanceof
+  if (err instanceof GoneError || (err as Error)?.name === 'UnsafeTargetError') {
     await tx(async (db) => {
       await db.query("update listings set status = 'gone', fail_count = $2, last_checked_at = now(), next_check_at = 'infinity' where id = $1", [l.id, fails]);
       if (DELETE_ON_GONE.has(l.retailer)) await db.query('delete from price_points where listing_id = $1', [l.id]);

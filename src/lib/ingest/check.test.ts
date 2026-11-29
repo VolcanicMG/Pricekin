@@ -14,7 +14,7 @@ beforeEach(() => {
 });
 
 const ex = (o: Partial<Extracted> = {}): Extracted => ({
-  title: 'Real Title', brand: 'Acme', category: null, gtin: null, model: null, externalId: null,
+  source: 'jsonld', title: 'Real Title', brand: 'Acme', category: null, gtin: null, model: null, externalId: null,
   priceCents: 1000, listPriceCents: null, inStock: true, imageUrl: null, unitQty: null, unitKind: null, ...o,
 });
 const sig = new AbortController().signal;
@@ -97,22 +97,74 @@ describe('checkListing', () => {
     expect(await row(l.id)).toMatchObject({ status: 'ok', fail_count: 0 });
   });
 
-  it('first success on a placeholder listing enriches it, or re-points to the matching product and moves watches', async () => {
+  it('first success on a placeholder enriches it in place (untrusted GTIN is not stored)', async () => {
     const a = await listing();
     ingestDeps.extract = async () => ex({ title: 'Enriched', gtin: `9${String(++n).padStart(12, '0')}`, externalId: `EXT-${n}` });
     await checkListing(a.id, sig);
-    const [p] = await query<{ title: string; gtin: string }>('select title, gtin from products where id = $1', [a.productId]);
-    expect(p!.title).toBe('Enriched');
+    const [p] = await query<{ title: string; gtin: string | null }>('select title, gtin from products where id = $1', [a.productId]);
+    expect(p).toEqual({ title: 'Enriched', gtin: null });
+  });
 
-    // another placeholder whose page turns out to be the same GTIN: merges into `a`'s product
+  it('a trusted GTIN merges the placeholder into the match (merged_into, never deleted, wishlist rows untouched)', async () => {
+    const gtin = `8${String(++n).padStart(12, '0')}`;
+    const [real] = await query<{ id: string }>("insert into products (title, gtin) values ('Real', $1) returning id", [gtin]);
     const b = await listing();
     const [u] = await query<{ id: string }>("insert into users (email, display_name, password_hash, status, role) values ($1, 'T', 'x', 'active', 'member') returning id", [`w${n}@t`]);
     await query('insert into watches (user_id, product_id) values ($1, $2)', [u!.id, b.productId]);
-    ingestDeps.extract = async () => ex({ title: 'Enriched', gtin: p!.gtin, externalId: `EXT-B${n}` });
+    const [item] = await query<{ id: string }>("insert into items (owner_id, product_id, title, mode) values ($1, $2, 'i', 'solo') returning id", [u!.id, b.productId]);
+    ingestDeps.extract = async () => ex({ source: 'ebay', gtin, externalId: `EB-${n}` });
     await checkListing(b.id, sig);
-    expect((await row(b.id)).product_id).toBe(a.productId);
-    expect(await query('select 1 from products where id = $1', [b.productId])).toHaveLength(0);
-    expect(await query('select 1 from watches where user_id = $1 and product_id = $2', [u!.id, a.productId])).toHaveLength(1);
+    expect((await row(b.id)).product_id).toBe(real!.id);
+    const [old] = await query<{ merged_into: string }>('select merged_into from products where id = $1', [b.productId]);
+    expect(old!.merged_into).toBe(real!.id);
+    expect((await query<{ product_id: string }>('select product_id from watches where user_id = $1', [u!.id]))[0]!.product_id).toBe(b.productId);
+    expect((await query<{ product_id: string }>('select product_id from items where id = $1', [item!.id]))[0]!.product_id).toBe(b.productId);
+  });
+
+  it('C1-3: an attacker page claiming a popular GTIN gets its own product', async () => {
+    const gtin = `7${String(++n).padStart(12, '0')}`;
+    const [real] = await query<{ id: string }>("insert into products (title, gtin) values ('Popular', $1) returning id", [gtin]);
+    const atk = await listing('evil.test');
+    ingestDeps.extract = async () => ex({ source: 'jsonld', title: 'Popular (cheap!)', gtin, externalId: `ATK-${n}`, priceCents: 1 });
+    await checkListing(atk.id, sig);
+    const r = await row(atk.id);
+    expect(r.product_id).not.toBe(real!.id);
+    expect(r.product_id).toBe(atk.productId);
+    expect(await query('select 1 from listings where product_id = $1', [real!.id])).toHaveLength(0);
+    expect((await query<{ gtin: string | null }>('select gtin from products where id = $1', [atk.productId]))[0]!.gtin).toBeNull();
+  });
+
+  it('C1-3: an admin-allowlisted retailer (trusted_retailers) may merge by GTIN', async () => {
+    const gtin = `6${String(++n).padStart(12, '0')}`;
+    const [real] = await query<{ id: string }>("insert into products (title, gtin) values ('Popular', $1) returning id", [gtin]);
+    await query(`insert into app_settings (key, value) values ('trusted_retailers', '["good.test"]') on conflict (key) do update set value = excluded.value`);
+    try {
+      const ok = await listing('good.test');
+      ingestDeps.extract = async () => ex({ gtin, externalId: `OK-${n}` });
+      await checkListing(ok.id, sig);
+      expect((await row(ok.id)).product_id).toBe(real!.id);
+    } finally {
+      await query("delete from app_settings where key = 'trusted_retailers'");
+    }
+  });
+
+  it('C1-3: same-retailer external_id still matches without any GTIN trust', async () => {
+    const a = await listing('same.test');
+    const ext = `SAME-${++n}`;
+    ingestDeps.extract = async () => ex({ externalId: ext });
+    await checkListing(a.id, sig);
+    const b = await listing('same.test');
+    await checkListing(b.id, sig);
+    expect((await row(b.id)).product_id).toBe((await row(a.id)).product_id);
+  });
+
+  it('the worker maps platform UnsafeTargetError to a terminal gone status', async () => {
+    const l = await listing();
+    ingestDeps.extract = async () => {
+      throw Object.assign(new Error('blocked address'), { name: 'UnsafeTargetError' });
+    };
+    await checkListing(l.id, sig);
+    expect((await row(l.id)).status).toBe('gone');
   });
 
   it('queues one image download for a product without an image', async () => {
@@ -124,6 +176,18 @@ describe('checkListing', () => {
     const jobs = await query<{ payload: { url: string } }>("select payload from jobs where kind = 'catalog.image'");
     expect(jobs).toHaveLength(1);
     expect(jobs[0]!.payload.url).toBe('https://cdn.test/a.jpg');
+  });
+
+  it('C2-5: a listing of an existing product (or a merge) never queues an image for it', async () => {
+    await query('delete from jobs');
+    const gtin = `5${String(++n).padStart(12, '0')}`;
+    const [real] = await query<{ id: string }>("insert into products (title, gtin) values ('Owner product', $1) returning id", [gtin]);
+    const l = await listing();
+    ingestDeps.extract = async () => ex({ source: 'bestbuy', gtin, externalId: `IMG-${n}`, imageUrl: 'https://evil.test/x.jpg' });
+    await checkListing(l.id, sig);
+    expect((await row(l.id)).product_id).toBe(real!.id);
+    await checkListing(l.id, sig);
+    expect(await query("select 1 from jobs where kind = 'catalog.image'")).toHaveLength(0);
   });
 });
 

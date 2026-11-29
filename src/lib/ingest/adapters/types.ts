@@ -1,5 +1,7 @@
 /** What an adapter pulls from one retailer page/API response. Text is already cleaned (H10). */
 export type Extracted = {
+  /** Which adapter produced this; API sources are trusted for cross-retailer GTIN matching (v0.6). */
+  source: 'jsonld' | 'shopify' | 'bestbuy' | 'ebay';
   title: string;
   brand: string | null;
   category: string | null;

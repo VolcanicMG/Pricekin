@@ -94,6 +94,7 @@ export const jsonld: Adapter = {
     const category = Array.isArray(p.category) ? p.category[0] : p.category;
     const img = Array.isArray(p.image) ? p.image[0] : p.image;
     const ex: Extracted = {
+      source: 'jsonld',
       title,
       brand: cleanText(brand, 120),
       category: cleanText(isObj(category) ? category.name : category, 120),

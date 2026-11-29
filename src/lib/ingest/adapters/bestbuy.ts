@@ -47,6 +47,7 @@ export const bestbuy: Adapter = {
     if (price === null || !title) throw new Error('bestbuy: missing name/price');
     const cats = Array.isArray(p.categoryPath) ? p.categoryPath.filter(isObj) : [];
     return {
+      source: 'bestbuy',
       title,
       brand: cleanText(p.manufacturer, 120),
       category: cleanText(cats[cats.length - 1]?.name, 120),

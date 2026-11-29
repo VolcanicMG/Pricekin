@@ -32,6 +32,7 @@ describe('jsonld', () => {
     const { f } = net({ [u.href]: { body: fx('product-jsonld.html') } });
     expect((await pickAdapter(u)).name).toBe('jsonld');
     expect(await extract(u, f, sig())).toEqual({
+      source: 'jsonld',
       title: 'Acme Trail Runner 2',
       brand: 'Acme',
       category: 'Shoes',
