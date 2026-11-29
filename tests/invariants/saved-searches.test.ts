@@ -15,6 +15,8 @@ beforeEach(() => {
 
 const CRUD = ['GET /api/saved-searches', 'POST /api/saved-searches', 'PATCH /api/saved-searches/x', 'DELETE /api/saved-searches/x'];
 const RUN = 'POST /api/saved-searches/x/run';
+/** A nonsense token unique to one test, so full-text/trigram search can't match another test's product. */
+const word = () => `zq${Math.random().toString(36).slice(2, 10)}`;
 const list = (j: Json): Json[] => (Array.isArray(j) ? j : (j?.searches ?? j?.items ?? []));
 
 async function create(as: Actor, body: Record<string, unknown>) {
@@ -61,8 +63,11 @@ describe.skipIf(missing(...CRUD))('saved searches: ownership and input bounds', 
 describe.skipIf(missing(...CRUD, RUN))('saved searches: matching', () => {
   it('a match becomes one watch (sourceSearchId, target = maxCents) and one search_match notification; reruns add nothing', async () => {
     const u = await user();
-    const p = await product({ title: 'QA Savedsearch Lantern', cents: 2500 });
-    const { id } = await create(u, { q: 'savedsearch lantern', maxCents: 3000, aiDiscovery: false });
+    const w = word();
+    const title = `QA ${w} Lantern`;
+    const q = `${w} lantern`;
+    const p = await product({ title, cents: 2500 });
+    const { id } = await create(u, { q, maxCents: 3000, aiDiscovery: false });
     expect((await run(u, id)).status).toBeLessThan(300);
 
     const watches = await query<{ product_id: string; source_search_id: string; target_price_cents: number }>(
@@ -71,7 +76,7 @@ describe.skipIf(missing(...CRUD, RUN))('saved searches: matching', () => {
     );
     expect(watches).toEqual([{ product_id: p.productId, source_search_id: id, target_price_cents: 3000 }]);
     const notes = await query<{ payload: Json }>(`select payload from notifications where user_id = $1 and kind = 'search_match'`, [u.id]);
-    expect(notes.map((n) => n.payload)).toEqual([{ searchId: id, q: 'savedsearch lantern', productId: p.productId, title: 'QA Savedsearch Lantern' }]);
+    expect(notes.map((n) => n.payload)).toEqual([{ searchId: id, q, productId: p.productId, title }]);
     if (has('GET', '/api/watches')) {
       const w = list((await api('GET', '/api/watches', { as: u })).json).find((x) => x.productId === p.productId);
       expect(w?.sourceSearchId).toBe(id);
@@ -85,8 +90,9 @@ describe.skipIf(missing(...CRUD, RUN))('saved searches: matching', () => {
 
   it('matches only listings the owner may see (A7)', async () => {
     const [u, creator] = [await user(), await user()];
-    await product({ title: 'QA Savedsearch Hidden Drone', fresh: true, createdBy: creator });
-    const { id } = await create(u, { q: 'savedsearch hidden drone', aiDiscovery: false });
+    const w = word();
+    await product({ title: `QA ${w} Hidden Drone`, fresh: true, createdBy: creator });
+    const { id } = await create(u, { q: `${w} hidden drone`, aiDiscovery: false });
     await run(u, id);
     expect(await query('select 1 from watches where user_id = $1', [u.id])).toEqual([]);
     expect(await query('select 1 from notifications where user_id = $1', [u.id])).toEqual([]);
@@ -94,9 +100,10 @@ describe.skipIf(missing(...CRUD, RUN))('saved searches: matching', () => {
 
   it('an existing explicit watch keeps its own target and is not re-tagged', async () => {
     const u = await user();
-    const p = await product({ title: 'QA Savedsearch Mixer', cents: 9000 });
+    const tok = word();
+    const p = await product({ title: `QA ${tok} Mixer`, cents: 9000 });
     await query('insert into watches (user_id, product_id, target_price_cents) values ($1, $2, 5000)', [u.id, p.productId]);
-    const { id } = await create(u, { q: 'savedsearch mixer', maxCents: 8000, aiDiscovery: false });
+    const { id } = await create(u, { q: `${tok} mixer`, maxCents: 8000, aiDiscovery: false });
     await run(u, id);
     const [w] = await query<{ target_price_cents: number; source_search_id: string | null }>(
       'select target_price_cents, source_search_id from watches where user_id = $1',
@@ -109,7 +116,7 @@ describe.skipIf(missing(...CRUD, RUN))('saved searches: matching', () => {
 
 describe.skipIf(missing(...CRUD, RUN))('saved searches: AI discovery output is untrusted', () => {
   const HOSTILE = [
-    'https://shop.example.com/p/good-1?utm_source=ai&tag=aff-20',
+    'https://shop.example.com/p/good-1?utm_source=ai&gclid=x', // R1: tracking params go; a generic `tag` is legit off Amazon
     'https://shop.example.com/p/good-1?utm_source=ai', // duplicate after cleaning
     'http://127.0.0.1/admin',
     'http://169.254.169.254/latest/meta-data/',
@@ -130,7 +137,7 @@ describe.skipIf(missing(...CRUD, RUN))('saved searches: AI discovery output is u
   it('off by default: no aiDiscovery → discovery is never called and nothing is tracked', async () => {
     const u = await user();
     discover.urls = HOSTILE;
-    const { id } = await create(u, { q: 'qa discovery off' });
+    const { id } = await create(u, { q: `${word()} discovery off` });
     await run(u, id);
     expect(await query('select 1 from listings where created_by = $1', [u.id])).toEqual([]);
   });
@@ -138,7 +145,7 @@ describe.skipIf(missing(...CRUD, RUN))('saved searches: AI discovery output is u
   it('only safe, cleaned, de-duplicated URLs are tracked, at most 5 per search per day', async () => {
     const u = await user();
     discover.urls = HOSTILE;
-    const { id } = await create(u, { q: 'qa discovery on', aiDiscovery: true });
+    const { id } = await create(u, { q: `${word()} discovery on`, aiDiscovery: true });
     await run(u, id);
     const rows = await query<{ url: string; had_affiliate_tag: boolean }>('select url, had_affiliate_tag from listings where created_by = $1', [u.id]);
     expect(rows.length).toBeGreaterThan(0);
@@ -149,7 +156,7 @@ describe.skipIf(missing(...CRUD, RUN))('saved searches: AI discovery output is u
       expect(parsed.hostname).toBe('shop.example.com');
       expect(parsed.port).toBe('');
       expect(parsed.username + parsed.password).toBe('');
-      expect(parsed.search).not.toMatch(/utm_|tag=/);
+      expect(parsed.search).not.toMatch(/utm_|gclid|fbclid/);
     }
     expect(new Set(rows.map((r) => r.url)).size).toBe(rows.length);
 
