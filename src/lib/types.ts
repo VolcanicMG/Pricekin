@@ -418,6 +418,8 @@ export type DiscoverProducts = (q: string, userId: string) => Promise<{ urls: st
 /** v0.8 (wishlist, `@/lib/wishlist/watches`): create or update a watch; saved searches pass their id. */
 export type UpsertWatch = (userId: string, productId: string, targetCents: number | null, sourceSearchId?: string | null, db?: DbClient) => Promise<void>;
 /** v0.8 (wishlist, `@/lib/notify/notify`): insert a notification (and queue push) for one user. */
+/** v0.10 (catalog, `@/lib/savedSearch/searches`): delete a user's saved searches inside platform's account-deletion tx. */
+export type DeleteSavedSearchesForUser = (userId: string, db: DbClient) => Promise<void>;
 export type Notify = <K extends NotificationKind>(userId: string, kind: K, payload: NotificationPayloads[K], db?: DbClient) => Promise<void>;
 
 // A1 by type: adding any grab-derived key to OwnerItem breaks the build.

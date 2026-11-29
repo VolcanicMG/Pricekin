@@ -355,6 +355,7 @@ Subscription endpoints must be `https:`, port 443, host in an allowlist (`fcm.go
 - **Retailer identity:** `listings.retailer` = the full lowercase hostname minus a leading `www.` (overrides v0.3's "registrable domain"). Stores on shared platforms (`a.square.site` vs `b.square.site`) never collapse into one retailer. `app_settings.trusted_retailers` entries are hostnames.
 - **Merged products:** catalog emits a `PriceChange` for the merge target **and** for every product with `merged_into` = target, so watches and items on a placeholder id keep working with no wishlist change.
 - **H7, header stripping:** nginx can't strip headers by wildcard. It strips the known Next-internal header names listed in `deploy/nginx.conf.template` and refuses `x-middleware-subrequest` (400); the list is reviewed on every Next upgrade. qa adds a CI check that diffs that list against `next/dist/shared/lib/constants`.
+- **Deletion list (adds to v0.3):** account deletion also deletes the user's saved searches. platform's deletion tx calls catalog's `deleteSavedSearchesForUser(userId, db)` (`@/lib/savedSearch/searches`); hits cascade and watches' `source_search_id` is set null. Saved-search runs skip users whose `status` isn't `active` (C10-1).
 - **A2, one note per request:** at most one `reveal_answered` notification per reveal request. It's inserted on the first accept and deleted when the last accept is withdrawn or declined. Known limit (README): a push already delivered can't be recalled.
 
 ## Definition of done (every role)
