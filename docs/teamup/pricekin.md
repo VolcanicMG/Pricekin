@@ -1,4 +1,4 @@
-# Pricekin — team contract (v0.8)
+# Pricekin — team contract (v0.9)
 
 Owner: `pricekin-lead`. Roles never edit this file; ask the lead. Changes are committed on `main` and announced to every role. Rule IDs (A/C/H/S/N/R) are what reviewers cite.
 
@@ -340,6 +340,15 @@ Subscription endpoints must be `https:`, port 443, host in an allowlist (`fcm.go
   - `saved_search_hits(saved_search_id, product_id, first_seen_at, pk)`;
   - `watches.source_search_id uuid null references saved_searches on delete set null`.
 - **API (catalog):** `GET/POST /api/saved-searches`, `PATCH/DELETE /api/saved-searches/:id`, `POST /api/saved-searches/:id/run`.
+
+## v0.9 amendments (security round 9)
+- **A7, products:** a product is visible to a viewer only through listings visible to that viewer (the v0.6 predicate). `search()` candidates (plain and saved) require ≥1 visible listing, so a product tracked only by someone else <30 d ago never matches, auto-watches or notifies.
+- **Discovery:**
+  - `discoverProducts` runs `assertSafeTarget` on every URL and returns URLs only.
+  - At the AI cap, saved searches skip discovery (the search still runs) instead of failing.
+  - Run-now and discovery both count in `ai_usage`.
+  - ≤5 new discovery tracks per search per day, counted in the DB.
+- **Ordering:** wishlist's per-watcher listing visibility in `onPriceChange` (W6-1) merges before or with catalog's saved searches.
 
 ## Definition of done (every role)
 Own colocated tests green, `npm run typecheck` + `npm run lint` clean, gitreach_finish verdict in the `done` message. UI: no text overflow at the longest real string at 320 px wide; axe clean; signature-ui style.
