@@ -79,6 +79,7 @@ services:
       APP_HOST: ${APP_HOST:-localhost}
     volumes:
       - ./deploy/nginx.conf.template:/etc/nginx/templates/nginx.conf.template:ro
+      - ./deploy/nginx.js:/etc/nginx/njs/pricekin.js:ro
       - ./deploy/certs:/etc/nginx/certs:ro
       - ./deploy/acme:/var/www/acme:ro
     ports:
