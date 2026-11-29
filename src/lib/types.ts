@@ -365,7 +365,13 @@ export type RequireSession = (opts?: { admin?: boolean; allowTotpPending?: boole
 /** S1. `headers` never carry cookies/auth (platform enforces). */
 export type SafeFetch = (
   url: string,
-  opts?: { method?: 'GET' | 'HEAD' | 'POST'; body?: Uint8Array | string; headers?: Record<string, string>; maxBytes?: number; signal?: AbortSignal },
+  opts?: {
+    method?: 'GET' | 'HEAD' | 'POST'; body?: Uint8Array | string; headers?: Record<string, string>; maxBytes?: number; signal?: AbortSignal;
+    /** 'manual' (default): ≤3 re-validated hops. 'error': any 3xx rejects (AI + API adapters, S1b). */
+    redirect?: 'manual' | 'error';
+    /** Total budget, default 5000, capped at 10000 (AI uses 10000). */
+    timeoutMs?: number;
+  },
 ) => Promise<Response>;
 /** S1's vetted-address undici dispatcher, for clients that need one directly (web-push delivery, N1). */
 export type GetVettedDispatcher = () => Dispatcher;

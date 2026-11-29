@@ -1,4 +1,4 @@
-# Pricekin — team contract (v0.6)
+# Pricekin — team contract (v0.7)
 
 Owner: `pricekin-lead`. Roles never edit this file; ask the lead. Changes are committed on `main` and announced to every role. Rule IDs (A/C/H/S/N/R) are what reviewers cite.
 
@@ -304,6 +304,14 @@ Subscription endpoints must be `https:`, port 443, host in an allowlist (`fcm.go
 - **GTIN trust (anti-placement).** Cross-retailer GTIN merges are trusted only when the GTIN comes from an API adapter or from an admin-allowlisted retailer (`app_settings.trusted_retailers`). A page-scraped GTIN from any other domain matches only within the same retailer (`retailer, external_id`).
 - **trackUrl input:** reject non-global IP-literal hosts, ports other than 80/443 and single-label hosts up front (`bad_request`, no row). Platform exports a typed `UnsafeTargetError` from `@/lib/net/safeFetch`; catalog maps it to `bad_request` with no row written.
 - **e2e price tracking:** seed listings + price_points directly in the DB; there's no test-only fetch allowlist (no security knob that could leak into prod). Ingest is covered by catalog's adapter fixture tests.
+
+## v0.7 amendments
+- **S1b credentials in outbound calls.**
+  - Caller-supplied `Authorization` / `x-api-key` headers are allowed **only** to the fixed API hosts `api.bestbuy.com`, `api.ebay.com`, `api.anthropic.com` and `api.openai.com`.
+  - Those calls use `redirect:'error'`, and credentials are dropped on any cross-origin hop. Cookies are never sent.
+  - safeFetch error messages never include a URL query string or any header value.
+  - API adapters wrap their failures in generic errors (`bestbuy: request failed`), so keys never reach `jobs.last_error` or the logs.
+- **SafeFetch opts** gain `redirect?: 'manual'|'error'` and `timeoutMs?` (default 5000, cap 10000). AI calls use safeFetch directly with `redirect:'error'`, 10 s and 256 KB.
 
 ## Definition of done (every role)
 Own colocated tests green, `npm run typecheck` + `npm run lint` clean, gitreach_finish verdict in the `done` message. UI: no text overflow at the longest real string at 320 px wide; axe clean; signature-ui style.
