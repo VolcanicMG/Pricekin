@@ -51,7 +51,7 @@ export function Settings() {
 
 const DOMAIN = /^(?=.{1,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
 
-/** `app_settings.trusted_retailers` (v0.10: hostnames, minus www.): stores whose page-scraped GTINs may merge across retailers. */
+/** `app_settings.trusted_retailers` (v0.11: hostnames minus one leading www., m. or smile.): stores whose page-scraped GTINs may merge across retailers. */
 function TrustedRetailers({ initial }: { initial: string[] }) {
   const { run, busy, error, ok, dialog, setError } = useAction();
   return (
@@ -61,7 +61,7 @@ function TrustedRetailers({ initial }: { initial: string[] }) {
         onSubmit={(e) => {
           e.preventDefault();
           const raw = String(new FormData(e.currentTarget).get('domains') ?? '');
-          const trustedRetailers = [...new Set(raw.split(/[\s,]+/).map((d) => d.trim().toLowerCase().replace(/^www\./, '')).filter(Boolean))];
+          const trustedRetailers = [...new Set(raw.split(/[\s,]+/).map((d) => d.trim().toLowerCase().replace(/^(www|m|smile)\./, '')).filter(Boolean))];
           const bad = trustedRetailers.find((d) => !DOMAIN.test(d));
           if (bad) return setError(new ApiFailure('bad_request', `"${bad}" isn't a store hostname like shop.example.com.`, 400));
           void run(() => api('/api/admin/settings', { method: 'PATCH', body: { trustedRetailers } }), 'Saved.');

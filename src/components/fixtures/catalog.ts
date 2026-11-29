@@ -61,6 +61,7 @@ const PRODUCTS: Record<string, ProductPageV08> = {
     },
   },
   p2: {
+    externalHistory: null,
     id: 'p2', title: 'LG 65" C5 OLED evo 4K Smart TV', brand: 'LG', category: 'tv', gtin: null, model: 'OLED65C5PUA', unitQty: null, unitKind: null, imageId: null,
     listings: [{ id: 'l4', retailer: 'walmart.com', url: 'https://www.walmart.com/ip/123', status: 'ok', hadAffiliateTag: false, currentCents: last('l4'), inStock: true, lastCheckedAt: iso(5 * 3_600_000) }],
     deal: {
@@ -81,6 +82,7 @@ const PRODUCTS: Record<string, ProductPageV08> = {
     },
   },
   p3: {
+    externalHistory: null,
     id: 'p3', title: 'Anker 737 Power Bank (PowerCore 24K)', brand: 'Anker', category: 'accessories', gtin: '0194644098551', model: 'A1289', unitQty: null, unitKind: null, imageId: null,
     listings: [{ id: 'l5', retailer: 'target.com', url: 'https://www.target.com/p/-/A-1', status: 'ok', hadAffiliateTag: false, currentCents: 11_999, inStock: false, lastCheckedAt: iso(DAY) }],
     deal: {
