@@ -57,7 +57,7 @@ describe('watches + onPriceChange', () => {
     await query('update items set product_id = $2 where id = $1', [item.id, productId]);
     await call(grabRoute.POST, grabber, { params: { id: item.id }, body: {} });
 
-    const change = { productId, listingId: l!.id, retailer: 'shop.example', inStock: true, observedAt: new Date() };
+    const change = { productId, productIds: [productId], listingId: l!.id, retailer: 'shop.example', inStock: true, observedAt: new Date() };
     await onPriceChange({ ...change, previousCents: 12000, cents: 9000 });
     const drops = async (u: string) => query(`select payload from notifications where user_id = $1 and kind = 'price_drop'`, [u]);
     expect(await drops(watcher.id)).toHaveLength(1);
@@ -92,7 +92,7 @@ describe('watches + onPriceChange', () => {
       `insert into listings (product_id, retailer, url, created_by) values ($1, 'other.example', $2, $3) returning id`,
       [productId, `https://other.example/${productId}`, grabber.id],
     );
-    const change = { productId, listingId: l!.id, retailer: 'other.example', inStock: true, observedAt: new Date() };
+    const change = { productId, productIds: [productId], listingId: l!.id, retailer: 'other.example', inStock: true, observedAt: new Date() };
     await onPriceChange({ ...change, previousCents: 12000, cents: 8000 });
     expect(await query(`select 1 from notifications where user_id = $1 and kind = 'price_drop'`, [owner.id])).toHaveLength(0);
     expect((await query<{ armed: boolean; last_alert_at: Date | null }>('select armed, last_alert_at from watches where user_id = $1', [owner.id]))[0]).toEqual({
@@ -137,9 +137,7 @@ describe('v0.11 merged placeholders', () => {
     await query('update items set product_id = $2 where id = $1', [item.id, ph!.id]);
     await call(grabRoute.POST, grabber, { params: { id: item.id }, body: {} });
 
-    // A variable, not a literal: this branch's PriceChange gains `productIds` when main (v0.11) merges.
-    const ev = { productId: t!.id, productIds: [t!.id, ph!.id], listingId: l!.id, retailer: 'shop.example', inStock: true, observedAt: new Date(), previousCents: 12000, cents: 9000 };
-    await onPriceChange(ev);
+    await onPriceChange({ productId: t!.id, productIds: [t!.id, ph!.id], listingId: l!.id, retailer: 'shop.example', inStock: true, observedAt: new Date(), previousCents: 12000, cents: 9000 });
     const drops = async (u: string) => query<{ payload: { productId: string } }>(`select payload from notifications where user_id = $1 and kind = 'price_drop'`, [u]);
     expect(await drops(both.id)).toHaveLength(1);
     expect((await drops(grabber.id)).map((n) => n.payload.productId)).toEqual([t!.id]);
@@ -153,13 +151,21 @@ describe('upsertWatch (v0.8 seam)', () => {
     const { upsertWatch } = await import('@/lib/wishlist/watches');
     const u = await user();
     const [p] = await query<{ id: string }>(`insert into products (title) values ('Lens') returning id`);
-    const searchId = '00000000-0000-4000-8000-000000000001';
+    const [ss] = await query<{ id: string }>(`insert into saved_searches (user_id, q) values ($1, 'lens') returning id`, [u.id]);
+    const searchId = ss!.id;
     await upsertWatch(u.id, p!.id, 5000);
     await upsertWatch(u.id, p!.id, null, searchId);
     expect((await call(watchesRoute.GET, u)).json).toEqual([expect.objectContaining({ productId: p!.id, targetPriceCents: 5000 })]);
     const [q] = await query<{ id: string }>(`insert into products (title) values ('Tripod') returning id`);
     await upsertWatch(u.id, q!.id, null, searchId);
-    expect((await call(watchesRoute.GET, u)).json).toHaveLength(2);
+    const list = (await call(watchesRoute.GET, u)).json;
+    expect(list.map((w: { productId: string; sourceSearchId: string | null }) => [w.productId, w.sourceSearchId])).toEqual([
+      [p!.id, null],
+      [q!.id, searchId],
+    ]);
+    // A user retarget makes the auto-watch their own.
+    await upsertWatch(u.id, q!.id, 100);
+    expect((await call(watchesRoute.GET, u)).json[1]).toMatchObject({ targetPriceCents: 100, sourceSearchId: null });
     await expect(upsertWatch(u.id, '00000000-0000-4000-8000-000000000000', null)).rejects.toThrow('not_found');
   });
 });
