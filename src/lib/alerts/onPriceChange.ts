@@ -1,18 +1,14 @@
 import 'server-only';
 import { query, tx } from '@/lib/db';
+import { visibleListing as sharedVisibleListing } from '@/lib/deals/visibility';
 import { notifyMany } from '@/lib/notify/notify';
 import type { OnPriceChange, PriceChange } from '@/lib/types';
 
 const COOLDOWN_MS = 24 * 3600 * 1000;
 
-/**
- * v0.6 A7 listing-visibility predicate (SQL) for recipient column `uid` and listing placeholder `listing`:
- * a listing someone else created <30 d ago (and the recipient doesn't track) must not move anything they see.
- */
-const visibleListing = (uid: string, listing: string) => `exists (
-  select 1 from listings l where l.id = ${listing}
-     and (l.created_by = ${uid} or l.created_at <= now() - interval '30 days'
-          or exists (select 1 from listing_trackers t where t.listing_id = l.id and t.user_id = ${uid})))`;
+/** A7 (v0.6): the listing at placeholder `listing` is visible to recipient column `uid`, via catalog's single predicate (F5). */
+const visibleListing = (uid: string, listing: string) =>
+  `exists (select 1 from listings l where l.id = ${listing} and ${sharedVisibleListing(uid, 'l')})`;
 const DROP = 0.9; // ≥10 % drop
 
 type WatchState = { targetCents: number | null; armed: boolean; lastAlertAt: Date | null };
