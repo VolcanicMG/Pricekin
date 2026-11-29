@@ -1,4 +1,4 @@
-# Pricekin — team contract (v0.7)
+# Pricekin — team contract (v0.8)
 
 Owner: `pricekin-lead`. Roles never edit this file; ask the lead. Changes are committed on `main` and announced to every role. Rule IDs (A/C/H/S/N/R) are what reviewers cite.
 
@@ -20,7 +20,7 @@ Pricekin tracks prices and says, with visible math, whether a price is good. Sea
 |---|---|
 | lead | `docs/**`, `db/**`, `scripts/migrate.ts`, `src/lib/db.ts`, `src/lib/types.ts`, `worker/registry.ts`, root config (`package.json`, lockfile, `tsconfig.json`, `next.config.*`, `eslint.config.*`, `Dockerfile`, `docker-compose.yml`, `.env.example`), `README.md`, `CLAUDE.md` |
 | platform | `src/instrumentation.ts` (boot hook), `src/lib/auth/**`, `src/lib/crypto/**`, `src/lib/http/**` (route envelope, rate limits, CSRF, client IP, validation, errors, safeHref), `src/lib/net/**` (safeFetch), `src/lib/admin/**`, `src/lib/ai/**`, `src/lib/audit/**`, `src/proxy.ts` (Next 16's renamed middleware), `src/app/api/{auth,admin,setup,invites,me}/**`, `scripts/{unlock,reset-totp,rekey,reset-password}.ts`, `deploy/**` |
-| catalog | `worker/**` (except `registry.ts`), `src/lib/{ingest,search,deals,embed,images}/**`, `src/app/api/{track,listings,products,search,images}/**`, `docs/deal-score.md` (content; lead commits) |
+| catalog | `worker/**` (except `registry.ts`), `src/lib/{ingest,search,deals,embed,images,savedSearch}/**`, `src/app/api/{track,listings,products,search,images,saved-searches}/**`, `docs/deal-score.md` (content; lead commits) |
 | wishlist | `src/lib/{wishlist,alerts,notify}/**`, `src/app/api/{groups,items,grabs,reveals,occasions,notifications,watches}/**` |
 | web | `src/app/**` except `src/app/api/**` (all pages incl. setup, admin, account), `src/components/**`, `src/styles/**`, `public/**` |
 | qa | `tests/**`, `e2e/**`, `load/**`, `vitest.config.ts`, `playwright.config.ts` |
@@ -312,6 +312,34 @@ Subscription endpoints must be `https:`, port 443, host in an allowlist (`fcm.go
   - safeFetch error messages never include a URL query string or any header value.
   - API adapters wrap their failures in generic errors (`bestbuy: request failed`), so keys never reach `jobs.last_error` or the logs.
 - **SafeFetch opts** gain `redirect?: 'manual'|'error'` and `timeoutMs?` (default 5000, cap 10000). AI calls use safeFetch directly with `redirect:'error'`, 10 s and 256 KB.
+
+## v0.8 amendments (Ethan, 11-28): no retailer APIs; saved searches + AI web lookup; camelcamelcamel link
+**These override anything above that conflicts.**
+- **Retailer APIs are dropped entirely.** There are no Best Buy or eBay adapters, keys, retention sweep or attribution. Prices come only from watched pages (`jsonld`, `shopify`) where robots.txt allows. `SecretName = 'ai_key' | 'vapid_private_key'`; the env fallback is `AI_API_KEY` only.
+  - **S1b fixed hosts:** `api.anthropic.com`, `api.openai.com`.
+  - **S1b exception (N1):** web-push delivery may send `Authorization: vapid …` / `Crypto-Key` to the N1 push-host allowlist only, with `redirect:'error'`.
+- **GTIN trust:** cross-retailer merges only for `app_settings.trusted_retailers` (admin-allowlisted). Every other GTIN matches within its own retailer.
+- **Saved searches (catalog).** A user saves `{ q, maxCents?, aiDiscovery }` (≤20 per user). The `catalog.saved_search` RECURRING job (hourly) runs each due search **once a day**:
+  1. **Match:** run `search()` over tracked products, as the owner of the saved search (A7 visibility applies).
+  2. **Discover (optional):** only if `aiDiscovery` is on and an admin connected AI, call platform's `discoverProducts(q, userId)` → ≤10 candidate product-page URLs. Each one goes through `cleanUrl` → `trackUrl` (async, as the saved search's owner, counting toward the 200-per-user and 5000-global caps), ≤5 new tracks per search per day.
+  3. **Watch:** every match not seen before becomes a **watch** for the user, via wishlist's `upsertWatch(userId, productId, targetCents = maxCents, sourceSearchId)`. Alerts then come from the existing `onPriceChange` path with no new alert code. Each new match also posts one `search_match` notification (`{ searchId, q, productId, title }`) via wishlist's `notify()`.
+  - `POST /api/saved-searches/:id/run` runs it now (`expensive` tier).
+- **`discoverProducts` (platform, `@/lib/ai/discover`).**
+  - Uses the provider's built-in web search tool (Anthropic `web_search` server tool / OpenAI Responses `web_search`) through safeFetch (S1b).
+  - **Input** is only `q` (≤200 chars) plus a fixed system prompt asking for **product detail pages** on retailer sites.
+  - **Output** is strictly validated: ≤10 http(s) URLs, no credentials, ≤2048 chars each, deduplicated. Anything else → `null`.
+  - The AI never ranks, never prices, and its prose is discarded. It counts against the AI caps (`ai_usage`). It returns `null` when AI isn't configured.
+  - **Privacy:** the saved-search query is sent to the AI provider. The UI says so on the toggle.
+- **camelcamelcamel link (catalog + web).** `ProductPage.externalHistory = { label: 'camelcamelcamel', url: 'https://camelcamelcamel.com/product/<ASIN>' } | null`, only for Amazon listings with a valid ASIN (`^[A-Z0-9]{10}$`). It's a plain outbound link (`safeHref`, `rel="noopener noreferrer nofollow"`); Pricekin never fetches camelcamelcamel (no API, and its terms forbid automated collection). Amazon/Walmart pages usually come back `blocked`, and the product page says so.
+- **New seams** (types in types.ts):
+  - `discoverProducts` (`@/lib/ai/discover`, platform);
+  - `upsertWatch` (`@/lib/wishlist/watches`, wishlist);
+  - `notify(userId, kind, payload, db?)` (`@/lib/notify/notify`, wishlist).
+- **Migration 004** (lead):
+  - `saved_searches(id, user_id, q, max_cents, ai_discovery, last_run_at, next_run_at, created_at)`;
+  - `saved_search_hits(saved_search_id, product_id, first_seen_at, pk)`;
+  - `watches.source_search_id uuid null references saved_searches on delete set null`.
+- **API (catalog):** `GET/POST /api/saved-searches`, `PATCH/DELETE /api/saved-searches/:id`, `POST /api/saved-searches/:id/run`.
 
 ## Definition of done (every role)
 Own colocated tests green, `npm run typecheck` + `npm run lint` clean, gitreach_finish verdict in the `done` message. UI: no text overflow at the longest real string at 320 px wide; axe clean; signature-ui style.
