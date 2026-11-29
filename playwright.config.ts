@@ -6,6 +6,8 @@ import { defineConfig, devices } from '@playwright/test';
  * APP_ORIGIN in the stack's .env must equal E2E_BASE_URL, or every mutation fails CSRF (H5).
  * Flows share one fresh database (first-run setup happens once), so they run serially in one worker.
  */
+const baseURL = process.env.E2E_BASE_URL ?? 'http://localhost';
+
 export default defineConfig({
   testDir: './e2e',
   workers: 1,
@@ -15,7 +17,9 @@ export default defineConfig({
   expect: { timeout: 10_000 },
   reporter: [['list'], ['html', { open: 'never' }]],
   use: {
-    baseURL: process.env.E2E_BASE_URL ?? 'http://localhost',
+    baseURL,
+    // The compose nginx serves a self-signed test cert (deploy/certs, never committed).
+    ignoreHTTPSErrors: baseURL.startsWith('https:'),
     trace: 'retain-on-failure',
     screenshot: 'only-on-failure',
   },
