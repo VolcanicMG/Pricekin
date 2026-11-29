@@ -13,12 +13,14 @@ vi.mock('./ai', () => ({ rewriteQuery: aiMock.fn }));
 afterAll(() => pool.end());
 
 let n = 0;
-async function prod(title: string, o: { category?: string; brand?: string; price?: number; inStock?: boolean; retailer?: string } = {}): Promise<string> {
+async function prod(title: string, o: { category?: string; brand?: string; price?: number; inStock?: boolean; retailer?: string; createdBy?: string } = {}): Promise<string> {
   const [p] = await query<{ id: string }>('insert into products (title, category, brand) values ($1, $2, $3) returning id', [title, o.category ?? null, o.brand ?? null]);
-  if (o.price !== undefined) {
-    const [l] = await query<{ id: string }>('insert into listings (product_id, retailer, url, created_at) values ($1, $2, $3, now() - make_interval(days => 31)) returning id', [p!.id, o.retailer ?? `s${++n}.example`, `https://s${++n}.example/${n}`]);
-    await query('insert into price_points (listing_id, observed_at, price_cents, in_stock) values ($1, now(), $2, $3)', [l!.id, o.price, o.inStock ?? true]);
-  }
+  // A7/V8-1: a product is searchable only through visible listings, so every fixture has one (backdated 31 d unless createdBy is given).
+  const [l] = await query<{ id: string }>(
+    "insert into listings (product_id, retailer, url, created_by, created_at) values ($1, $2, $3, $4, now() - make_interval(days => $5::int)) returning id",
+    [p!.id, o.retailer ?? `s${++n}.example`, `https://s${++n}.example/${n}`, o.createdBy ?? null, o.createdBy ? 0 : 31],
+  );
+  if (o.price !== undefined) await query('insert into price_points (listing_id, observed_at, price_cents, in_stock) values ($1, now(), $2, $3)', [l!.id, o.price, o.inStock ?? true]);
   return p!.id;
 }
 const U = '00000000-0000-4000-8000-000000000001';

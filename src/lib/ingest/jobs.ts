@@ -1,6 +1,7 @@
 import { query } from '@/lib/db';
 import { downloadImage, ImageRejected, storeImage, type ImageFetch } from '@/lib/images/store';
 import type { JobHandler, JobHandlers } from '@/lib/types';
+import { jobs as savedSearchJobs } from '@/lib/savedSearch/jobs';
 import { BlockedError, GoneError } from './errors';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -30,6 +31,7 @@ export function imageJob(fetch: ImageFetch): JobHandler {
 
 /** catalog job handlers, keyed by `jobs.kind`. The fetch is bound lazily so importing this stays cheap. */
 export const jobs: JobHandlers = {
+  ...savedSearchJobs,
   'catalog.image': async (payload, signal) => {
     const { politeImageFetch } = await import('./deps');
     return imageJob(politeImageFetch)(payload, signal);

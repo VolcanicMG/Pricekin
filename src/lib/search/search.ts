@@ -49,6 +49,7 @@ export const search: Search = async ({ q, ai, limit }, userId) => {
         where p.merged_into is null
           and ($1::text = '' or p.search @@ q.q1 or p.search @@ q.q2 or word_similarity($1::text, p.title) >= $8)
           and ($3::text[] is null or p.category ilike any($3) or p.title ilike any($3))
+          and exists (select 1 from listings l where l.product_id = p.id and ${visibleListing('$9')})
      ),
      latest as (
        select distinct on (l.id) l.product_id, pp.price_cents, pp.in_stock
