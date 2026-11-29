@@ -28,7 +28,7 @@ export function Users() {
       {list.data && users.length === 0 && <Empty>No users.</Empty>}
       <ul className="list">
         {[...pending, ...users.filter((u) => u.status !== 'pending')].map((u) => (
-          <li key={u.id} className="stack-sm">
+          <li key={u.id}><article className="stack-sm" aria-label={`User: ${u.displayName}`}>
             <div className="row-between">
               <div className="grow stack-sm" style={{ gap: 2 }}>
                 <Trunc as="strong" text={u.displayName} />
@@ -81,7 +81,7 @@ export function Users() {
               </div>
             )}
             {reset?.id === u.id && <ShownOnce value={reset.url} what="reset link" />}
-          </li>
+          </article></li>
         ))}
       </ul>
       {dialog}
