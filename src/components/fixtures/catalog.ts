@@ -1,0 +1,178 @@
+import { ApiFailure } from '../api';
+import type { MyListingRow, PriceHistory, SearchResult } from '@/lib/types';
+import { LONG, type FixtureRoute } from './types';
+import type { ProductPageV08, SavedSearch, WatchV08 } from '../v08';
+
+const DAY = 86_400_000;
+const NOW = Date.now();
+const iso = (msAgo: number) => new Date(NOW - msAgo).toISOString();
+
+// Deterministic LCG so the chart shape is stable across reloads.
+let seed = 42;
+const rand = () => ((seed = (seed * 1_103_515_245 + 12_345) % 2 ** 31) / 2 ** 31);
+
+/** Change-points only: a new price every 2-9 days, drifting around `base`. */
+function walk(listingId: string, days: number, base: number): PriceHistory['points'] {
+  const pts: PriceHistory['points'] = [];
+  let cents = base;
+  for (let d = days; d >= 0; d -= 2 + Math.floor(rand() * 8)) {
+    cents = Math.max(base * 0.7, Math.min(base * 1.15, cents + Math.round((rand() - 0.5) * base * 0.12)));
+    pts.push({ listingId, at: iso(d * DAY), cents: Math.round(cents / 100) * 100 - 1 });
+  }
+  return pts;
+}
+
+const HISTORY: Record<string, PriceHistory['points']> = {
+  p1: [...walk('l1', 120, 34_900), ...walk('l2', 120, 36_900), ...walk('l3', 95, 33_900)],
+  p2: walk('l4', 120, 89_900),
+  p3: [{ listingId: 'l5', at: iso(3 * DAY), cents: 12_999 }, { listingId: 'l5', at: iso(1 * DAY), cents: 11_999 }],
+};
+const last = (id: string) => HISTORY[id === 'l4' ? 'p2' : id === 'l5' ? 'p3' : 'p1']!.filter((p) => p.listingId === id).at(-1)!.cents;
+
+const PRODUCTS: Record<string, ProductPageV08> = {
+  p1: {
+    externalHistory: { label: 'camelcamelcamel', url: 'https://camelcamelcamel.com/product/B0DXYZ1234' },
+    id: 'p1', title: LONG.title, brand: 'Sony', category: 'headphones', gtin: '0027242923782', model: 'WH1000XM6/B', unitQty: null, unitKind: null, imageId: null,
+    listings: [
+      { id: 'l1', retailer: 'crutchfield.com', url: 'https://www.crutchfield.com/p_sony-wh1000xm6.html', status: 'ok', hadAffiliateTag: false, currentCents: last('l1'), inStock: true, lastCheckedAt: iso(40 * 60_000) },
+      { id: 'l2', retailer: 'amazon.com', url: LONG.url, status: 'blocked', hadAffiliateTag: true, currentCents: last('l2'), inStock: null, lastCheckedAt: iso(2 * DAY) },
+      { id: 'l3', retailer: 'refurbished-electronics-outlet-store.example.co.uk', url: 'https://refurbished-electronics-outlet-store.example.co.uk/products/wh1000xm6', status: 'ok', hadAffiliateTag: false, currentCents: last('l3'), inStock: true, lastCheckedAt: iso(3 * 3_600_000) },
+    ],
+    deal: {
+      productId: 'p1', currency: 'USD',
+      current: { cents: last('l1'), retailer: 'crutchfield.com', listingId: 'l1', inStock: true },
+      listCents: 44_999,
+      windows: [
+        { days: 30, lowCents: 31_900, medianCents: 34_900, highCents: 37_900, points: 14 },
+        { days: 90, lowCents: 29_900, medianCents: 34_900, highCents: 39_900, points: 41 },
+      ],
+      percentile365: 18,
+      fakeSale: null,
+      otherRetailers: [{ retailer: 'amazon.com', cents: last('l2'), listingId: 'l2' }, { retailer: 'refurbished-electronics-outlet-store.example.co.uk', cents: last('l3'), listingId: 'l3' }],
+      seasonal: 'Headphones usually dip around Black Friday; this price is already near that low.',
+      verdict: 'buy',
+      reasons: [
+        'Now $339.99 at crutchfield.com — 3% below the 90-day median of $349.00.',
+        'In the bottom 18% of prices seen in the last 120 days.',
+        'Within $40 of the 90-day low ($299.00 on an earlier sale).',
+        'Ignoring listings that are blocked or out of stock.',
+      ],
+      historyDays: 120,
+    },
+  },
+  p2: {
+    externalHistory: null,
+    id: 'p2', title: 'LG 65" C5 OLED evo 4K Smart TV', brand: 'LG', category: 'tv', gtin: null, model: 'OLED65C5PUA', unitQty: null, unitKind: null, imageId: null,
+    listings: [{ id: 'l4', retailer: 'walmart.com', url: 'https://www.walmart.com/ip/123', status: 'ok', hadAffiliateTag: false, currentCents: last('l4'), inStock: true, lastCheckedAt: iso(5 * 3_600_000) }],
+    deal: {
+      productId: 'p2', currency: 'USD',
+      current: { cents: last('l4'), retailer: 'walmart.com', listingId: 'l4', inStock: true },
+      listCents: 249_999,
+      windows: [
+        { days: 30, lowCents: 84_900, medianCents: 89_900, highCents: 99_900, points: 9 },
+        { days: 90, lowCents: 79_900, medianCents: 89_900, highCents: 99_900, points: 30 },
+      ],
+      percentile365: 71,
+      fakeSale: { flagged: true, reason: 'The "was $2,499.99" list price was never observed; the highest real price in 120 days is $999.' },
+      otherRetailers: [],
+      seasonal: null,
+      verdict: 'wait',
+      reasons: ['Now above the 90-day median of $899.00.', 'The advertised discount is against a list price we never saw.'],
+      historyDays: 120,
+    },
+  },
+  p3: {
+    externalHistory: null,
+    id: 'p3', title: 'Anker 737 Power Bank (PowerCore 24K)', brand: 'Anker', category: 'accessories', gtin: '0194644098551', model: 'A1289', unitQty: null, unitKind: null, imageId: null,
+    listings: [{ id: 'l5', retailer: 'target.com', url: 'https://www.target.com/p/-/A-1', status: 'ok', hadAffiliateTag: false, currentCents: 11_999, inStock: false, lastCheckedAt: iso(DAY) }],
+    deal: {
+      productId: 'p3', currency: 'USD', current: { cents: 11_999, retailer: 'target.com', listingId: 'l5', inStock: false }, listCents: null,
+      windows: [], percentile365: null, fakeSale: null, otherRetailers: [], seasonal: null,
+      verdict: 'unknown', reasons: ['Only 3 days of price history so far.'], historyDays: 3,
+    },
+  },
+};
+
+let saved: SavedSearch[] = [
+  { id: 's1', q: '4k oled tv under $1000', maxCents: 100_000, aiDiscovery: true, lastRunAt: iso(5 * 3_600_000), nextRunAt: new Date(Date.now() + 19 * 3_600_000).toISOString(), createdAt: iso(20 * DAY), matchCount: 3 },
+  { id: 's2', q: LONG.title, maxCents: null, aiDiscovery: false, lastRunAt: null, nextRunAt: new Date(Date.now() + 3_600_000).toISOString(), createdAt: iso(DAY), matchCount: 0 },
+];
+let watches: WatchV08[] = [
+  { productId: 'p1', title: LONG.title, imageId: null, targetPriceCents: 29_900, armed: true, createdAt: iso(30 * DAY), sourceSearchId: null },
+  { productId: 'p2', title: PRODUCTS.p2!.title, imageId: null, targetPriceCents: null, armed: false, createdAt: iso(10 * DAY), sourceSearchId: 's1' },
+];
+
+let mine: MyListingRow[] = PRODUCTS.p1!.listings.slice(0, 2).concat(PRODUCTS.p3!.listings).map((l) => {
+  const p = Object.values(PRODUCTS).find((x) => x.listings.some((y) => y.id === l.id))!;
+  return { listingId: l.id, productId: p.id, title: p.title, retailer: l.retailer, url: l.url, status: l.status, currentCents: l.currentCents, trackedAt: iso(40 * DAY), lastCheckedAt: l.lastCheckedAt };
+});
+
+function product(id: string): ProductPageV08 {
+  const p = PRODUCTS[id];
+  if (!p) throw new ApiFailure('not_found', 'Not found.', 404);
+  return p;
+}
+
+function search(q: string, ai: boolean): SearchResult {
+  const max = /under \$?(\d+)/i.exec(q);
+  const usedAi = ai && !/offline/i.test(q);
+  return {
+    parsed: {
+      terms: q.replace(/under \$?\d+/i, '').split(/\s+/).filter(Boolean),
+      ...(usedAi ? { category: 'tv', specs: { resolution: '4K', 'panel type': 'OLED' } } : { specs: {} }),
+      ...(max ? { maxCents: Number(max[1]) * 100 } : {}),
+    },
+    usedAi,
+    results: /nothing/i.test(q)
+      ? []
+      : Object.values(PRODUCTS).map((p) => ({ productId: p.id, title: p.title, best: p.deal.current, verdict: p.deal.verdict, matchReason: usedAi ? 'AI: category tv, spec 4K' : `Full-text match on "${q.split(' ')[0]}" · typo-tolerant` })),
+  };
+}
+
+export const routes: FixtureRoute[] = [
+  { method: 'GET', path: /^\/api\/search$/, handle: ({ query }) => search(query.get('q') ?? '', query.get('ai') === '1') },
+  { method: 'GET', path: /^\/api\/products\/(?<id>[^/]+)$/, handle: ({ params }) => product(params.id!) },
+  {
+    method: 'GET', path: /^\/api\/products\/(?<id>[^/]+)\/history$/,
+    handle: ({ params, query }): PriceHistory => {
+      product(params.id!);
+      const from = NOW - Number(query.get('days') ?? 90) * DAY;
+      return { points: HISTORY[params.id!]!.filter((p) => Date.parse(p.at) >= from) };
+    },
+  },
+  { method: 'GET', path: /^\/api\/listings$/, handle: () => mine },
+  { method: 'DELETE', path: /^\/api\/listings\/(?<id>[^/]+)\/track$/, handle: ({ params }) => void (mine = mine.filter((l) => l.listingId !== params.id)) },
+  {
+    method: 'POST', path: /^\/api\/track$/,
+    handle: ({ body }) => {
+      const url = String((body as { url?: unknown })?.url ?? '');
+      if (/ratelimit/.test(url)) throw new ApiFailure('rate_limited', 'Too many requests.', 429);
+      if (!/^https:\/\/(www\.)?(amazon|crutchfield|walmart|target)\./.test(url)) throw new ApiFailure('bad_request', 'Unsupported URL.', 400);
+      return { productId: 'p1', listingId: 'l1', ...(/[?&](tag|utm_)/.test(url) ? { cleanedAffiliateTag: true as const } : {}) };
+    },
+  },
+  { method: 'GET', path: /^\/api\/saved-searches$/, handle: () => saved },
+  {
+    method: 'POST', path: /^\/api\/saved-searches$/,
+    handle: ({ body }) => {
+      const b = body as Pick<SavedSearch, 'q' | 'maxCents' | 'aiDiscovery'>;
+      const s: SavedSearch = { ...b, id: `s${Date.now()}`, lastRunAt: null, nextRunAt: new Date(Date.now() + 3_600_000).toISOString(), createdAt: new Date().toISOString(), matchCount: 0 };
+      saved = [...saved, s];
+      return s;
+    },
+  },
+  { method: 'PATCH', path: /^\/api\/saved-searches\/(?<id>[^/]+)$/, handle: ({ params, body }) => (saved = saved.map((s) => (s.id === params.id ? { ...s, ...(body as object) } : s))).find((s) => s.id === params.id) },
+  { method: 'DELETE', path: /^\/api\/saved-searches\/(?<id>[^/]+)$/, handle: ({ params }) => void (saved = saved.filter((s) => s.id !== params.id)) },
+  { method: 'POST', path: /^\/api\/saved-searches\/(?<id>[^/]+)\/run$/, handle: ({ params }) => void (saved = saved.map((s) => (s.id === params.id ? { ...s, lastRunAt: new Date().toISOString(), matchCount: s.matchCount + 1 } : s))) },
+  { method: 'GET', path: /^\/api\/watches$/, handle: () => watches },
+  {
+    method: 'PUT', path: /^\/api\/watches\/(?<id>[^/]+)$/,
+    handle: ({ params, body }) => {
+      const p = product(params.id!);
+      const w: WatchV08 = { sourceSearchId: watches.find((x) => x.productId === p.id)?.sourceSearchId ?? null, productId: p.id, title: p.title, imageId: p.imageId, targetPriceCents: (body as { targetPriceCents: number | null }).targetPriceCents, armed: true, createdAt: iso(0) };
+      watches = [...watches.filter((x) => x.productId !== p.id), w];
+      return w;
+    },
+  },
+  { method: 'DELETE', path: /^\/api\/watches\/(?<id>[^/]+)$/, handle: ({ params }) => void (watches = watches.filter((w) => w.productId !== params.id)) },
+];

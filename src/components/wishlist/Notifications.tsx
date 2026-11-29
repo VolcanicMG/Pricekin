@@ -1,0 +1,162 @@
+'use client';
+import Link from 'next/link';
+import { useEffect, useState } from 'react';
+import type { Notification as Notif, VapidKey } from '@/lib/types';
+import { api, ApiFailure, money, useApi, when } from '../api';
+import type { SearchMatch } from '../v08';
+import { Note, useAction } from '../forms';
+import { Empty, Panel } from '../ui';
+
+export function Notifications() {
+  const notifs = useApi<Notif[]>('/api/notifications');
+  const { run, busy, error, dialog } = useAction();
+  const unread = (notifs.data ?? []).filter((n) => !n.readAt).length;
+  return (
+    <div className="stack">
+      <div className="row-between">
+        <h1 style={{ margin: 0 }}>Notifications</h1>
+        <button
+          type="button"
+          className="btn btn-sm"
+          disabled={busy || unread === 0}
+          onClick={() => void run(() => api('/api/notifications/read', { method: 'POST', body: {} })).then((ok) => { if (ok) void notifs.reload(); })}
+        >
+          Mark all read
+        </button>
+      </div>
+      <Note error={error} />
+      {dialog}
+      <div className="grid-2">
+        <Panel title={unread ? `Inbox · ${unread} unread` : 'Inbox'}>
+          <Note error={notifs.error} />
+          {notifs.loading && !notifs.data && <p className="dim">Loading…</p>}
+          {notifs.data?.length === 0 && <Empty>Nothing yet.</Empty>}
+          <ul className="list">
+            {notifs.data?.map((n) => (
+              <li key={n.id} className="row wl-notif">
+                <span className={`dot ${n.readAt ? 'wl-read' : 'wl-unread'}`} aria-hidden />
+                <span className="grow">
+                  {!n.readAt && <span className="sr-only">Unread: </span>}
+                  <Body n={n} />
+                  <span className="small dim">{when(n.createdAt, true)}</span>
+                </span>
+              </li>
+            ))}
+          </ul>
+        </Panel>
+        <PushPanel />
+      </div>
+    </div>
+  );
+}
+
+function Body({ n }: { n: Notif | SearchMatch }) {
+  switch (n.kind) {
+    case 'search_match':
+      return <span>Your saved search <strong>“{n.payload.q}”</strong> found <Link href={`/products/${encodeURIComponent(n.payload.productId)}`}><strong>{n.payload.title}</strong></Link>. It&apos;s now on your <Link href="/tracking">watches</Link>.</span>;
+    case 'price_drop': {
+      const p = n.payload;
+      return (
+        <span className="stack-sm wl-gap0">
+          <Link href={`/products/${encodeURIComponent(p.productId)}`}><strong>{p.title}</strong></Link>
+          <span className="small">
+            Price drop at <span className="mono">{p.retailer}</span>: {p.previousCents !== null && <><s className="mono dim">{money(p.previousCents)}</s> → </>}
+            <span className="mono">{money(p.cents)}</span>
+          </span>
+        </span>
+      );
+    }
+    case 'item_removed':
+      return <span>Something you were getting was removed: <Link href="/shopping"><strong>{n.payload.title}</strong></Link></span>;
+    case 'item_unshared':
+      return <span>Something you were getting is no longer shared with you: <Link href="/shopping"><strong>{n.payload.title}</strong></Link></span>;
+    case 'reveal_requested':
+      return <span>Someone asked who got <strong>{n.payload.title}</strong>. <Link href="/reveals">Answer</Link></span>;
+    case 'reveal_answered':
+      return <span>You have an answer about <strong>{n.payload.title}</strong>. <Link href="/wishlist">See wishlist</Link></span>;
+    case 'occasion_past':
+      return <span><strong>{n.payload.name}</strong> has passed. <Link href="/occasions">Re-list items?</Link></span>;
+    case 'member_joined':
+      return <span><strong>{n.payload.member.displayName}</strong> joined <Link href={`/groups/${encodeURIComponent(n.payload.groupId)}`}>{n.payload.groupName}</Link></span>;
+    case 'approval_needed':
+      return <span><strong>{n.payload.displayName}</strong> ({n.payload.email}) is waiting for approval. <Link href="/admin/users">Review</Link></span>;
+  }
+}
+
+/** base64url → bytes, for `applicationServerKey`. */
+function b64url(s: string): Uint8Array<ArrayBuffer> {
+  const bin = atob(s.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((s.length + 3) % 4));
+  return Uint8Array.from(bin, (c) => c.charCodeAt(0));
+}
+
+type PushState = 'checking' | 'unsupported' | 'denied' | 'on' | 'off';
+
+/** N1 opt-in. The service worker (public/sw.js) shows the pushes. */
+function PushPanel() {
+  const [state, setState] = useState<PushState>('checking');
+  const { run, busy, error, dialog } = useAction();
+  useEffect(() => {
+    void (async (): Promise<PushState> => {
+      if (!('serviceWorker' in navigator) || !('PushManager' in window)) return 'unsupported';
+      if (Notification.permission === 'denied') return 'denied';
+      const sub = await (await navigator.serviceWorker.ready).pushManager.getSubscription();
+      return sub ? 'on' : 'off';
+    })().then(setState);
+  }, []);
+
+  const enable = () =>
+    void run(async () => {
+      const { publicKey } = await api<VapidKey>('/api/notifications/vapid-key');
+      const reg = await navigator.serviceWorker.ready;
+      let sub: PushSubscription;
+      try {
+        sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64url(publicKey) });
+      } catch (e) {
+        if (Notification.permission === 'denied') return setState('denied');
+        throw e;
+      }
+      const { endpoint, keys } = sub.toJSON();
+      try {
+        await api('/api/notifications/push-subscribe', { method: 'POST', body: { endpoint, keys } });
+      } catch (e) {
+        await sub.unsubscribe().catch(() => {});
+        // 10-device cap (N1): the 11th subscription is a 409.
+        if (e instanceof ApiFailure && e.code === 'conflict') throw new ApiFailure('conflict', 'Too many devices have push turned on. Turn it off on another device first.', 409);
+        throw e;
+      }
+      setState('on');
+    });
+  const disable = () =>
+    void run(async () => {
+      const sub = await (await navigator.serviceWorker.ready).pushManager.getSubscription();
+      if (sub) {
+        await api('/api/notifications/push-subscribe', { method: 'DELETE', body: { endpoint: sub.endpoint } });
+        await sub.unsubscribe();
+      }
+      setState('off');
+    });
+
+  return (
+    <Panel title="Push notifications">
+      <div className="stack-sm small">
+        {state === 'checking' && <p className="dim">Checking…</p>}
+        {state === 'unsupported' && <p className="muted">This browser doesn&apos;t support push notifications.</p>}
+        {state === 'denied' && <p className="muted">Notifications are blocked for this site. Allow them in your browser&apos;s site settings, then reload.</p>}
+        {state === 'off' && (
+          <>
+            <p className="muted">Get price drops and reveal requests on this device.</p>
+            <button type="button" className="btn btn-sm wl-self-start" disabled={busy} onClick={enable}>Turn on</button>
+          </>
+        )}
+        {state === 'on' && (
+          <>
+            <p className="muted">On for this device.</p>
+            <button type="button" className="btn btn-sm wl-self-start" disabled={busy} onClick={disable}>Turn off</button>
+          </>
+        )}
+        <Note error={error} />
+        {dialog}
+      </div>
+    </Panel>
+  );
+}

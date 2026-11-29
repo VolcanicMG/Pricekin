@@ -1,0 +1,26 @@
+import { ApiFailure } from '../api';
+
+/** Date-only (`YYYY-MM-DD…`) in the viewer's locale, without the UTC-midnight off-by-one. */
+export function day(iso: string): string {
+  return new Date(`${iso.slice(0, 10)}T00:00:00`).toLocaleDateString(undefined, { dateStyle: 'medium' });
+}
+
+/** Today as `YYYY-MM-DD` in local time. */
+export function today(): string {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+/** Groups rows by key, keeping first-seen order. */
+export function groupBy<T>(rows: T[], key: (r: T) => string): [string, T[]][] {
+  const m = new Map<string, T[]>();
+  for (const r of rows) {
+    const k = key(r);
+    m.set(k, [...(m.get(k) ?? []), r]);
+  }
+  return [...m];
+}
+
+export const isNotFound = (e: unknown) => e instanceof ApiFailure && e.status === 404;
+
+export const A9_NOTE = "Grabs are hidden from the owner. They aren't hidden from whoever runs this server.";
