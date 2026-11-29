@@ -1,0 +1,73 @@
+import { describe, expect, it } from 'vitest';
+import { cleanUrl, retailerOf } from './cleanUrl';
+
+const T = 'https://www.target.com/p/widget/-/A-123?color=red';
+
+describe('cleanUrl params', () => {
+  it('strips Amazon tag/linkCode/ascsubtag and ref path', () => {
+    const r = cleanUrl('https://www.amazon.com/Widget/dp/B0ABC12345/ref=sr_1_1?tag=blog-20&linkCode=ll1&ascsubtag=x&th=1&keywords=a');
+    expect(r).toEqual({ url: 'https://www.amazon.com/Widget/dp/B0ABC12345?th=1&keywords=a', stripped: true });
+  });
+  it('strips eBay campaign params', () => {
+    const r = cleanUrl('https://www.ebay.com/itm/1234567890?hash=item1&mkcid=1&mkrid=711-53200-19255-0&campid=5338&mkevt=1&toolid=10001&customid=z');
+    expect(r.url).toBe('https://www.ebay.com/itm/1234567890?hash=item1');
+    expect(r.stripped).toBe(true);
+  });
+  it('strips click ids and utm_*, keeps real params, drops fragment', () => {
+    const r = cleanUrl('https://shop.example.com/p?id=7&irclickid=a&awc=b&cjevent=c&sscid=d&utm_source=x&UTM_Medium=y&gclid=g&fbclid=f#reviews');
+    expect(r).toEqual({ url: 'https://shop.example.com/p?id=7', stripped: true });
+  });
+  it('does not strip a generic "tag" param off Amazon', () => {
+    expect(cleanUrl('https://shop.example.com/p?tag=red')).toEqual({ url: 'https://shop.example.com/p?tag=red', stripped: false });
+  });
+  it('leaves a clean URL alone', () => {
+    expect(cleanUrl('https://www.bestbuy.com/site/x/123.p?skuId=123')).toEqual({ url: 'https://www.bestbuy.com/site/x/123.p?skuId=123', stripped: false });
+  });
+  it('throws bad_request on garbage, non-http(s) and credentials', () => {
+    for (const bad of ['not a url', 'ftp://x.com/a', 'javascript:alert(1)', 'https://u:p@x.com/a']) {
+      expect(() => cleanUrl(bad), bad).toThrow(expect.objectContaining({ code: 'bad_request' }));
+    }
+  });
+});
+
+describe('cleanUrl redirectors', () => {
+  const enc = encodeURIComponent;
+  it.each([
+    ['linksynergy', `https://click.linksynergy.com/deeplink?id=abc&mid=1&murl=${enc(T)}`],
+    ['redirectingat', `https://go.redirectingat.com/?id=1X&url=${enc(T)}&sref=blog`],
+    ['awin', `https://www.awin1.com/cread.php?awinmid=1&awinaffid=2&ued=${enc(T)}`],
+    ['cj anrdoezrs url=', `https://www.anrdoezrs.net/click-1-2?url=${enc(T)}`],
+    ['cj dpbolvw path', `https://www.dpbolvw.net/links/1/type/dlg/sid/s/${T}`],
+    ['cj jdoqocy', `https://www.jdoqocy.com/click-1-2?url=${enc(T)}`],
+    ['cj kqzyfj', `https://www.kqzyfj.com/click-1-2?url=${enc(T)}`],
+    ['cj tkqlhce', `https://www.tkqlhce.com/click-1-2?url=${enc(T)}`],
+    ['shareasale no scheme', `https://www.shareasale.com/r.cfm?b=1&u=2&m=3&urllink=${enc('www.target.com/p/widget/-/A-123?color=red')}`],
+    ['amazon gp/redirect', `https://www.amazon.com/gp/redirect.html?location=${enc(T)}&tag=x-20`],
+  ])('unwraps %s', (_n, link) => {
+    expect(cleanUrl(link)).toEqual({ url: T, stripped: true });
+  });
+  it('unwraps nested redirectors and strips the target params', () => {
+    const inner = `https://www.awin1.com/cread.php?ued=${enc(T + '&utm_source=a')}`;
+    expect(cleanUrl(`https://click.linksynergy.com/deeplink?murl=${enc(inner)}`).url).toBe(T);
+  });
+  it('is recursion-limited', () => {
+    let u = T;
+    for (let i = 0; i < 6; i++) u = `https://click.linksynergy.com/deeplink?murl=${enc(u)}`;
+    expect(cleanUrl(u).url).toContain('linksynergy');
+  });
+  it('does not unwrap when the target is missing or not http(s)', () => {
+    expect(cleanUrl('https://click.linksynergy.com/deeplink?id=abc').url).toBe('https://click.linksynergy.com/deeplink?id=abc');
+    expect(cleanUrl(`https://click.linksynergy.com/deeplink?murl=${enc('javascript:alert(1)')}`).stripped).toBe(false);
+  });
+});
+
+describe('retailerOf', () => {
+  it.each([
+    ['https://www.bestbuy.com/x', 'bestbuy.com'],
+    ['https://WWW.EBAY.com/itm/1', 'ebay.com'],
+    ['https://shop.example.com/p', 'example.com'],
+    ['https://www.amazon.co.uk/dp/1', 'amazon.co.uk'],
+    ['https://foo.myshopify.com/products/a', 'foo.myshopify.com'],
+    ['http://127.0.0.1/x', '127.0.0.1'],
+  ])('%s', (u, r) => expect(retailerOf(u)).toBe(r));
+});
