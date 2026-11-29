@@ -28,8 +28,12 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22.23.1
-      # ponytail: npm ci with scripts off until depguard.yml pins a guard release; then switch to `guard ci`.
-      - run: npm ci --ignore-scripts
+      - name: Install guard (pinned depguard v1.4.0, checksum from the release's SHA256SUMS)
+        run: |
+          curl -fsSLo guard https://github.com/VolcanicMG/depguard/releases/download/v1.4.0/guard-linux-amd64
+          echo 'edc1cd19fd231cc4b51c4ab76ca95a7df09b98b5e56d2d94f7172e32a8776b1b  guard' | sha256sum -c -
+          chmod +x guard && sudo mv guard /usr/local/bin/
+      - run: guard ci
       - run: npm run typecheck
       - run: npm run lint
       - run: npm test

@@ -1,0 +1,5 @@
+# Dev only: `cp docker-compose.override.yml.example docker-compose.override.yml` (gitignored).
+# Compose merges it automatically. Never use it on a deployed box: it publishes Postgres.
+services:
+  db:
+    ports: ["127.0.0.1:5432:5432"]

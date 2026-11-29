@@ -7,3 +7,8 @@ node_modules
 coverage
 test-results
 playwright-report
+secrets
+deploy/certs
+deploy/acme
+deploy/letsencrypt
+docker-compose.override.yml

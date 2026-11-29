@@ -1,4 +1,4 @@
-# Day-0 compose. platform/lead harden it (secrets, read-only fs, networks).
+# Production stack: `docker compose up -d --build` (README "Deploy"). Dev ports: docker-compose.override.yml.example.
 name: pricekin
 
 services:
@@ -12,11 +12,10 @@ services:
       POSTGRES_USER: postgres
     volumes:
       - pgdata:/var/lib/postgresql/data
-      # First boot only: db/bootstrap.sql + role passwords. Then `npm run migrate` as pricekin_migrate.
+      # First boot only: db/bootstrap.sql + role passwords. The `migrate` service then runs as pricekin_migrate.
       - ./db/bootstrap.sql:/pricekin/bootstrap.sql:ro
       - ./db/init-roles.sh:/docker-entrypoint-initdb.d/10_pricekin_roles.sh:ro
-    # Ops: no host port. Dev-only override:
-    # ports: ["127.0.0.1:5432:5432"]
+    # No host port; dev publishes one via docker-compose.override.yml.example.
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U postgres -d pricekin"]
       interval: 5s
@@ -24,8 +23,9 @@ services:
       retries: 20
     restart: unless-stopped
 
-  # vitest only: throwaway, in-memory.
+  # vitest only: throwaway, in-memory. Not part of the deployed stack: `docker compose up -d db-test`.
   db-test:
+    profiles: [test]
     image: postgres:17@sha256:97fb53376be3e4fb1a8a61421daa69dcc3bf2fa39bda3259f5245f9a455af1a9
     environment:
       POSTGRES_USER: postgres
@@ -44,25 +44,36 @@ services:
   app:
     build: .
     env_file: [{ path: .env.app, required: false }]
+    environment:
+      APP_KEY_FILE: /run/secrets/app_key
+    secrets: [app_key]
     networks: [edge, app_db, app_out]
     depends_on:
-      db: { condition: service_healthy }
+      migrate: { condition: service_completed_successfully }
     # No ports: only nginx reaches it (H6).
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/health').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      start_period: 30s
+      retries: 5
     restart: unless-stopped
 
   worker:
     build: .
     command: ["npm", "run", "worker"]
     env_file: [{ path: .env.app, required: false }]
+    environment:
+      APP_KEY_FILE: /run/secrets/app_key
+    secrets: [app_key]
     networks: [worker_db, worker_out]
     depends_on:
-      db: { condition: service_healthy }
+      migrate: { condition: service_completed_successfully }
     restart: unless-stopped
 
-  # One-shot: `docker compose --profile ops run --rm migrate`. Holds only the migrate credential.
+  # One-shot on every `up`; app + worker wait for it. Holds only the migrate credential (root .env).
   migrate:
     build: .
-    profiles: [ops]
     command: ["npm", "run", "migrate"]
     environment:
       DATABASE_URL_MIGRATE: ${DATABASE_URL_MIGRATE:-}
@@ -87,7 +98,7 @@ services:
       - "443:443"
     networks: [edge]
     depends_on:
-      - app
+      app: { condition: service_healthy }
     restart: unless-stopped
 
 networks:
@@ -99,3 +110,8 @@ networks:
 
 volumes:
   pgdata:
+
+secrets:
+  # `openssl rand -base64 32 > secrets/app_key` (README "Deploy").
+  app_key:
+    file: ./secrets/app_key

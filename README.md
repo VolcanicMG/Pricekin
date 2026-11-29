@@ -11,13 +11,14 @@ Needs Node ≥22, Docker, and `guard` (depguard) for installs.
 ```sh
 cp .env.app.example .env.app       # app + worker env (DATABASE_URL as pricekin_app)
 cp .env.db.example .env.db         # db container env (POSTGRES_PASSWORD, role passwords)
+cp docker-compose.override.yml.example docker-compose.override.yml   # dev only: db on 127.0.0.1:5432
 guard ci                           # never plain npm install
-docker compose up -d db db-test    # db: app data, db-test: vitest (127.0.0.1:55432)
-DATABASE_URL_MIGRATE=postgres://pricekin_migrate:...@127.0.0.1:5432/pricekin npm run migrate   # host; or in compose: docker compose --profile ops run --rm migrate
-npm run dev
+docker compose up -d db db-test    # db: app data, db-test: vitest (127.0.0.1:55432, `test` profile)
+DATABASE_URL_MIGRATE=postgres://pricekin_migrate:...@127.0.0.1:5432/pricekin npm run migrate
+npm run dev                        # .env.app: DATABASE_URL host 127.0.0.1, APP_KEY or APP_KEY_FILE set
 ```
 
-Env is split so each container sees only its own secrets: `.env.app` (app + worker), `.env.db` (db); `DATABASE_URL_MIGRATE` is held only by the one-shot `migrate` service (`profiles: [ops]`), passed from your shell. Networks: `edge` (nginx, app), `app_db` / `worker_db` (internal), `app_out` / `worker_out` (egress); nginx can't reach db and the worker can't reach app. `pricekin_app` has `statement_timeout` 5s and `idle_in_transaction_session_timeout` 10s (the worker may `set local` longer).
+Env is split so each container sees only its own secrets: `.env.app` (app + worker), `.env.db` (db); `DATABASE_URL_MIGRATE` is held only by the one-shot `migrate` service, interpolated from the root `.env`. Networks: `edge` (nginx, app), `app_db` / `worker_db` (internal), `app_out` / `worker_out` (egress); nginx can't reach db and the worker can't reach app. `pricekin_app` has `statement_timeout` 5s and `idle_in_transaction_session_timeout` 10s (the worker may `set local` longer).
 
 Database roles: the `db` container's first boot runs `db/bootstrap.sql` as the superuser (extensions, roles `pricekin_migrate` / `pricekin_app`, default privileges) and sets the role passwords from `PRICEKIN_MIGRATE_DB_PASSWORD` and `PRICEKIN_APP_DB_PASSWORD`. Migrations then run as `pricekin_migrate`. The app connects as `pricekin_app` (`DATABASE_URL`), which has DML only, no DDL, and only INSERT/SELECT on `audit_log`. For a database the container didn't create, run `db/bootstrap.sql` once as a superuser and set the two passwords yourself.
 
@@ -25,10 +26,73 @@ esbuild's install script is left unapproved; approve it with `guard approve` onl
 
 Checks: `npm run typecheck`, `npm run lint`, `npm test` (needs `db-test`), `npm run e2e`. Worker: `npm run worker`.
 
+## Deploy
+
+One box, Docker Compose: `db` (Postgres 17), `migrate` (one-shot), `app` (Next.js), `worker`, `nginx` (TLS, the only public entry).
+
+1. **Prerequisites.** Linux host with Docker Engine + Compose v2, ports 80/443 free, a DNS name pointing at the box, `openssl`, and [`age`](https://age-encryption.org) for backups.
+2. **App key** (encrypts secrets at rest; lose it and they're gone):
+   ```sh
+   mkdir -p secrets && openssl rand -base64 32 > secrets/app_key && chmod 600 secrets/app_key
+   sudo chown 1000:1000 secrets/app_key   # the containers run as uid 1000 (node); skip if that's you
+   ```
+   Compose mounts it at `/run/secrets/app_key` for app and worker (`APP_KEY_FILE`). `secrets/` is gitignored.
+3. **Env files.** Generate three different passwords (`openssl rand -hex 24`; hex needs no URL-escaping):
+   ```sh
+   cp .env.db.example .env.db     # POSTGRES_PASSWORD, PRICEKIN_MIGRATE_DB_PASSWORD, PRICEKIN_APP_DB_PASSWORD
+   cp .env.app.example .env.app   # DATABASE_URL=postgres://pricekin_app:<PRICEKIN_APP_DB_PASSWORD>@db:5432/pricekin
+                                  # APP_ORIGIN=https://prices.example.com ; leave APP_KEY / APP_KEY_FILE empty
+   chmod 600 .env.db .env.app
+   ```
+   The role passwords are applied only on the db volume's first init (`db/init-roles.sh`); changing them later needs `alter role` too.
+4. **Root `.env`** (compose interpolation only):
+   ```sh
+   cp .env.example .env   # APP_HOST=prices.example.com (APP_ORIGIN's hostname)
+                          # DATABASE_URL_MIGRATE=postgres://pricekin_migrate:<PRICEKIN_MIGRATE_DB_PASSWORD>@db:5432/pricekin
+   chmod 600 .env
+   ```
+5. **TLS certificate** into `deploy/certs/` (`fullchain.pem`, `privkey.pem`) before the first `up`: see [`deploy/README.md`](deploy/README.md).
+6. **Start:**
+   ```sh
+   docker compose up -d --build
+   ```
+   `migrate` runs first; app and worker start only after it exits 0; nginx waits for app's healthcheck.
+7. **First run.** While no user exists the app mints a setup token:
+   ```sh
+   docker compose logs app | grep 'setup token'
+   docker compose exec app cat /run/pricekin/setup-token   # same token
+   ```
+   Open `https://prices.example.com/setup`, paste it, create the admin, then enrol TOTP. A restart before setup mints a new token.
+8. **Backups.** The dump holds emails, password hashes and grab identities: encrypt it, and never store it next to `secrets/app_key` (dump + key = everything).
+   ```sh
+   age-keygen -o ~/pricekin-backup.key    # once; keep this key offline. Prints the public key (age1...)
+   docker compose exec -T db pg_dump -U postgres -d pricekin -Fc \
+     | age -r age1yourpublickey > "pricekin-$(date +%F).dump.age"
+   # restore into a fresh stack (after `migrate` has run):
+   age -d -i ~/pricekin-backup.key pricekin-2026-01-01.dump.age \
+     | docker compose exec -T db pg_restore -U postgres -d pricekin --clean --if-exists
+   ```
+   Back up `secrets/app_key` separately (e.g. a password manager).
+9. **Upgrading:**
+   ```sh
+   git pull && docker compose up -d --build
+   ```
+   `migrate` applies new migrations automatically before app and worker restart. Take a backup first.
+10. **Key rotation** (C3). Put the current key in `.env.app` as `APP_KEY_OLD=<contents of secrets/app_key>` (comma-separate several), write a new `secrets/app_key` as in step 2, then:
+    ```sh
+    docker compose up -d
+    docker compose run --rm --no-deps app npx tsx --conditions=react-server scripts/rekey.ts
+    ```
+    Once rekey reports no leftovers you may clear `APP_KEY_OLD` and `up -d` again. **Retiring an old key forgets which emails belonged to deleted accounts under it, so those emails can register again** (security F6). Keep old keys in `APP_KEY_OLD` if that matters.
+
 ## Honest limits
 
-- **Anonymity holds against other app users only.** Anyone with database or host access can see who grabbed what. A second account needs an admin's approval, so an alt account needs the admin's help.
+- **Anonymity holds against other app users, not the server operator.** Anyone with database or host access can see who grabbed what. A second account needs an admin's approval, so an alt account needs the admin's help.
 - **No self-hosted box stops a volumetric DDoS.** Put an upstream proxy (e.g. Cloudflare free tier) in front and enable the documented real-IP toggle.
+- **Amazon and Walmart usually block automated price checks.** Expect failed checks there; the product page offers a [camelcamelcamel](https://camelcamelcamel.com) link for Amazon history instead.
+- **Search covers this instance's tracked products only.** It is not a web-wide product search.
+- **AI discovery is optional and untested against live providers.** It stays off until an admin configures a provider.
+- **A delivered push notification can't be recalled.** Deleting or un-grabbing later doesn't remove what a device already shows.
 - **Single Next process + single worker.** Rate limits are in-memory; running more than one Next process needs a shared store.
 - **Deal verdicts start thin.** With under 30 days of history most verdicts are `unknown`; 90/365-day windows, fake-sale and seasonal checks switch on as data accumulates.
 - **No email in v1.** Password resets are admin-issued links; emails are unverified.

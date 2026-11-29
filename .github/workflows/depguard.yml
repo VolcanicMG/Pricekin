@@ -5,19 +5,14 @@ name: depguard
 on: pull_request
 jobs:
   check:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           fetch-depth: 2 # guard check diffs the lockfile against the parent
-      # FIXME(one-time setup): point at YOUR pinned guard release and its
-      # checksum. Never use a floating tag here — this workflow guards your
-      # supply chain and must not be a supply-chain risk itself.
-      - name: Fetch guard binary (pinned)
+      - name: Install guard (pinned depguard v1.4.0, checksum from the release's SHA256SUMS)
         run: |
-          echo "FIXME: download a pinned guard release, e.g.:" >&2
-          echo "  curl -fsSLo guard https://YOUR-HOST/guard-vX.Y.Z-linux-amd64" >&2
-          echo "  echo '<sha256>  guard' | sha256sum -c -" >&2
-          echo "  chmod +x guard && sudo mv guard /usr/local/bin/" >&2
-          exit 1
+          curl -fsSLo guard https://github.com/VolcanicMG/depguard/releases/download/v1.4.0/guard-linux-amd64
+          echo 'edc1cd19fd231cc4b51c4ab76ca95a7df09b98b5e56d2d94f7172e32a8776b1b  guard' | sha256sum -c -
+          chmod +x guard && sudo mv guard /usr/local/bin/
       - run: guard check
