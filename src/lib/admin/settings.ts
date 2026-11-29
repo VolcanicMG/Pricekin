@@ -11,11 +11,12 @@ const MAX_RETAILERS = 50;
 const HOST = /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 
 /**
- * v0.10 `trusted_retailers` entry: full lowercase hostname, leading `www.` stripped.
+ * `trusted_retailers` entry (v0.11): lowercase hostname minus ONE leading `www.`, `m.` or `smile.`,
+ * the same key as catalog's `retailerOf`, so entries match listings.retailer.
  * @throws HttpError 400 for anything that isn't a plain hostname.
  */
 export function normalizeRetailer(raw: string): string {
-  const h = raw.trim().toLowerCase().replace(/^www\./, '');
+  const h = raw.trim().toLowerCase().replace(/\.$/, '').replace(/^(?:www|m|smile)\./, '');
   if (!HOST.test(h)) throw new HttpError('bad_request', 400, 'trustedRetailers: expected hostnames like shop.example.com');
   return h;
 }
