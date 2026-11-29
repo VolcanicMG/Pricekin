@@ -89,6 +89,10 @@ describe('settings', () => {
       expect(() => normalizeRetailer(bad)).toThrow();
       expect((await call(settingsPATCH, a.cookie, { method: 'PATCH', body: { trustedRetailers: [bad] } })).status).toBe(400);
     }
+    // v0.11: exactly one www./m./smile. prefix is stripped (catalog's retailerOf), plus a trailing dot.
+    expect(['smile.amazon.com', 'm.Shop.Example.com', 'www.shop.example.com.', 'www.m.shop.example.com'].map(normalizeRetailer)).toEqual([
+      'amazon.com', 'shop.example.com', 'shop.example.com', 'm.shop.example.com',
+    ]);
     const many = Array.from({ length: 51 }, (_, i) => `s${i}.example.com`);
     expect((await call(settingsPATCH, a.cookie, { method: 'PATCH', body: { trustedRetailers: many } })).status).toBe(400);
     expect((await call(settingsPATCH, a.cookie, { method: 'PATCH', body: { registrationMode: 'open' } })).status).toBe(400);
