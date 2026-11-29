@@ -18,7 +18,8 @@ function nextHeaderNames(): string[] {
 }
 
 describe.skipIf(!existsSync(TEMPLATE))('H7 nginx strips Next-internal headers', () => {
-  const conf = readFileSync(TEMPLATE, 'utf8');
+  // Read lazily: describe bodies run even when skipped.
+  const conf = existsSync(TEMPLATE) ? readFileSync(TEMPLATE, 'utf8') : '';
   const stripped = new Set([...conf.matchAll(/proxy_set_header\s+(X-[A-Za-z0-9-]+)\s+""\s*;/gi)].map((m) => m[1]!.toLowerCase()));
 
   it('finds Next header names at all (guards against a broken scan)', () => {
