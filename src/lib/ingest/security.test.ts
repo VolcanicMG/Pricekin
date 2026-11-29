@@ -4,7 +4,7 @@ import { bestbuy } from './adapters/bestbuy';
 import { ebay, resetEbayToken } from './adapters/ebay';
 import { BlockedError, safeMessage } from './errors';
 import { ldJsonBlocks } from './adapters/jsonld';
-import { createPoliteFetch, globMatch, parseRobots, robotsAllows } from './politeFetch';
+import { createPoliteFetch, globMatch, parseRobots, robotsAllows, RobotsTooComplex } from './politeFetch';
 
 const time = <T>(f: () => T): number => {
   const t = performance.now();
@@ -38,6 +38,42 @@ describe('C2-1: robots rules cannot ReDoS', () => {
     const r = parseRobots(lines.join('\n'));
     expect(r.disallow).toHaveLength(2000);
     expect(r.disallow.every((d) => d.length <= 512)).toBe(true);
+  });
+});
+
+describe('C2-1b: robots decision has a shared step budget', () => {
+  const body = 'User-agent: *\n' + Array.from({ length: 2000 }, (_, k) => `Disallow: /*${'a'.repeat(500)}b${k}`).join('\n');
+  const path = '/' + 'a'.repeat(4095);
+
+  it('C2-1b: max rule count x pathological rules stays bounded (throws RobotsTooComplex)', () => {
+    const rules = parseRobots(body);
+    const t = performance.now();
+    expect(() => robotsAllows(rules, path)).toThrow(RobotsTooComplex);
+    expect(performance.now() - t).toBeLessThan(100);
+  });
+
+  it('C2-1b: politeFetch fails closed (blocked) and caches the verdict', async () => {
+    const calls: string[] = [];
+    const f = createPoliteFetch(
+      async (url) => {
+        calls.push(url);
+        return url.endsWith('robots.txt') ? new Response(body) : new Response('ok');
+      },
+      { hostIntervalMs: 0 },
+    );
+    const t = performance.now();
+    await expect(f('https://slow.test/' + 'a'.repeat(4095))).rejects.toBeInstanceOf(BlockedError);
+    await expect(f('https://slow.test/other')).rejects.toBeInstanceOf(BlockedError);
+    expect(performance.now() - t).toBeLessThan(300);
+    expect(calls.filter((u) => u.endsWith('robots.txt'))).toHaveLength(1);
+    expect(calls.some((u) => !u.endsWith('robots.txt'))).toBe(false);
+  });
+
+  it('C2-1b: the budget is shared across rules, not per rule', () => {
+    const budget = { steps: 1000 };
+    expect(() => {
+      for (let i = 0; i < 100; i++) globMatch('/*' + 'a'.repeat(50) + 'b', '/' + 'a'.repeat(200), budget);
+    }).toThrow(RobotsTooComplex);
   });
 });
 

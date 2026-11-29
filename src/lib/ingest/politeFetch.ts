@@ -46,11 +46,15 @@ export function parseRobots(text: string): Rules {
   return pick?.rules ?? { allow: [], disallow: [] };
 }
 
+/** The shared step budget for one robots decision ran out: treat the origin as blocked (fail closed). */
+export class RobotsTooComplex extends Error {}
+const ROBOTS_STEPS = 2_000_000;
+
 /**
  * Linear glob match of a robots rule against a path: `*` = any run, trailing `$` anchors the end,
  * otherwise prefix match. Single backtrack point (last star), so no regex and no ReDoS.
  */
-export function globMatch(rule: string, path: string): boolean {
+export function globMatch(rule: string, path: string, budget: { steps: number } = { steps: ROBOTS_STEPS }): boolean {
   const anchored = rule.endsWith('$');
   const p = anchored ? rule.slice(0, -1) : rule;
   let i = 0;
@@ -58,6 +62,7 @@ export function globMatch(rule: string, path: string): boolean {
   let star = -1;
   let mark = 0;
   for (;;) {
+    if (--budget.steps < 0) throw new RobotsTooComplex();
     if (j < p.length && p[j] === '*') {
       star = j++;
       mark = i;
@@ -75,9 +80,9 @@ export function globMatch(rule: string, path: string): boolean {
 }
 
 /** Longest-match robots check (Allow wins ties); rules are glob-matched in linear time. */
-export function robotsAllows(rules: Rules, pathAndQuery: string): boolean {
-  const path = pathAndQuery.slice(0, 4096);
-  const longest = (list: string[]) => list.reduce((m, r) => (r.length > m && globMatch(r, path) ? r.length : m), -1);
+export function robotsAllows(rules: Rules, pathAndQuery: string, budget: { steps: number } = { steps: ROBOTS_STEPS }): boolean {
+  const path = pathAndQuery.slice(0, 2048);
+  const longest = (list: string[]) => list.reduce((m, r) => (r.length > m && globMatch(r, path, budget) ? r.length : m), -1);
   const a = longest(rules.allow);
   const d = longest(rules.disallow);
   return d < 0 || a >= d;
@@ -170,7 +175,17 @@ export function createPoliteFetch(
   return async (url, opts = {}) => {
     const u = new URL(url);
     const rules = await robotsFor(u, opts.signal);
-    if (rules === 'blocked' || !robotsAllows(rules, u.pathname + u.search)) throw new BlockedError(`robots.txt disallows ${u.host}`);
+    let allowed = false;
+    if (rules !== 'blocked') {
+      try {
+        allowed = robotsAllows(rules, u.pathname + u.search);
+      } catch (err) {
+        if (!(err instanceof RobotsTooComplex)) throw err;
+        // pathological robots.txt: block the origin for the cache period
+        boundedSet(robots, u.origin, { rules: 'blocked', expires: now() + ROBOTS_TTL_MS }, (r) => r.expires <= now());
+      }
+    }
+    if (!allowed) throw new BlockedError(`robots.txt disallows ${u.host}`);
     return send(url, { maxBytes: MAX_HTML_BYTES, ...opts });
   };
 }
