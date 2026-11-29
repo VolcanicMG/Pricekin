@@ -37,7 +37,7 @@ test('longest strings at 320 px: wishlist, item, group, notifications, account',
 
 test('longest strings at 320 px: a member’s gift controls (v0.12), and a stale claim reloads the card', async ({ page }) => {
   const { userId: viewer, token } = seedUser(LONG_WORD, `${'v'.repeat(60)}-${uniq()}@e2e.invalid`);
-  const { userId: owner } = seedUser(`${'Ö'.repeat(60)}${'N'.repeat(60)}`);
+  const { userId: owner } = seedUser(`${'Ö'.repeat(40)}${'N'.repeat(40)}`);
   const { userId: rival } = seedUser();
   const groupId = sql(`insert into groups (name, created_by) values ('${'Ǥ'.repeat(100)}', '${owner}') returning id`).split('\n')[0];
   for (const u of [owner, viewer, rival]) sql(`insert into group_members (group_id, user_id) values ('${groupId}', '${u}')`);

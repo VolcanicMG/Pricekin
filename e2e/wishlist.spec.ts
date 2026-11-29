@@ -143,7 +143,12 @@ test('member reserves it; the owner’s view does not change at all (A1)', async
   expect(after).not.toContain(fam.name);
   // Owner's notifications carry nothing either.
   await adminPage.goto('/notifications');
-  await expect(adminPage.getByRole('main')).not.toContainText(fam.name);
+  const inbox = adminPage.getByRole('main');
+  // Waits for the list to load; the earlier group-join notice legitimately names the member.
+  await expect(inbox).toContainText(`${fam.name} joined`);
+  const text = (await inbox.innerText()).replaceAll(`${fam.name} joined`, '');
+  expect(text).not.toContain(fam.name);
+  expect(text).not.toContain(itemTitle);
 });
 
 test('owner asks who got it; the grabber accepts; the owner sees only that name', async () => {
