@@ -32,7 +32,7 @@ const MAX_BYTES = 2 * 1024 * 1024;
 const NEVER_HEADERS = new Set(['cookie', 'proxy-authorization', 'host', 'user-agent']);
 const CRED_HEADERS = new Set(['authorization', 'x-api-key']);
 // S1b: the only hosts that may receive caller credentials (https, exact match).
-const CRED_HOSTS = new Set(['api.bestbuy.com', 'api.ebay.com', 'api.anthropic.com', 'api.openai.com']);
+const CRED_HOSTS = new Set(['api.anthropic.com', 'api.openai.com']);
 const REDIRECTS = new Set([301, 302, 303, 307, 308]);
 const NULL_BODY = new Set([101, 103, 204, 205, 304]);
 
@@ -256,7 +256,7 @@ const agent = new Agent({ connect: { lookup: createLookup(isGlobalUnicast) } });
  * `redirect:'error'` (any 3xx rejects), one budget across all hops (`timeoutMs`, default 5 s, cap 10 s,
  * merged with `opts.signal`), fixed UA, no proxy env. Cookie/proxy-auth/host headers are always dropped;
  * `authorization`/`x-api-key` require `redirect:'error'` (else rejected) and are sent only to the fixed
- * API hosts over https (silently dropped for any other host). The returned Response is fully buffered: at most
+ * AI hosts (`api.anthropic.com`, `api.openai.com`) over https (silently dropped for any other host). The returned Response is fully buffered: at most
  * `opts.maxBytes` (default 2 MB) of decoded body, `content-encoding`/`content-length` removed.
  * @throws UnsafeTargetError for a refused target; SafeFetchError for every other failure
  */

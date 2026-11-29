@@ -112,16 +112,16 @@ describe('assertSafeTarget', () => {
 
 describe('credentialsAllowed (S1b)', () => {
   const u = (s: string) => new URL(s);
-  it.each(['https://api.anthropic.com/v1/messages', 'https://api.openai.com/v1/responses', 'https://api.bestbuy.com/v1/x',
-    'https://api.ebay.com/buy'])('allows %s', (s) => expect(credentialsAllowed(u(s), u(s))).toBe(true));
+  it.each(['https://api.anthropic.com/v1/messages', 'https://api.openai.com/v1/responses'])('allows %s', (s) => expect(credentialsAllowed(u(s), u(s))).toBe(true));
 
   it.each(['http://api.anthropic.com/', 'https://api.anthropic.com.evil.test/', 'https://evil.api.openai.com/',
-    'https://anthropic.com/', 'https://example.com/', 'https://api.openai.com:8443/', 'https://api.sandbox.ebay.com/'])('refuses %s', (s) => expect(credentialsAllowed(u(s), u(s))).toBe(false));
+    'https://anthropic.com/', 'https://example.com/', 'https://api.openai.com:8443/', 'https://api.bestbuy.com/v1/x',
+    'https://api.ebay.com/buy'])('refuses %s', (s) => expect(credentialsAllowed(u(s), u(s))).toBe(false));
 
   it('drops credentials on a cross-origin hop, even to another allowlisted host', () => {
-    const first = u('https://api.bestbuy.com/v1/products');
-    expect(credentialsAllowed(u('https://api.bestbuy.com/v1/other'), first)).toBe(true);
-    expect(credentialsAllowed(u('https://api.ebay.com/buy'), first)).toBe(false);
+    const first = u('https://api.openai.com/v1/responses');
+    expect(credentialsAllowed(u('https://api.openai.com/v1/models'), first)).toBe(true);
+    expect(credentialsAllowed(u('https://api.anthropic.com/v1/messages'), first)).toBe(false);
   });
 });
 
@@ -199,7 +199,7 @@ describe('safeFetch against local servers (test seam: loopback allowed, any port
     '/hang': () => {},
     '/drip': (_q, r) => { r.writeHead(200); r.flushHeaders(); },
     '/hit': (_q, r) => { hits++; r.end('hit'); },
-    '/ebay-redirect': (_q, r) => r.writeHead(302, { location: `${base}/hit` }).end(),
+    '/ai-redirect': (_q, r) => r.writeHead(302, { location: `${base}/hit` }).end(),
     '/post303': (_q, r) => r.writeHead(303, { location: '/method' }).end(),
     '/method': (q, r) => r.end(q.method),
   };
@@ -289,15 +289,15 @@ describe('safeFetch against local servers (test seam: loopback allowed, any port
     expect(seen).toEqual([]);
   });
 
-  it('attack: a fake api.ebay.com that 302s to 127.0.0.1 never gets a second request', async () => {
+  it('attack: a fake api.openai.com that 302s to 127.0.0.1 never gets a second request', async () => {
     const port = Number(new URL(base).port);
-    const ebay = _createSafeFetch({
+    const fake = _createSafeFetch({
       vet: loopbackOnly,
       anyPort: true,
-      resolve: (host, _o, cb) => (host === 'api.ebay.com' ? cb(null, [{ address: '127.0.0.1', family: 4 }]) : cb(new Error('ENOTFOUND'), [])),
+      resolve: (host, _o, cb) => (host === 'api.openai.com' ? cb(null, [{ address: '127.0.0.1', family: 4 }]) : cb(new Error('ENOTFOUND'), [])),
     }, 300);
     hits = 0;
-    const e = await failure(ebay(`http://api.ebay.com:${port}/ebay-redirect`, { headers: { authorization: 'Bearer k' }, redirect: 'error' }));
+    const e = await failure(fake(`http://api.openai.com:${port}/ai-redirect`, { headers: { authorization: 'Bearer k' }, redirect: 'error' }));
     expect(e.reason).toBe('redirect');
     expect(hits).toBe(0);
   });
