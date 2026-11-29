@@ -57,6 +57,7 @@ const median = (sorted: number[]): number => {
   return sorted.length % 2 ? sorted[m]! : Math.round((sorted[m - 1]! + sorted[m]!) / 2);
 };
 const pctBelow = (prices: number[], cents: number): number => Math.round((100 * prices.filter((p) => p < cents).length) / prices.length);
+const pctAbove = (prices: number[], cents: number): number => Math.round((100 * prices.filter((p) => p > cents).length) / prices.length);
 const plural = (n: number, w: string): string => `${n} ${w}${n === 1 ? '' : 's'}`;
 
 function seasonalNote(series: ScoreInput['series']): string | null {
@@ -80,7 +81,10 @@ function seasonalNote(series: ScoreInput['series']): string | null {
  * `unknown` is a normal answer. 90/365 windows, `fakeSale` and `seasonal` appear as history accumulates.
  */
 export function scoreDeal(i: ScoreInput): Score {
-  const { now, currency, current, listCents, others, series } = i;
+  const { now, currency, current, others } = i;
+  // Non-positive prices are bad data: never let them reach medians or divisions.
+  const series = i.series.filter((x) => x.cents > 0);
+  const listCents = i.listCents != null && i.listCents > 0 ? i.listCents : null;
   const m = (c: number) => money(c, currency);
   const historyDays = i.firstSeen ? Math.max(0, Math.floor((now.getTime() - i.firstSeen.getTime()) / DAY)) : 0;
 
@@ -99,7 +103,7 @@ export function scoreDeal(i: ScoreInput): Score {
   const seasonal = historyDays >= 365 ? seasonalNote(series) : null;
 
   let fakeSale: Score['fakeSale'] = null;
-  if (full && top && listCents != null) {
+  if (full && top && top.medianCents > 0 && listCents != null) {
     const flagged = listCents >= top.medianCents * T.fakeListOverMedian && !!current && top.medianCents <= current.cents * T.fakeCurNearMedian;
     fakeSale = flagged
       ? { flagged, reason: `The list price of ${m(listCents)} is ${Math.round((listCents / top.medianCents - 1) * 100)}% above what it usually sells for (median ${m(top.medianCents)} over ${plural(Math.min(top.days, historyDays), 'day')}), so the discount looks inflated.` }
@@ -119,7 +123,7 @@ export function scoreDeal(i: ScoreInput): Score {
     const prices = winPrices.get(top.days)!;
     const pct = pctBelow(prices, current.cents);
     const span = plural(Math.min(top.days, historyDays), 'day');
-    reasons.push(`Cheaper than ${100 - pct}% of the daily prices seen over the last ${span} (low ${m(top.lowCents)}, median ${m(top.medianCents)}, high ${m(top.highCents)}).`);
+    reasons.push(`Cheaper than ${pctAbove(prices, current.cents)}% of the daily prices seen over the last ${span} (low ${m(top.lowCents)}, median ${m(top.medianCents)}, high ${m(top.highCents)}).`);
     if (current.cents <= top.lowCents * T.nearLow || pct <= T.buyPercentile) verdict = 'buy';
     else if (pct >= T.waitPercentile) verdict = 'wait';
     else verdict = 'fair';

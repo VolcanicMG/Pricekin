@@ -90,6 +90,21 @@ async function listing(productId: string, retailer: string, status = 'ok', creat
 const point = (l: string, daysAgo: number, cents: number, inStock = true, list: number | null = null) =>
   query("insert into price_points (listing_id, observed_at, price_cents, in_stock, list_price_cents) values ($1, now() - make_interval(days => $2::int), $3, $4, $5)", [l, daysAgo, cents, inStock, list]);
 
+describe('scorer regressions', () => {
+  it('R-8: ties do not claim "Cheaper than 100%"', () => {
+    const s = scoreDeal(base({ series: hist(60, () => 10000), firstSeen: day(60), current: cur(10000) }));
+    expect(s.reasons[1] ?? s.reasons[0]).toContain('Cheaper than 0% of');
+    expect(s.reasons.join(' ')).not.toContain('100%');
+  });
+  it('R-7b: zero/negative prices never produce Infinity or NaN', () => {
+    const series = hist(60, () => 0);
+    const s = scoreDeal(base({ series, firstSeen: day(60), listCents: 5000, current: cur(100) }));
+    expect(s.reasons.join(' ')).not.toMatch(/Infinity|NaN/);
+    expect(s.fakeSale).toBeNull();
+    expect(s.windows).toEqual([]);
+  });
+});
+
 describe('getDealStats (db)', () => {
   it('prefers cheapest in-stock, lists others, ignores non-ok listings', async () => {
     const p = await product();
