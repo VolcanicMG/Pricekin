@@ -1,0 +1,204 @@
+import 'server-only';
+import { timingSafeEqual } from 'node:crypto';
+import { audit } from '@/lib/audit/audit';
+import { hmac, hmacAll } from '@/lib/crypto/secrets';
+import { query, tx, type Db } from '@/lib/db';
+import { HttpError } from '@/lib/http/errors';
+import type { Me, Session } from '@/lib/types';
+import { revokeInvitesBy } from './invites';
+import { clearFailures, reserveAttempt, unlockUser } from './lockout';
+import { hashPassword } from './password';
+import { createSession, revokeAllSessions } from './session';
+import { emailFingerprint } from './signup';
+import { assertUserUnchanged, verifyCredentials } from './stepup';
+import { confirmEnrollment, newRecoveryCodes, startEnrollment } from './totp';
+import { deleteSavedSearchesForUser, leaveAllGroups, removeAllItemsForUser } from './seams';
+
+const RESET_TTL_S = 24 * 3600;
+let zones: Set<string> | null = null;
+
+/** IANA zones accepted for `users.tz` (plus UTC, which `Intl` lists only as an alias). */
+export const isTimeZone = (tz: string): boolean => (zones ??= new Set([...Intl.supportedValuesOf('timeZone'), 'UTC'])).has(tz);
+
+/** GET /api/me. */
+export async function getMe(s: Session): Promise<Me> {
+  const [u] = await query<{ id: string; email: string; display_name: string; role: Me['role']; tz: string; totp_enabled: boolean; created_at: Date }>(
+    'select id, email, display_name, role, tz, totp_enabled, created_at from users where id = $1',
+    [s.userId],
+  );
+  if (!u) throw new HttpError('unauthenticated');
+  return {
+    id: u.id, email: u.email, displayName: u.display_name, role: u.role, tz: u.tz, totpEnabled: u.totp_enabled,
+    totpPending: s.totpPending, stepUpAt: s.stepUpAt?.toISOString() ?? null, createdAt: u.created_at.toISOString(),
+  };
+}
+
+/** PATCH /api/me (display name, tz). */
+export async function updateMe(userId: string, p: { displayName?: string; tz?: string }): Promise<void> {
+  if (p.tz !== undefined && !isTimeZone(p.tz)) throw new HttpError('bad_request', 400, 'tz: unknown time zone');
+  await query('update users set display_name = coalesce($2, display_name), tz = coalesce($3, tz) where id = $1', [userId, p.displayName ?? null, p.tz ?? null]);
+}
+
+/**
+ * DELETE /api/me (v0.3): anonymize, never hard delete. Same response whatever the grab state (A3).
+ * Wishlist removes items and memberships inside the same transaction.
+ */
+export async function deleteAccount(userId: string, ipPrefix: string): Promise<void> {
+  await tx(async (c) => {
+    // Lock the active admins first (same order as admin role/status changes) so two can't both leave.
+    const admins = await query<{ id: string }>("select id from users where role = 'admin' and status = 'active' order by id for update", [], c);
+    const [u] = await query<{ email: string }>("select email from users where id = $1 and status <> 'deleted' for update", [userId], c);
+    if (!u) throw new HttpError('unauthenticated');
+    if (admins.length === 1 && admins[0]!.id === userId) throw new HttpError('conflict', 409, 'the last admin cannot delete their account');
+    await query(
+      `update users set status = 'deleted', email = 'deleted+' || id || '@invalid', display_name = 'Former member',
+         password_hash = null, totp_secret_enc = null, totp_enabled = false, totp_last_step = null, recovery_codes_hash = null
+       where id = $1`,
+      [userId],
+      c,
+    );
+    await revokeAllSessions(userId, c);
+    await query('delete from push_subscriptions where user_id = $1', [userId], c);
+    await revokeInvitesBy({ createdBy: userId }, c);
+    await removeAllItemsForUser(userId, c);
+    await leaveAllGroups(userId, c);
+    await deleteSavedSearchesForUser(userId, c);
+    await audit({ action: 'user.delete', actorId: userId, ipPrefix, target: userId, meta: { emailFp: emailFingerprint(u.email)[0] } }, c);
+  });
+  await unlockUser(userId);
+}
+
+/** Sets a new password hash, bumps `password_changed_at` (kills older sessions in `getSession`) and revokes all sessions. */
+async function setPassword(userId: string, hash: string, c: Db): Promise<void> {
+  await query('update users set password_hash = $2, password_changed_at = clock_timestamp() where id = $1', [userId, hash], c);
+  await revokeAllSessions(userId, c);
+}
+
+/**
+ * Logged-in password change: re-proves password (+ TOTP), revokes every session and issues a fresh one.
+ * @returns Set-Cookie for the new session.
+ */
+export async function changePassword(
+  userId: string,
+  b: { currentPassword: string; newPassword: string; code?: string },
+  ctx: { ipPrefix: string; ua: string | null },
+): Promise<string> {
+  const u = await verifyCredentials(userId, ctx.ipPrefix, { password: b.currentPassword, code: b.code });
+  const hash = await hashPassword(b.newPassword);
+  const cookie = await tx(async (c) => {
+    await assertUserUnchanged(u, c, () => new HttpError('step_up_required', 403, 'invalid credentials'));
+    await setPassword(userId, hash, c);
+    await audit({ action: 'auth.password_change', actorId: userId, ipPrefix: ctx.ipPrefix, target: userId }, c);
+    return (await createSession(userId, { ipPrefix: ctx.ipPrefix, ua: ctx.ua }, c)).cookie;
+  });
+  return cookie;
+}
+
+const resetMac = (userId: string, exp: number, pwHash: string) => `reset|${userId}|${exp}|${pwHash}`;
+
+/**
+ * Single-use password reset token (no table needed): `<userId>.<exp>.<mac>` where the HMAC covers the
+ * user's current password hash, so the first use (new hash) invalidates every outstanding link.
+ * @returns The token, or null if the user isn't active.
+ */
+export async function issueResetToken(userId: string): Promise<string | null> {
+  const [u] = await query<{ password_hash: string }>("select password_hash from users where id = $1 and status = 'active'", [userId]);
+  if (!u) return null;
+  const exp = Math.floor(Date.now() / 1000) + RESET_TTL_S;
+  return `${userId}.${exp}.${hmac(resetMac(userId, exp, u.password_hash)).toString('base64url')}`;
+}
+
+/** The link an admin or the CLI hands over (token in the fragment, page `/reset`). */
+export const resetUrl = (token: string): string => `${process.env.APP_ORIGIN}/reset#${token}`;
+
+/**
+ * POST /api/auth/password {token,newPassword}: verifies the reset token under the row lock, sets the
+ * password, revokes all sessions and clears lockouts. No session is issued (log in afterwards).
+ */
+export async function consumeResetToken(token: string, newPassword: string, ipPrefix: string): Promise<void> {
+  const bad = () => new HttpError('bad_request', 400, 'invalid or expired reset link');
+  const m = /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.(\d{10})\.([\w-]{43})$/.exec(token);
+  if (!m || Number(m[2]) < Date.now() / 1000) throw bad();
+  const [userId, exp, mac] = [m[1]!, Number(m[2]), Buffer.from(m[3]!, 'base64url')];
+  const valid = (pwHash: string) => hmacAll(resetMac(userId, exp, pwHash)).some((k) => timingSafeEqual(k, mac));
+  const current = async (c?: Db) =>
+    (await query<{ password_hash: string }>(`select password_hash from users where id = $1 and status = 'active'${c ? ' for update' : ''}`, [userId], c))[0];
+  const pre = await current();
+  if (!pre || !valid(pre.password_hash)) throw bad();
+  const hash = await hashPassword(newPassword);
+  await tx(async (c) => {
+    const u = await current(c);
+    if (!u || !valid(u.password_hash)) throw bad();
+    await setPassword(userId, hash, c);
+    await audit({ action: 'auth.password_reset', actorId: userId, ipPrefix, target: userId }, c);
+  });
+  await unlockUser(userId);
+}
+
+/**
+ * POST /api/auth/totp (no body): starts enrollment. Needs a `totp_pending` session or a fresh step-up
+ * (H4d), and TOTP must be off.
+ */
+export async function beginTotp(s: Session, stepUpFresh: boolean): Promise<{ otpauthUri: string; secret: string }> {
+  if (!s.totpPending && !stepUpFresh) throw new HttpError('step_up_required');
+  const [u] = await query<{ email: string }>('select email from users where id = $1', [s.userId]);
+  const out = u && (await startEnrollment(s.userId, u.email));
+  if (!out) throw new HttpError('conflict', 409, 'TOTP is already enabled');
+  return out;
+}
+
+/**
+ * POST /api/auth/totp {code}: confirms enrollment, revokes every session (TOTP change) and issues a
+ * fresh, non-pending one. A bad code counts toward lockout.
+ * @returns Recovery codes (shown once) and the new session cookie.
+ */
+export async function finishTotp(userId: string, code: string, ctx: { ipPrefix: string; ua: string | null }): Promise<{ recoveryCodes: string[]; cookie: string }> {
+  await reserveAttempt(userId, ctx.ipPrefix, { userId });
+  const out = await tx(async (c) => {
+    const recoveryCodes = await confirmEnrollment(userId, code, c);
+    if (!recoveryCodes) return null;
+    await revokeAllSessions(userId, c);
+    await audit({ action: 'auth.totp_enable', actorId: userId, ipPrefix: ctx.ipPrefix, target: userId }, c);
+    return { recoveryCodes, cookie: (await createSession(userId, { ipPrefix: ctx.ipPrefix, ua: ctx.ua }, c)).cookie };
+  });
+  if (!out) {
+    throw new HttpError('bad_request', 400, 'invalid code');
+  }
+  await clearFailures(userId, ctx.ipPrefix);
+  return out;
+}
+
+/**
+ * Turns TOTP off and revokes every session. Members only via the API (admins can't disable it);
+ * scripts/reset-totp.ts uses it for anyone.
+ */
+export async function clearTotp(userId: string, db?: Db): Promise<void> {
+  await query(
+    'update users set totp_secret_enc = null, totp_enabled = false, totp_last_step = null, recovery_codes_hash = null where id = $1',
+    [userId],
+    db,
+  );
+  await revokeAllSessions(userId, db);
+}
+
+/** DELETE /api/auth/totp (step-up): members only. @returns Set-Cookie for a fresh session. */
+export async function disableTotp(s: Session, ctx: { ipPrefix: string; ua: string | null }): Promise<string> {
+  if (s.role === 'admin') throw new HttpError('totp_required', 403, 'admins must keep TOTP enabled');
+  const cookie = await tx(async (c) => {
+    await clearTotp(s.userId, c);
+    await audit({ action: 'auth.totp_disable', actorId: s.userId, ipPrefix: ctx.ipPrefix, target: s.userId }, c);
+    return (await createSession(s.userId, { ipPrefix: ctx.ipPrefix, ua: ctx.ua }, c)).cookie;
+  });
+  return cookie;
+}
+
+/** POST /api/auth/recovery-codes (step-up): replaces all 10 codes. */
+export async function regenerateRecoveryCodes(userId: string, ipPrefix: string): Promise<string[]> {
+  const { codes, hashes } = newRecoveryCodes();
+  await tx(async (c) => {
+    const r = await query('update users set recovery_codes_hash = $2 where id = $1 and totp_enabled returning id', [userId, hashes], c);
+    if (!r.length) throw new HttpError('bad_request', 400, 'TOTP is not enabled');
+    await audit({ action: 'auth.recovery_codes', actorId: userId, ipPrefix, target: userId }, c);
+  });
+  return codes;
+}
