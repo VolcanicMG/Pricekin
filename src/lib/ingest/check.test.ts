@@ -125,7 +125,7 @@ describe('checkListing', () => {
     expect((await query<{ product_id: string }>('select product_id from items where id = $1', [item!.id]))[0]!.product_id).toBe(b.productId);
   });
 
-  it('R-5: a price change on a merge target also alerts every placeholder merged into it', async () => {
+  it('L2-G (R-5): one price change per merge target carries productIds for every merged placeholder', async () => {
     const gtin = `4${String(++n).padStart(12, '0')}`;
     const [real] = await query<{ id: string }>("insert into products (title, gtin) values ('Real', $1) returning id", [gtin]);
     const b = await listing();
@@ -137,8 +137,9 @@ describe('checkListing', () => {
     } finally {
       await query("delete from app_settings where key = 'trusted_retailers'");
     }
-    expect(seen.map((e) => e.productId).sort()).toEqual([real!.id, b.productId].sort());
-    expect(new Set(seen.map((e) => e.listingId)).size).toBe(1);
+    expect(seen).toHaveLength(1);
+    expect(seen[0]!.productId).toBe(real!.id);
+    expect([...seen[0]!.productIds].sort()).toEqual([real!.id, b.productId].sort());
   });
 
   it('C1-3: an attacker page claiming a popular GTIN gets its own product', async () => {

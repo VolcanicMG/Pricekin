@@ -23,10 +23,10 @@ function assertPublicTarget(clean: string): void {
  * first check matches/enriches it (C2-3).
  * @param url Pasted URL; must be http(s).
  * @param userId Tracking user.
- * @returns Ids plus `cleanedAffiliateTag` when an affiliate/tracking param was removed.
+ * @returns Ids, `created` (true only when this call added the user's tracker, DB-decided), plus `cleanedAffiliateTag` when an affiliate/tracking param was removed.
  * @throws HttpError bad_request (bad/unsafe URL), conflict (user cap), busy (global cap).
  */
-export async function trackUrl(url: string, userId: string): Promise<{ productId: string; listingId: string; cleanedAffiliateTag?: true }> {
+export async function trackUrl(url: string, userId: string): Promise<{ productId: string; listingId: string; cleanedAffiliateTag?: true; created: boolean }> {
   const { url: clean, stripped } = cleanUrl(url);
   assertPublicTarget(clean);
   const retailer = retailerOf(clean);
@@ -55,7 +55,7 @@ export async function trackUrl(url: string, userId: string): Promise<{ productId
       return addTracker(db, userId, (await lookup(db, retailer, clean))!);
     }
     await db.query('insert into listing_trackers (listing_id, user_id) values ($1, $2)', [l.id, userId]);
-    return { productId, listingId: l.id };
+    return { productId, listingId: l.id, created: true };
   });
   return stripped ? { ...r, cleanedAffiliateTag: true } : r;
 }
@@ -73,7 +73,7 @@ async function addTracker(db: Client, userId: string, l: { id: string; product_i
     await checkUserCap(db, userId);
     await db.query('insert into listing_trackers (listing_id, user_id) values ($1, $2)', [l.id, userId]);
   }
-  return { productId: l.product_id, listingId: l.id };
+  return { productId: l.product_id, listingId: l.id, created: !rows.length };
 }
 
 async function checkUserCap(db: Client, userId: string): Promise<void> {

@@ -104,9 +104,12 @@ function norm(v: unknown, base: URL): string | null {
 function leaves(p: J): J[] {
   const vs = arr(p.hasVariant).filter(isObj);
   if (!vs.length) return [p];
-  const { hasVariant: _drop, offers: _o, ...group } = p;
+  // the group's own url/@id must not make every variant look like the page
+  const { hasVariant: _drop, offers: _o, url: _u, '@id': _i, ...group } = p;
   void _drop;
   void _o;
+  void _u;
+  void _i;
   return vs.slice(0, 200).map((v) => ({ ...group, ...v }));
 }
 

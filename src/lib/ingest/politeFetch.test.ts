@@ -53,16 +53,18 @@ describe('createPoliteFetch', () => {
     expect(d.calls.filter((u) => u.endsWith('robots.txt'))).toHaveLength(1);
   });
 
-  it('maps 403/429 to blocked and 404/410 to gone, without leaking query strings', async () => {
+  it('L2-15: maps 401/403/429 to blocked and 404/410 to gone, without leaking query strings', async () => {
     const e = fake({
       'https://e.test/a?apiKey=SECRET': { status: 429 },
       'https://e.test/b?apiKey=SECRET': { status: 410 },
+      'https://e.test/c': { status: 401 },
     });
     const f = createPoliteFetch(e.safe, { hostIntervalMs: 0 });
     const err = await f('https://e.test/a?apiKey=SECRET').catch((x: Error) => x);
     expect(err).toBeInstanceOf(BlockedError);
     expect(String((err as Error).message)).not.toContain('SECRET');
     await expect(f('https://e.test/b?apiKey=SECRET')).rejects.toBeInstanceOf(GoneError);
+    await expect(f('https://e.test/c')).rejects.toBeInstanceOf(BlockedError);
   });
 
   it('spaces requests to one host by the interval, but not across hosts', async () => {

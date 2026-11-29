@@ -5,6 +5,7 @@ import { BlockedError, GoneError } from '../errors';
 import { createPoliteFetch } from '../politeFetch';
 import { extract, pickAdapter } from './index';
 import { toCents } from './util';
+import { resetShopifyCurrency } from './shopify';
 
 const fx = (n: string) => readFileSync(new URL(`./fixtures/${n}`, import.meta.url), 'utf8');
 const sig = () => new AbortController().signal;
@@ -143,11 +144,40 @@ describe('R-4: foreign-currency prices are never stored as instance cents', () =
     expect((await run(page('[{"@type":"Offer","price":"100","priceCurrency":"JPY"},{"@type":"Offer","price":"20.00","priceCurrency":"USD"}]'))).priceCents).toBe(2000);
     expect((await run(page('{"@type":"Offer","price":"15000","priceCurrency":"JPY"}'), 'JPY')).priceCents).toBe(1500000);
   });
-  it('R-4: shopify rejects an exposed foreign currency', async () => {
+  it('R-4 / L2-C: shopify takes the currency from /cart.js (the product .js has none) and rejects a foreign one', async () => {
+    resetShopifyCurrency();
+    const body = JSON.stringify({ id: 1, title: 'x', variants: [{ id: 2, price: 2400, available: true }] });
     const u = new URL('https://store.example.com/products/cold-brew-kit');
-    const body = JSON.stringify({ id: 1, title: 'x', variants: [{ id: 2, price: 2400, currency: 'EUR' }] });
-    const f = net({ 'https://store.example.com/products/cold-brew-kit.js': { body }, [u.href]: { body: '<html></html>' } }).f;
-    await expect(extract(u, f, sig(), 'USD')).rejects.toThrow();
+    const routes = (cart: object) => ({
+      'https://store.example.com/products/cold-brew-kit.js': { body },
+      'https://store.example.com/cart.js': { body: JSON.stringify(cart) },
+      [u.href]: { body: '<html></html>' },
+    });
+    await expect(extract(u, net(routes({ token: 't', currency: 'JPY', items: [] })).f, sig(), 'USD')).rejects.toThrow();
+    resetShopifyCurrency();
+    expect((await extract(u, net(routes({ token: 't', currency: 'usd', items: [] })).f, sig(), 'USD')).priceCents).toBe(2400);
+    // cart.js unreachable (robots/404/garbage): accepted as before
+    resetShopifyCurrency();
+    expect((await extract(u, net({ 'https://store.example.com/products/cold-brew-kit.js': { body } }).f, sig(), 'USD')).priceCents).toBe(2400);
+  });
+
+  it('L2-C: the cart.js currency is cached per origin', async () => {
+    resetShopifyCurrency();
+    const body = JSON.stringify({ id: 1, title: 'x', variants: [{ id: 2, price: 2400 }] });
+    const u = new URL('https://store.example.com/products/cold-brew-kit');
+    const n = net({ 'https://store.example.com/products/cold-brew-kit.js': { body }, 'https://store.example.com/cart.js': { body: '{"currency":"USD"}' } });
+    await extract(u, n.f, sig(), 'USD');
+    await extract(u, n.f, sig(), 'USD');
+    expect(n.calls.filter((c) => c.url.endsWith('/cart.js'))).toHaveLength(1);
+  });
+
+  it('L2-B: a ProductGroup url does not make every variant match the page (out-of-stock first variant loses)', async () => {
+    const html = `<script type="application/ld+json">{"@type":"ProductGroup","name":"Jacket","url":"https://shop.example.com/p/jacket","@id":"https://shop.example.com/p/jacket",
+      "hasVariant":[{"@type":"Product","name":"Jacket S","sku":"S","offers":{"price":"100","availability":"https://schema.org/OutOfStock"}},
+                    {"@type":"Product","name":"Jacket M","sku":"M","offers":{"price":"120","availability":"https://schema.org/InStock"}}]}</script>`;
+    const u = new URL('https://shop.example.com/p/jacket');
+    const r = await extract(u, net({ [u.href]: { body: html } }).f, sig());
+    expect(r).toMatchObject({ externalId: 'M', inStock: true, priceCents: 12000 });
   });
 });
 
