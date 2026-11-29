@@ -18,6 +18,7 @@ import { POST as setupPOST } from '@/app/api/setup/route';
 import { GET as setupStatusGET } from '@/app/api/setup/status/route';
 import { audit } from '@/lib/audit/audit';
 import { pool, query, tx } from '@/lib/db';
+import { __resetRateLimitsForTests } from '@/lib/http/rateLimit';
 import { issueResetToken } from './account';
 import { mintInvite } from './invites';
 import { __setScryptCostForTests, hashPassword } from './password';
@@ -62,6 +63,7 @@ const setMode = (m: string) => query("update app_settings set value = $1 where k
 
 beforeAll(() => __setScryptCostForTests(10));
 beforeEach(() => {
+  __resetRateLimitsForTests();
   ip = `198.18.${Math.floor(++ipN / 250)}.${ipN % 250}`;
 });
 afterAll(async () => {
