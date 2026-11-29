@@ -18,23 +18,22 @@ async function discover(s: DueSearch, started: Date, signal?: AbortSignal): Prom
   let created = 0;
   for (const url of found.urls) {
     if (signal?.aborted) break;
-    const [cap] = await query('select 1 from saved_searches where id = $1 and discovered_on = current_date and discovered_count >= $2', [s.id, MAX_DISCOVERED_PER_DAY]);
-    if (cap) break;
-    let tracked: { listingId: string };
-    try {
-      tracked = await trackUrl(url, s.user_id);
-    } catch {
-      continue; // bad URL, user cap, global cap: try the next one
-    }
-    const fresh = await query('select 1 from listing_trackers where listing_id = $1 and user_id = $2 and created_at >= $3', [tracked.listingId, s.user_id, started]);
-    if (!fresh.length) continue;
-    const ok = await query(
+    // C10-2: reserve a slot atomically before tracking, release it if no fresh tracker results.
+    const slot = await query(
       `update saved_searches set discovered_count = case when discovered_on = current_date then discovered_count + 1 else 1 end, discovered_on = current_date
         where id = $1 and (discovered_on is distinct from current_date or discovered_count < $2) returning discovered_count`,
       [s.id, MAX_DISCOVERED_PER_DAY],
     );
-    created++;
-    if (!ok.length) break;
+    if (!slot.length) break;
+    let fresh = false;
+    try {
+      const tracked = await trackUrl(url, s.user_id);
+      fresh = (await query('select 1 from listing_trackers where listing_id = $1 and user_id = $2 and created_at >= $3', [tracked.listingId, s.user_id, started])).length > 0;
+    } catch {
+      // bad URL, user cap, global cap: release and try the next one
+    }
+    if (fresh) created++;
+    else await query('update saved_searches set discovered_count = greatest(discovered_count - 1, 0) where id = $1 and discovered_on = current_date', [s.id]);
   }
   return created;
 }

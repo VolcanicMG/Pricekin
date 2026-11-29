@@ -6,6 +6,7 @@ import { DELETE as del, PATCH as patch } from '@/app/api/saved-searches/[id]/rou
 import { POST as runNow } from '@/app/api/saved-searches/[id]/run/route';
 import { jobs as ingestJobs } from '@/lib/ingest/jobs';
 import { runSavedSearch, type DueSearch } from './run';
+import { deleteSavedSearchesForUser } from './searches';
 import { seams } from './seams';
 
 afterAll(() => pool.end());
@@ -146,11 +147,57 @@ describe('AI discovery', () => {
   });
 });
 
+describe('C10 inactive users and discovery slots', () => {
+  for (const status of ['deleted', 'suspended']) {
+    it(`C10-1: a ${status} user's saved search never runs or calls discovery`, async () => {
+      const o = await user();
+      await prod(`Ghostium ${status}`, 100);
+      const s = await saved(o.id, `ghostium ${status}`, { ai: true });
+      await query('update users set status = $2 where id = $1', [o.id, status]);
+      const disc = vi.spyOn(seams, 'discoverProducts');
+      await ingestJobs['catalog.saved_search']!({}, new AbortController().signal);
+      expect(disc).not.toHaveBeenCalled();
+      expect(await query('select 1 from saved_search_hits where saved_search_id = $1', [s.id])).toHaveLength(0);
+      const [row] = await query<{ ran: boolean }>('select last_run_at is not null as ran from saved_searches where id = $1', [s.id]);
+      expect(row!.ran).toBe(false);
+    });
+  }
+
+  it('deleteSavedSearchesForUser removes searches and hits, nulls watch source', async () => {
+    const o = await user();
+    const p = await prod('Wipezilla thing', 100);
+    const s = await saved(o.id, 'wipezilla');
+    await runSavedSearch(s);
+    expect(await query('select 1 from saved_search_hits where saved_search_id = $1', [s.id])).toHaveLength(1);
+    await query('insert into watches (user_id, product_id, source_search_id) values ($1, $2, $3)', [o.id, p.id, s.id]);
+    await deleteSavedSearchesForUser(o.id, pool);
+    expect(await query('select 1 from saved_searches where user_id = $1', [o.id])).toHaveLength(0);
+    expect(await query('select 1 from saved_search_hits where saved_search_id = $1', [s.id])).toHaveLength(0);
+    const [w] = await query<{ source_search_id: string | null }>('select source_search_id from watches where user_id = $1 and product_id = $2', [o.id, p.id]);
+    expect(w!.source_search_id).toBeNull();
+  });
+
+  it('C10-2: concurrent runs cannot exceed 5 new tracks; slots of joined/failed tracks are released', async () => {
+    const o = await user();
+    const urls = Array.from({ length: 10 }, (_, i) => `https://conc${i}.example/product/${i}`);
+    vi.spyOn(seams, 'discoverProducts').mockResolvedValue({ urls });
+    const s = await saved(o.id, 'nomatchconcurrentzzz', { ai: true });
+    await Promise.all([runSavedSearch(s), runSavedSearch(s)]);
+    const [t] = await query<{ c: string }>('select count(*) as c from listing_trackers where user_id = $1', [o.id]);
+    const [row] = await query<{ discovered_count: number }>('select discovered_count from saved_searches where id = $1', [s.id]);
+    expect(Number(t!.c)).toBeLessThanOrEqual(5);
+    expect(row!.discovered_count).toBeLessThanOrEqual(5);
+    // Both runs share one URL list: a run that only joins the other's tracker releases its slot, so count tracks reality.
+    expect(row!.discovered_count).toBeGreaterThanOrEqual(Number(t!.c));
+  });
+});
+
 describe('catalog.saved_search job', () => {
   it('runs due searches once, pushes next_run_at a day out, and stops on abort', async () => {
     const o = await user();
-    await prod('Jobzilla unit', 100);
-    const s = await saved(o.id, 'jobzilla');
+    await prod('Quibblor unit', 100);
+    const s = await saved(o.id, 'quibblor');
+    await query("update saved_searches set next_run_at = now() + interval '1 day' where id <> $1", [s.id]); // leftovers from other tests
     const notify = vi.spyOn(seams, 'notify');
     const handler = ingestJobs['catalog.saved_search']!;
     await handler({}, new AbortController().signal);
@@ -160,7 +207,8 @@ describe('catalog.saved_search job', () => {
     await handler({}, new AbortController().signal);
     expect(notify).toHaveBeenCalledTimes(1);
 
-    const s2 = await saved(o.id, 'jobzilla');
+    const s2 = await saved(o.id, 'quibblor');
+    await query("update saved_searches set next_run_at = now() + interval '1 day' where id <> $1", [s2.id]);
     const ac = new AbortController();
     ac.abort();
     await handler({}, ac.signal);
