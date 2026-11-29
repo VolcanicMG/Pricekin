@@ -127,8 +127,15 @@ const FUNDED = { open: 'Open', funded: 'Funded', bought: 'Bought' } as const;
 /** One item exactly as the view matrix allows (contract, Anonymity). */
 function MemberItemCard({ item, onChange }: { item: MemberItem; onChange: () => void }) {
   const { run, busy, error, ok, dialog } = useAction();
+  const path = `/api/items/${encodeURIComponent(item.id)}/grab`;
   const grab = (method: 'POST' | 'PATCH' | 'DELETE', body?: unknown) =>
-    void run(() => api(`/api/items/${encodeURIComponent(item.id)}/grab`, { method, body })).then((done) => done && onChange());
+    void run(() => api(path, { method, body })).then((done) => done && onChange());
+  // POST creates a reservation ({note?, amountCents?}, no state); "bought" is a follow-up PATCH (W18-2).
+  const markBought = () =>
+    void run(async () => {
+      await api(path, { method: 'POST', body: {} });
+      await api(path, { method: 'PATCH', body: { state: 'bought' } });
+    }).then((done) => done && onChange());
   const p = `g-${item.id}`;
 
   return (
@@ -151,8 +158,8 @@ function MemberItemCard({ item, onChange }: { item: MemberItem; onChange: () => 
 
       {item.mode === 'solo' && item.viewer === 'member' && item.claim === 'none' && (
         <div className="row">
-          <button type="button" className="btn btn-sm" disabled={busy} onClick={() => grab('POST', { state: 'reserved' })}>Reserve</button>
-          <button type="button" className="btn btn-sm" disabled={busy} onClick={() => grab('POST', { state: 'bought' })}>Mark bought</button>
+          <button type="button" className="btn btn-sm" disabled={busy} onClick={() => grab('POST', {})}>Reserve</button>
+          <button type="button" className="btn btn-sm" disabled={busy} onClick={markBought}>Mark bought</button>
         </div>
       )}
 
@@ -190,7 +197,7 @@ function MemberItemCard({ item, onChange }: { item: MemberItem; onChange: () => 
               onSubmit={(e) => {
                 e.preventDefault();
                 const f = new FormData(e.currentTarget);
-                grab('POST', { state: 'reserved', amountCents: toCents(String(f.get('amount') ?? '')), note: String(f.get('note') ?? '') });
+                grab('POST', { amountCents: toCents(String(f.get('amount') ?? '')), note: String(f.get('note') ?? '') });
               }}
             >
               <Field id={`${p}-amount`} label="Amount (optional)" name="amount" type="number" min="0" step="0.01" inputMode="decimal" className="input mono" />

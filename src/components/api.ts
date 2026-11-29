@@ -9,8 +9,8 @@ export class ApiFailure extends Error {
   }
 }
 
-// Dev-only: set NEXT_PUBLIC_FIXTURES=1 to serve DTO fixtures until the domain APIs land.
-const FIXTURES = process.env.NEXT_PUBLIC_FIXTURES === '1';
+// Dev-only: NEXT_PUBLIC_FIXTURES=1 serves DTO fixtures; always off in production builds (W18-1).
+const FIXTURES = process.env.NODE_ENV !== 'production' && process.env.NEXT_PUBLIC_FIXTURES === '1';
 
 /**
  * Same-origin JSON call to `/api/**`. Every mutation carries `x-pricekin: 1` (H5).
