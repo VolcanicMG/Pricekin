@@ -4,7 +4,7 @@ import { HttpError } from '@/lib/http/errors';
 import type { SavedSearch } from '@/lib/types';
 
 /** Per-user cap on saved searches (v0.8). */
-export const MAX_SAVED_PER_USER = 20;
+const MAX_SAVED_PER_USER = 20;
 
 type Row = { id: string; q: string; max_cents: number | null; ai_discovery: boolean; last_run_at: Date | null; next_run_at: Date; created_at: Date; match_count: number };
 
@@ -23,7 +23,7 @@ export async function listSaved(userId: string): Promise<SavedSearch[]> {
 }
 
 /** One saved search owned by `userId`; 404 for anyone else's or unknown ids. */
-export async function getSaved(userId: string, id: string): Promise<SavedSearch> {
+async function getSaved(userId: string, id: string): Promise<SavedSearch> {
   const [r] = await query<Row>(`${SELECT} where s.user_id = $1 and s.id = $2`, [userId, id]);
   if (!r) throw new HttpError('not_found');
   return dto(r);
