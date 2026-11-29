@@ -1,12 +1,27 @@
 import { NextResponse, type NextRequest } from 'next/server';
 
-/** H8 placeholder: headers + per-request nonce only (never auth). platform finishes the header set. */
+const STATIC_HEADERS: Record<string, string> = {
+  'Strict-Transport-Security': 'max-age=63072000; includeSubDomains',
+  'X-Content-Type-Options': 'nosniff',
+  'Referrer-Policy': 'same-origin',
+  'Permissions-Policy': 'camera=(), microphone=(), geolocation=(), payment=(), usb=(), interest-cohort=(), browsing-topics=()',
+  'X-Frame-Options': 'DENY',
+  'Cross-Origin-Opener-Policy': 'same-origin',
+  // Pages are dynamic and authed (H8, A10).
+  'Cache-Control': 'private, no-store',
+};
+
+/**
+ * H8: sets security headers and a per-request CSP nonce (passed to the app as request header `x-nonce`).
+ * Never does auth. Runs on Next 16's Node runtime; uses Web Crypto only. Sets no CORS headers.
+ */
 export function proxy(req: NextRequest) {
-  const nonce = btoa(crypto.getRandomValues(new Uint8Array(16)).reduce((s, b) => s + String.fromCharCode(b), ''));
+  const nonce = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(16))));
   const csp = [
     `script-src 'self' 'nonce-${nonce}' 'strict-dynamic'`,
     "style-src 'self' 'unsafe-inline'",
     "img-src 'self' data:",
+    "font-src 'self'",
     "connect-src 'self'",
     "worker-src 'self'",
     "manifest-src 'self'",
@@ -18,11 +33,11 @@ export function proxy(req: NextRequest) {
 
   const headers = new Headers(req.headers);
   headers.set('x-nonce', nonce);
+  // Next reads the nonce for its own scripts from the request CSP.
   headers.set('content-security-policy', csp);
   const res = NextResponse.next({ request: { headers } });
   res.headers.set('Content-Security-Policy', csp);
-  res.headers.set('X-Content-Type-Options', 'nosniff');
-  res.headers.set('Referrer-Policy', 'same-origin');
+  for (const [k, v] of Object.entries(STATIC_HEADERS)) res.headers.set(k, v);
   return res;
 }
 

@@ -1,0 +1,119 @@
+# Pricekin edge (H6/H7). Rendered by the official image's envsubst entrypoint:
+#   mount at /etc/nginx/templates/nginx.conf.template with NGINX_ENVSUBST_OUTPUT_DIR=/etc/nginx
+#   and NGINX_ENVSUBST_FILTER=^APP_HOST$ so only the APP_HOST variable is substituted.
+# APP_HOST = APP_ORIGIN's hostname, no scheme/port (e.g. prices.example.com).
+# TLS is not terminated here: put a TLS proxy/CDN in front (HSTS and __Host- cookies need https).
+worker_processes auto;
+
+events {
+  worker_connections 1024;
+}
+
+http {
+  server_tokens off;
+  # Headers with underscores are dropped, never mapped onto dashed names.
+  underscores_in_headers off;
+  ignore_invalid_headers on;
+
+  # No query strings (tokens/search terms) and no Referer in logs.
+  log_format pricekin '$remote_addr [$time_iso8601] "$request_method $uri $server_protocol" '
+                      '$status $body_bytes_sent $request_time "$http_user_agent"';
+  access_log /var/log/nginx/access.log pricekin;
+
+  client_max_body_size 64k;
+  client_header_timeout 10s;
+  client_body_timeout 10s;
+  send_timeout 10s;
+  keepalive_timeout 15s;
+
+  # --- Optional upstream CDN (H6). Only enable when ALL traffic arrives via the CDN, and list
+  # only the CDN's published ranges (Cloudflare: https://www.cloudflare.com/ips/). Otherwise
+  # anyone can spoof CF-Connecting-IP. Leave real_ip_recursive off.
+  # set_real_ip_from 173.245.48.0/20;
+  # set_real_ip_from 2400:cb00::/32;
+  # real_ip_header CF-Connecting-IP;
+
+  # Rate-limit key per IP prefix, like the app (H2): v4 /32 (4 bytes), v6 /64 (first 8 of 16 bytes).
+  map $binary_remote_addr $ip_prefix {
+    "~(?s)^(?<p>.{8}).{8}$" $p;
+    default                 $binary_remote_addr;
+  }
+  limit_req_zone  $ip_prefix zone=perip:10m rate=10r/s;
+  limit_conn_zone $ip_prefix zone=connip:10m;
+  limit_req_status 429;
+  limit_conn_status 429;
+
+  # The Next middleware-bypass vector (CVE-2025-29927): refuse outright.
+  map $http_x_middleware_subrequest $bad_next_header {
+    ""      0;
+    default 1;
+  }
+
+  # Unknown Host / no Host: drop the connection.
+  server {
+    listen 80 default_server;
+    server_name _;
+    return 444;
+  }
+
+  server {
+    listen 80;
+    server_name ${APP_HOST};
+
+    limit_req zone=perip burst=50 nodelay;
+    limit_conn connip 20;
+
+    if ($bad_next_header) {
+      return 400;
+    }
+
+    proxy_http_version 1.1;
+    proxy_connect_timeout 5s;
+    proxy_send_timeout 10s;
+    proxy_read_timeout 30s;
+
+    proxy_set_header Host ${APP_HOST};
+    proxy_set_header Connection "";
+    # H6: the app reads only X-Real-IP; client forwarding headers never pass.
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-For "";
+    proxy_set_header X-Forwarded-Host "";
+    proxy_set_header X-Forwarded-Proto "";
+    proxy_set_header X-Forwarded-Port "";
+    proxy_set_header Forwarded "";
+    # Next-internal headers (nginx can't wildcard-strip; these are the known names).
+    proxy_set_header X-Middleware-Subrequest "";
+    proxy_set_header X-Middleware-Invoke "";
+    proxy_set_header X-Middleware-Next "";
+    proxy_set_header X-Middleware-Prefetch "";
+    proxy_set_header X-Middleware-Rewrite "";
+    proxy_set_header X-Middleware-Override-Headers "";
+    proxy_set_header X-Middleware-Set-Cookie "";
+    proxy_set_header X-Middleware-Skip "";
+    proxy_set_header X-Nextjs-Data "";
+    proxy_set_header X-Nextjs-Matched-Path "";
+    proxy_set_header X-Nextjs-Rewrite "";
+    proxy_set_header X-Nextjs-Redirect "";
+    proxy_set_header X-Nextjs-Cache "";
+    proxy_set_header X-Nextjs-Prerender "";
+    proxy_set_header X-Nextjs-Stale-Time "";
+    proxy_set_header X-Invoke-Path "";
+    proxy_set_header X-Invoke-Query "";
+    proxy_set_header X-Invoke-Status "";
+    proxy_set_header X-Invoke-Error "";
+    proxy_set_header X-Invoke-Output "";
+    # No server actions exist (H1); never let one be invoked.
+    proxy_set_header Next-Action "";
+
+    location / {
+      proxy_pass http://app:3000;
+    }
+
+    # proxy.ts's matcher skips these, so the edge adds the two headers that still matter.
+    location ~ ^/(_next/static/|_next/image|favicon\.ico$) {
+      proxy_pass http://app:3000;
+      add_header Strict-Transport-Security "max-age=63072000; includeSubDomains" always;
+      add_header X-Content-Type-Options "nosniff" always;
+    }
+  }
+}
