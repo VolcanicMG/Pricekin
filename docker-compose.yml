@@ -4,12 +4,12 @@ name: pricekin
 services:
   db:
     image: postgres:17@sha256:97fb53376be3e4fb1a8a61421daa69dcc3bf2fa39bda3259f5245f9a455af1a9
+    # POSTGRES_PASSWORD + role passwords live in .env.db (empty POSTGRES_PASSWORD refuses to start).
+    env_file: [{ path: .env.db, required: false }]
+    networks: [app_db, worker_db]
     environment:
       POSTGRES_DB: pricekin
       POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}  # set in .env; empty refuses to start
-      PRICEKIN_MIGRATE_DB_PASSWORD: ${PRICEKIN_MIGRATE_DB_PASSWORD:-}
-      PRICEKIN_APP_DB_PASSWORD: ${PRICEKIN_APP_DB_PASSWORD:-}
     volumes:
       - pgdata:/var/lib/postgresql/data
       # First boot only: db/bootstrap.sql + role passwords. Then `npm run migrate` as pricekin_migrate.
@@ -43,7 +43,8 @@ services:
 
   app:
     build: .
-    env_file: [{ path: .env, required: false }]
+    env_file: [{ path: .env.app, required: false }]
+    networks: [edge, app_db, app_out]
     depends_on:
       db: { condition: service_healthy }
     # No ports: only nginx reaches it (H6).
@@ -52,20 +53,49 @@ services:
   worker:
     build: .
     command: ["npm", "run", "worker"]
-    env_file: [{ path: .env, required: false }]
+    env_file: [{ path: .env.app, required: false }]
+    networks: [worker_db, worker_out]
     depends_on:
       db: { condition: service_healthy }
     restart: unless-stopped
 
+  # One-shot: `docker compose --profile ops run --rm migrate`. Holds only the migrate credential.
+  migrate:
+    build: .
+    profiles: [ops]
+    command: ["npm", "run", "migrate"]
+    environment:
+      DATABASE_URL_MIGRATE: ${DATABASE_URL_MIGRATE:-}
+    networks: [app_db]
+    depends_on:
+      db: { condition: service_healthy }
+
   nginx:
     image: nginx:1.29-alpine@sha256:5616878291a2eed594aee8db4dade5878cf7edcb475e59193904b198d9b830de
+    # Renders deploy/nginx.conf.template as the main config (deploy/README.md). TLS terminates here.
+    environment:
+      NGINX_ENVSUBST_OUTPUT_DIR: /etc/nginx
+      NGINX_ENVSUBST_FILTER: ^APP_HOST$
+      APP_HOST: ${APP_HOST:-localhost}
     volumes:
-      - ./deploy/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./deploy/nginx.conf.template:/etc/nginx/templates/nginx.conf.template:ro
+      - ./deploy/nginx.js:/etc/nginx/njs/pricekin.js:ro
+      - ./deploy/certs:/etc/nginx/certs:ro
+      - ./deploy/acme:/var/www/acme:ro
     ports:
       - "80:80"
+      - "443:443"
+    networks: [edge]
     depends_on:
       - app
     restart: unless-stopped
+
+networks:
+  edge: {}
+  app_db: { internal: true }
+  worker_db: { internal: true }
+  app_out: {}
+  worker_out: {}
 
 volumes:
   pgdata:

@@ -3,9 +3,6 @@ import type { SecretName } from '@/lib/types';
 
 // C6 env fallbacks; vapid_private_key has none.
 const ENV_FALLBACK: Partial<Record<SecretName, string>> = {
-  bestbuy_api_key: 'BESTBUY_API_KEY',
-  ebay_client_id: 'EBAY_CLIENT_ID',
-  ebay_client_secret: 'EBAY_CLIENT_SECRET',
   ai_key: 'AI_API_KEY',
 };
 
