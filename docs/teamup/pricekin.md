@@ -1,4 +1,4 @@
-# Pricekin — team contract (v0.10)
+# Pricekin — team contract (v0.11)
 
 Owner: `pricekin-lead`. Roles never edit this file; ask the lead. Changes are committed on `main` and announced to every role. Rule IDs (A/C/H/S/N/R) are what reviewers cite.
 
@@ -357,6 +357,10 @@ Subscription endpoints must be `https:`, port 443, host in an allowlist (`fcm.go
 - **H7, header stripping:** nginx can't strip headers by wildcard. It strips the known Next-internal header names listed in `deploy/nginx.conf.template` and refuses `x-middleware-subrequest` (400); the list is reviewed on every Next upgrade. qa adds a CI check that diffs that list against `next/dist/shared/lib/constants`.
 - **Deletion list (adds to v0.3):** account deletion also deletes the user's saved searches. platform's deletion tx calls catalog's `deleteSavedSearchesForUser(userId, db)` (`@/lib/savedSearch/searches`); hits cascade and watches' `source_search_id` is set null. Saved-search runs skip users whose `status` isn't `active` (C10-1).
 - **A2, one note per request:** at most one `reveal_answered` notification per reveal request. It's inserted on the first accept and deleted when the last accept is withdrawn or declined. Known limit (README): a push already delivered can't be recalled.
+
+## v0.11 amendments
+- **Retailer identity, refined:** the lowercase hostname minus one leading `www.`, `m.` or `smile.` (mobile and alias prefixes). Shared-platform stores still never collapse.
+- **One price change = one event:** catalog calls `onPriceChange` once per change, with `productIds` = the target plus every `merged_into` placeholder. wishlist matches watches and items on `product_id = any(productIds)` and alerts each user at most once per event.
 
 ## Definition of done (every role)
 Own colocated tests green, `npm run typecheck` + `npm run lint` clean, gitreach_finish verdict in the `done` message. UI: no text overflow at the longest real string at 320 px wide; axe clean; signature-ui style.

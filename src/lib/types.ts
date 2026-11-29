@@ -188,6 +188,8 @@ export interface SearchResult {
 /** Emitted by the catalog worker after a new price point; consumed by wishlist `onPriceChange`. */
 export type PriceChange = {
   productId: string;
+  /** v0.11: every product id this change applies to (target + `merged_into` placeholders), so one change alerts each user once. */
+  productIds: string[];
   listingId: string;
   retailer: string;
   previousCents: number | null;
