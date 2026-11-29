@@ -21,7 +21,7 @@ test('track a seeded link, see its history and an honest deal panel', async ({ p
   const { token } = seedUser();
   await signIn(page, token);
 
-  await page.goto('/track');
+  await page.goto('/tracking');
   await axe(page);
   await page.getByLabel(/link|url/i).fill(`${url}?utm_source=e2e&tag=aff-20`);
   await page.getByRole('button', { name: /track/i }).click();
