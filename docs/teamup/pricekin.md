@@ -1,0 +1,241 @@
+# Pricekin — team contract (v0.2)
+
+Owner: `pricekin-lead`. Roles never edit this file; ask the lead. Changes are committed on `main` and announced to every role. Rule IDs (A/C/H/S/N/R) are what reviewers cite.
+
+## Product
+Pricekin tracks prices and says, with visible math, whether a price is good. Search is rule-parsed + embedding-matched; an LLM is an optional, admin-connected query rewriter that never ranks and never sees product data. Families/friends share wishlists; members grab items anonymously; the owner never learns who or whether anything was grabbed unless a grabber accepts a reveal request. **Self-hosted, public-internet-facing: secure by default, closed by default.**
+
+## Stack (fixed)
+- Next.js (App Router, TypeScript): UI + route handlers. **No server actions** (lint-banned, H1).
+- Postgres 17 + pgvector. Raw SQL via `pg`, no ORM. Plain SQL migrations `db/migrations/NNN_name.sql`, applied by `scripts/migrate.ts` as role `pricekin_migrate`; the app connects as `pricekin_app` (no DDL).
+- Worker: `worker/index.ts`, plain Node process; generic `jobs` queue (`FOR UPDATE SKIP LOCKED`) + listing checks.
+- Embeddings: `all-MiniLM-L6-v2` (384-dim) via transformers.js in a `worker_threads` pool; model vendored at build, sha256-verified, no runtime download. Fallback if this proves painful: `pg_trgm` + full-text behind the same `search()` signature.
+- Edge: nginx container (`deploy/nginx.conf`) is the only thing that reaches Next.js. Debian-slim Node images, base images pinned by digest.
+- One currency per instance (`app_settings.currency`, default USD). Money = integer cents. Times = `timestamptz` UTC; users have `tz`.
+- Tests: vitest (real test DB via `globalSetup`), Playwright + axe e2e, k6 load (qa).
+- Deploy model: **single Next process + single worker** (in-memory rate limits assume this; documented).
+
+## Ownership (disjoint; leaving your paths shows as gitreach drift)
+| Role | Owns |
+|---|---|
+| lead | `docs/**`, `db/**`, `scripts/migrate.ts`, `src/lib/db.ts`, `src/lib/types.ts`, `worker/registry.ts`, root config (`package.json`, lockfile, `tsconfig.json`, `next.config.*`, `eslint.config.*`, `Dockerfile`, `docker-compose.yml`, `.env.example`), `README.md`, `CLAUDE.md` |
+| platform | `src/lib/auth/**`, `src/lib/crypto/**`, `src/lib/http/**` (route envelope, rate limits, CSRF, client IP, validation, errors, safeHref), `src/lib/net/**` (safeFetch), `src/lib/admin/**`, `src/lib/ai/**`, `src/lib/audit/**`, `src/middleware.ts`, `src/app/api/{auth,admin,setup,invites,me}/**`, `scripts/{unlock,reset-totp,rekey,reset-password}.ts`, `deploy/**` |
+| catalog | `worker/**` (except `registry.ts`), `src/lib/{ingest,search,deals,embed,images}/**`, `src/app/api/{track,listings,products,search,images}/**`, `docs/deal-score.md` (content; lead commits) |
+| wishlist | `src/lib/{wishlist,alerts,notify}/**`, `src/app/api/{groups,items,grabs,reveals,occasions,notifications,watches}/**` |
+| web | `src/app/**` except `src/app/api/**` (all pages incl. setup, admin, account), `src/components/**`, `src/styles/**`, `public/**` |
+| qa | `tests/**`, `e2e/**`, `load/**`, `vitest.config.ts`, `playwright.config.ts` |
+
+- **Tests:** colocated `src/**/*.test.ts` belong to the owning domain (unit/integration). qa owns cross-domain + invariant suites (A*, H1), e2e, load.
+- **`types.ts`** holds only cross-domain contracts, DTOs and the error enum — frozen at launch. Domain-internal types stay in the domain. Additions: message the lead with exact TS; the lead batches them into `main`.
+- **Worker jobs:** each domain exports handlers from its own `src/lib/<domain>/jobs.ts` (`{ [kind]: (payload) => Promise<void> }`); `worker/registry.ts` (lead) imports them. catalog owns the loop.
+
+## Day-0 scaffold (lead commits on `main` before launch)
+Frozen signatures with minimal working bodies so every domain starts at once: `route()` (session lookup, auth check, JSON errors; rate/CSRF stubs), `getSession()`, `requireSession()` (server-component helper), `validate.ts` skeleton, `db.ts`, `types.ts` (all DTOs + errors below), `001_init.sql`, `worker/registry.ts`, vitest `globalSetup`, compose (pgvector, nginx), eslint rules (no `'use server'`, no `dangerouslySetInnerHTML`, no `process.env.APP_KEY*` outside `src/lib/crypto`). platform then hardens the bodies; signatures change only through the lead.
+
+## Schema (`db/migrations/001_init.sql`, lead)
+```
+-- platform
+users(id uuid pk, email citext unique, display_name text, password_hash text,
+      role text,              -- 'admin'|'member'
+      status text,            -- 'active'|'pending'|'suspended'
+      tz text default 'UTC',
+      totp_secret_enc bytea null, totp_enabled bool default false, totp_last_step bigint null,
+      recovery_codes_hash bytea[] null,
+      created_at, password_changed_at)
+sessions(token_hash bytea pk, user_id fk, created_at, last_seen_at, expires_at,
+         step_up_at timestamptz null, totp_pending bool default false, ip_prefix text, ua text)
+login_throttle(key text pk,   -- 'ai:<userId>|<ipPrefix>' (hard lock) or 'a:<userId>' (delay only)
+               fails int, locked_until timestamptz null, updated_at)     -- worker sweeps rows idle >24h
+invites(token_hash bytea pk, kind text,  -- 'account'|'group'
+        group_id fk null, created_by fk, email citext null,
+        max_uses int check (max_uses between 1 and 25), uses int default 0,
+        expires_at check (expires_at <= created_at + 14 days), created_at, revoked_at null)
+app_settings(key text pk, value jsonb, updated_by fk, updated_at)
+app_secrets(name text pk, envelope bytea, aad_context text, updated_by fk, updated_at)
+audit_log(id bigserial pk, at, actor_id fk null, ip_prefix text null, action text, target text, meta jsonb)
+          -- pricekin_app: INSERT, SELECT only; mirrored to stdout as JSON lines
+ai_usage(user_id fk, day date, calls int, pk(user_id, day))
+jobs(id bigserial pk, kind text, payload jsonb, run_at, attempts int default 0,
+     locked_at null, last_error text null)
+
+-- catalog
+products(id uuid pk, title, brand, category, gtin text null, model text null,
+         unit_qty numeric null, unit_kind text null, image_id uuid null,
+         embedding vector(384) null, created_at)
+product_images(id uuid pk, bytes bytea, content_type text, width int, height int, sha256 bytea unique, created_at)
+listings(id uuid pk, product_id fk, retailer text, url text, external_id text null,
+         had_affiliate_tag bool default false, status text,  -- 'ok'|'blocked'|'gone'|'error'
+         fail_count int, last_checked_at, next_check_at, created_by fk, created_at,
+         unique(retailer, url))
+listing_trackers(listing_id fk, user_id fk, created_at, pk(listing_id, user_id))  -- per-user caps + "my tracked"
+price_points(listing_id fk, observed_at, price_cents int, in_stock bool,
+             list_price_cents int null, pk(listing_id, observed_at))
+
+-- wishlist
+watches(user_id fk, product_id fk, target_price_cents int null, last_alert_at null,
+        last_alert_cents int null, created_at, pk(user_id, product_id))
+groups(id uuid pk, name, created_by fk, created_at)
+group_members(group_id fk, user_id fk, role text, joined_at, pk(group_id, user_id))  -- 'admin'|'member'
+occasions(id uuid pk, owner_id fk, name text, on_date date, recurs text null,  -- 'yearly'|null
+          created_at)
+items(id uuid pk, owner_id fk, product_id fk null, title, url text null, notes text, priority smallint,
+      occasion_id fk null, mode text,           -- 'solo'|'group' — immutable after create
+      target_cents int null,                    -- group gifts: optional goal
+      status text,                              -- 'active'|'past'|'removed'  (soft delete only)
+      created_at, past_at null)                 -- NO updated_at a grab could touch
+item_groups(item_id fk, group_id fk, pk(item_id, group_id))
+grabs(id uuid pk, item_id fk, user_id fk, state text,  -- 'reserved'|'bought'
+      amount_cents int null, note text, created_at, updated_at, unique(item_id, user_id))
+reveal_requests(id uuid pk, item_id fk, created_at)                      -- ≤1 per item per 30 d
+reveal_answers(request_id fk, user_id fk, answer text, display_name_snapshot text null,
+               answered_at, pk(request_id, user_id))                    -- no FK to grabs (survives un-grab)
+notifications(id uuid pk, user_id fk, kind text, payload jsonb, created_at, read_at null)
+push_subscriptions(id uuid pk, user_id fk, endpoint text unique, keys jsonb, created_at)  -- N1
+```
+
+## Access model (closed by default)
+- **First run:** while `users` is empty, each boot generates a 32-byte `SETUP_TOKEN`, prints it to the log and writes `/run/pricekin/setup-token` (0600). All signup/login return 404 until setup completes. `/api/setup` compares in constant time and creates the admin in one transaction under `pg_advisory_xact_lock` with a re-check that `users` is empty; the token dies on use. The first admin gets a `totp_pending` session that can only enroll TOTP.
+- **Registration:** `invite_only` (default; account invite from an admin) or `approval` (signup → `pending`; ≤50 pending, expire after 7 d). No open mode. Pending/suspended users never get a session.
+- **Group invites:** an existing user joins immediately; a new person can sign up from the link but the account is `pending` until an admin approves it (approval UI shows which group invite and who minted it). Only group admins mint them; single-use by default; revoked when the creator is suspended or leaves. Every join posts "X joined" to all members; the member list with join dates is always visible.
+- **Everything requires a session**, search and product pages included. (`public_browse` is deferred.)
+- **Admins:** TOTP is mandatory (403 `totp_required` on every admin route until enrolled; admins can't disable it). Admins manage users (approve, suspend → kills sessions + revokes their invites, role, issue password-reset link), invites, registration mode, integrations, AI, audit log.
+- **No email in v1:** password reset = admin-issued single-use link (`scripts/reset-password.ts` as the CLI fallback). Approval UI marks emails "unverified".
+
+## Secrets at rest (C-rules; `src/lib/crypto/secrets.ts`, mirrors podstead `panel/src/lib/auth/secrets.js`)
+- **C1.** AES-256-GCM, envelope `0x01 | keyId=sha256(key)[0] | iv(12) | tag(16) | ct`, fresh random IV. **AAD = `aad_context`**: the secret's name, plus for `ai_key` the provider and base-URL origin (changing either forces re-entry of the key, so a hijacked admin can't redirect it).
+- **C2.** `APP_KEY` (32 bytes base64), from `APP_KEY_FILE` (Docker secret, preferred) or env; never in DB, logs, dumps, responses or `next.config`. Missing, wrong length, or any malformed `APP_KEY_OLD` entry → **refuses to boot**. Subkeys via HKDF-SHA256 (`pricekin/secrets/v1`, `pricekin/hmac/v1`); the raw key is never used directly. `secrets.ts` starts with `import 'server-only'`.
+- **C3.** Rotation: `APP_KEY_OLD` decrypt-only ring; `scripts/rekey.ts` re-seals `app_secrets` + `users.totp_secret_enc` in one transaction, verifies all rows, reports leftovers.
+- **C4.** Write-only API: set/replace/delete; reads return `{ name, configured, source: 'db'|'env'|null, updatedAt }` only. Plaintext exists only in-process at the call site (`getSecret`), never logged or returned, redacted from errors and audit.
+- **C5.** Secret changes require step-up and are audited (no value).
+- **C6.** Env fallback (`BESTBUY_API_KEY`, `EBAY_CLIENT_ID`, `EBAY_CLIENT_SECRET`, `AI_API_KEY`); the UI shows "set via environment".
+
+## AI connection (platform `src/lib/ai/**`; catalog calls `rewriteQuery`)
+- Admin → AI: provider `anthropic` (fixed URL) or `openai-compatible` (base URL + model; covers LM Studio, Ollama, OpenAI). Model is admin-configured (no hardcoded ID). "Test connection" runs server-side and returns ok/error only.
+- The base URL is the only outbound target allowed to be private/loopback, but **never** link-local/metadata (`169.254.0.0/16`, `fe80::/10`, `fd00:ec2::254`) and never with credentials in the URL. Calls: `redirect:'error'`, 10 s, 256 KB cap.
+- `rewriteQuery(q, userId) → ParsedQuery | null`. Input is **only** the user's `q` (≤200 chars) + a fixed system prompt — no product data, page content, other users' data or config. `max_tokens` ≤256. Output validated: `terms` ≤10×40 chars, `specs` ≤8 keys×40, `category` from an enum, cents integers 0..1e9; invalid → null → rule parser. Used only as parameterized SQL values. Never ranks, never rendered as HTML.
+- Caps: per-user daily (default 30) + global daily, in `ai_usage`; rejections count.
+
+## Hardening (H-rules; platform builds, security + qa verify)
+- **H1 Route envelope.** Every handler is `route({ auth:'user'|'admin'|'setup', rate:<tier>, csrf:boolean, stepUp?:boolean }, handler)`. Server actions banned by lint. A qa test enumerates **every** `route.ts`/metadata route under `src/app/**` and fails on any unwrapped export or any `'use server'`. GET handlers are side-effect free. Page auth is enforced by `requireSession()` in server layouts, **never only in middleware**.
+- **H2 Rate tiers** (token bucket in-process, keyed by user id when signed in, else IP prefix /64 v6, /32 v4): `auth` 10/5 min; `read` 120/min; `write` 30/min; `expensive` (track, AI, invites, reveals) 20/h + daily caps in DB. 429 + `Retry-After`. nginx `limit_req` is the first line, keyed on the same prefix. `// ponytail: in-memory buckets, single process; move to Postgres/Redis if we ever run >1 Next process.`
+- **H3 Login.** `scrypt(N=2^17, r=8, p=1, maxmem=256 MiB)`, versioned string, 16-byte salt. Rate/lockout checks run **before** hashing. Process-wide semaphore: ≤2 concurrent hashes, queue ≤16, else immediate 503 + `Retry-After` (decoy included). `UV_THREADPOOL_SIZE=8`. Generic errors, constant-time compare, decoy hash for unknown/suspended accounts. Password ≥12 chars + bundled common-password list.
+- **H3b Lockout can't be weaponized.** Hard lock is keyed (account, IP prefix): ≥5 fails → 15 min, doubling, cap 24 h. Account-wide failures only add delay (cap 30 s), never a hard lock. TOTP and step-up failures count. `scripts/unlock.ts <email>`. Lockouts audited with IP prefix.
+- **H4 Sessions.** 32-byte token, sha256-hashed; cookie `__Host-pk_session; HttpOnly; Secure; SameSite=Lax; Path=/`. Idle 7 d, absolute 30 d; `last_seen_at` written ≤1×/5 min. Rotated on login/privilege change; all revoked on password/TOTP change and suspend. `getSession` re-checks `status='active'` and `password_changed_at < created_at`. Logout is POST. Users can list/revoke their sessions.
+- **H4c TOTP.** Hand-rolled RFC 6238 on `node:crypto`; replay blocked via `totp_last_step`; 10 single-use recovery codes (hashed); enrollment shows otpauth URI + secret text (QR optional). `scripts/reset-totp.ts <email>` (audited).
+- **H4d Step-up** (password + TOTP within 5 min, `sessions.step_up_at`) for: secrets, AI config, role change, suspend/approve, registration mode, admin invites, password change, TOTP changes.
+- **H5 CSRF.** Mutations require `Origin` == `APP_ORIGIN` (env; never the request Host) **and** header `x-pricekin: 1`.
+- **H6 Client IP.** nginx overwrites `X-Real-IP $remote_addr` and never forwards client XFF; optional documented toggle for an upstream CDN (`set_real_ip_from <CDN ranges>` + `real_ip_header CF-Connecting-IP`). The app reads only `X-Real-IP`, which is safe because the Next port is reachable only from nginx (tested).
+- **H7 Edge (nginx).** `limit_req` + `limit_conn` per IP prefix; `client_max_body_size 64k`; header/body/send timeouts 10 s; `keepalive_timeout 15s`; `server_tokens off`; strips inbound `x-middleware-*`, `x-nextjs-*`, `x-invoke-*`, `X-Forwarded-Host`; sets `Host` from `APP_ORIGIN`; unknown `server_name` → `default_server` returning 444; access-log format excludes query strings. **Honest limit:** no self-hosted box stops a volumetric network DDoS; docs recommend an upstream proxy (e.g. Cloudflare free tier) using the H6 toggle.
+- **H8 Headers.** Middleware sets only headers + per-request nonce (pages are dynamic; no SSG/ISR). CSP: `script-src 'self' 'nonce-…' 'strict-dynamic'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'`. HSTS, `nosniff`, `Referrer-Policy: same-origin`, minimal `Permissions-Policy`. No CORS headers ever. All `/api/**` and authed responses: `Cache-Control: private, no-store`, no ETag/Last-Modified.
+- **H9 Errors.** Typed codes (below); unexpected → log + generic `internal`. Authz failures on items/groups/occasions/reveals are always **404**, never 403.
+- **H10 Input.** Every route validates at the boundary (`src/lib/http/validate.ts`, no schema dep), caps every string, rejects unknown fields. Every stored URL is http(s)-validated at write, cleaned per R1, and rendered via `safeHref()` with `rel="noopener noreferrer nofollow ugc"`. User/scraped text is NFC-normalized, control/bidi chars stripped, length-capped (title 300, notes 2000).
+- **H11 Audit.** Admin actions, secret changes, logins, lockouts, suspensions, setup. **Never** grabs, reveal answers or item views (A8). DB role can't UPDATE/DELETE/TRUNCATE it.
+- **H12 Worker budgets.** Global fetch concurrency cap, per-host 1 req/5 s, per-user tracked-listing cap (200), global cap; HTML parsing size/time-boxed. Embedding pool queue bounded (overflow → 503), LRU cache by normalized query.
+- **H13 Supply chain.** `guard ci` in the Dockerfile (install scripts only for allowlisted native packages, e.g. onnxruntime); exact pins; base images by digest; CI `guard check`.
+- **Ops.** Postgres publishes no host port. Docs: encrypted `pg_dump` (age) kept apart from `APP_KEY`; a dump contains emails, password hashes and grab identities.
+
+## Outbound fetch (S-rules; platform `safeFetch`, used by catalog for pages, robots.txt and images)
+- **S1.** Dedicated undici `Agent({ connect: { lookup } })`, never the global dispatcher. Lookup resolves `all:true` and rejects if **any** address isn't global unicast (`node:net` BlockList: private, loopback, link-local, CGNAT, ULA, multicast, `0.0.0.0/8`, `::`, v4-mapped, NAT64, 6to4, Teredo, metadata); returns only the vetted address. WHATWG `URL` parsing; http/https, ports 80/443 only; `redirect:'manual'`, each hop re-validated, max 3, no https→http. 5 s total, 2 MB cap on **decompressed** bytes while streaming. No cookies/auth headers, fixed UA, `HTTP(S)_PROXY` ignored. Optional admin retailer-domain allowlist (default off).
+- **S2 Images.** `images.unoptimized: true` (no `/_next/image` proxy). The worker downloads product images via `safeFetch`, checks magic bytes (JPEG/PNG/WebP/AVIF only, never SVG), ≤2 MB, ≤4096 px, stores them in `product_images`, served from `/api/images/:id` with a fixed `Content-Type` + `nosniff`. No remote image URL ever reaches the browser.
+- **S3.** All SQL parameterized. Fetched HTML/JSON is data only, never rendered as HTML.
+- Ingest respects robots.txt, backs off, marks `blocked` after repeated 403/429, **never** evades bot protection.
+
+## Anonymity (A-rules; wishlist owns; qa + security test them)
+**View matrix** (what each viewer receives per item):
+| Viewer | solo item | group item |
+|---|---|---|
+| owner | item fields only (A1) | item fields only (A1) |
+| member of a shared group, not grabbing | `claim: 'none'\|'reserved'\|'bought'` (no identity) | `contributors: n`, `funded` state, no identities |
+| the grabber / a contributor | own grab (state, note, amount) + `claim` | full contributor list (display name, state, amount, note) |
+| member of the owner's groups but not in the item's `item_groups` | item not visible | item not visible |
+| admin (as admin) | nothing extra (A8) | nothing extra |
+Grabbers are anonymous to everyone except fellow contributors on group items. A contributor is only named to people who already share a group with them.
+
+- **A1.** Owner-facing reads contain **no** grab data: no rows, counts, states, booleans, timestamps, notes or identities, and identical JSON for 0, 1 or N grabs. Two separate query functions: `ownerItems()` never touches `grabs`; `memberItems()` excludes the viewer's own items. Never UI hiding.
+- **A2.** Only exception: `display_name_snapshot` of grabbers who answered `accepted`. Declines are never shown ("no answer"). An accepter can withdraw consent. One open reveal request per item, ≤1 per 30 d, identical response regardless of grabber count.
+- **A3.** Owner actions behave identically regardless of grab state (same responses, same timing class; test |Δp50| < 5 ms across 0/1/N). Items are soft-deleted only. `mode` is immutable. Unsharing or leaving a group always succeeds the same way; existing grabs persist. Grabber notifications (item removed, unshared, owner left) go into `jobs` in the same transaction and are sent by the worker. Owner transactions never lock on grab rows; grab transactions only `SELECT … FOR SHARE` the item.
+- **A4.** Grab state is visible only per the view matrix. Items shared to zero groups are private drafts (not grabbable).
+- **A5.** Group items: contributors see each other to coordinate; any contributor can mark the gift bought (sets all rows `bought`); `target_cents` is optional.
+- **A6.** Occasion lifecycle (`runOccasionLifecycle`, a wishlist job): at `on_date + 1 day` in the owner's `tz`, **every** item on that occasion moves to `past` identically, in one set-based statement that never reads `grabs`. The owner gets one "re-list any of these?" prompt; re-listing clones the item into a fresh row with no grabs. Yearly occasions roll `on_date` forward. Items without an occasion stay until removed.
+- **A7.** Notifications, alerts, search and product stats never carry grab info to the owner. No "N watching" counts. Listings someone else created don't change what an owner sees about their own item's product for 30 d.
+- **A8.** No admin view of grabs; grabs and reveals are never audited.
+- **A9 (documented limits).** Anonymity holds against other app users. It does **not** hold against someone with database/host access, or against a second account an admin approves (group-invite signups always need admin approval, so an alt account needs the admin's help). Shown in the README and a one-line note in the grab UI.
+- **A10.** Owner reads: explicit `ORDER BY created_at, id`; `no-store`; no grab-sensitive timestamps; logout clears Cache Storage; the service worker never caches HTML or `/api/**`.
+
+## Price alerts (wishlist)
+`onPriceChange` alerts once per crossing below `target_price_cents` (or ≥10 % drop with no target), cooldown 24 h, and only re-arms after the price goes back above target (hysteresis). Grabbers get price-drop alerts for items they grabbed (via an implicit watch that is never counted or shown to anyone).
+
+## Deal stats (catalog; formula in `docs/deal-score.md`)
+v1 is honest about thin data: with <30 days of history the verdict comes from list price vs current, cross-retailer comparison (same GTIN only) and "N days of history"; `verdict:'unknown'` is normal at first. 90/365-day windows, `fakeSale` and `seasonal` switch on automatically as data accumulates (`seasonal` needs ≥1 year). Ingest adapters: `jsonld` (schema.org Product/Offer), `shopify` (`/products/<handle>.json`), `bestbuy` (official API), `ebay` (Browse API, new-condition fixed-price only). Missing key → adapter disabled. Product matching: GTIN → retailer+external_id → new product (no fuzzy merge). Before storing API prices, check the Best Buy/eBay licence terms on caching; record the finding in `docs/deal-score.md`.
+
+## Cross-domain functions (signatures frozen in `types.ts`)
+```ts
+// platform
+route(opts, handler); getSession(req): Promise<Session | null>; requireSession(): Promise<Session>
+safeFetch(url, opts?): Promise<Response>; safeHref(url: string): string | null
+getSecret(name: SecretName): Promise<string | null>      // server-only
+rewriteQuery(q: string, userId: string): Promise<ParsedQuery | null>
+audit(e: AuditEvent): Promise<void>
+// catalog
+trackUrl(url: string, userId: string): Promise<{ productId: string; listingId: string }>   // wishlist calls it when an item has a URL
+getDealStats(productId: string): Promise<DealStats>
+search(q: SearchQuery, userId: string): Promise<SearchResult>
+embedText(text: string): Promise<number[]>
+// wishlist (job handlers + called by catalog's worker)
+onPriceChange(e: PriceChange): Promise<void>
+runOccasionLifecycle(now: Date): Promise<void>
+```
+```ts
+type Session = { userId: string; role: 'admin'|'member'; totpPending: boolean; stepUpAt: Date | null };
+type ErrorCode = 'bad_request'|'unauthenticated'|'not_found'|'rate_limited'|'busy'|'locked'|'csrf'
+  |'step_up_required'|'totp_required'|'totp_enroll_required'|'pending_approval'|'invalid_invite'
+  |'conflict'|'ai_unavailable'|'internal';
+type Verdict = 'buy'|'fair'|'wait'|'unknown';
+interface DealStats {
+  productId: string; currency: string;
+  current: { cents: number; retailer: string; listingId: string; inStock: boolean } | null;
+  listCents: number | null;
+  windows: { days: 30|90|365; lowCents: number; medianCents: number; highCents: number; points: number }[];  // only windows with data
+  percentile365: number | null;
+  fakeSale: { flagged: boolean; reason?: string } | null;
+  otherRetailers: { retailer: string; cents: number; listingId: string }[];
+  seasonal: string | null;
+  verdict: Verdict; reasons: string[]; historyDays: number;
+}
+interface ParsedQuery { terms: string[]; category?: string; minCents?: number; maxCents?: number; specs: Record<string, string> }
+interface SearchQuery { q: string; ai?: boolean; limit?: number }
+interface SearchResult { parsed: ParsedQuery; usedAi: boolean;
+  results: { productId: string; title: string; imageId?: string; best: DealStats['current']; verdict: Verdict; matchReason: string }[] }
+// DTOs (full field lists written into types.ts at scaffold):
+// Me, AdminUserRow, AuditRow, SecretStatus, AiConfig, InviteRow,
+// Group, Member, Occasion, OwnerItem (no grab fields, by type), MemberItem (view matrix),
+// MyGrab (shopping list row), RevealRequestForGrabber, Notification (kind ∈ 'price_drop'|'item_removed'
+// |'item_unshared'|'reveal_requested'|'reveal_answered'|'occasion_past'|'member_joined'|'approval_needed')
+```
+**R1 No affiliate, no paid ranking.** Pricekin never adds affiliate links and never takes money for placement; ranking inputs are relevance + deal stats only. **Link hygiene** (`src/lib/ingest/cleanUrl.ts`, catalog): every URL a user pastes or an API returns is stripped of known affiliate/tracking parameters (e.g. Amazon `tag`/`linkCode`/`ascsubtag`, eBay `campid`/`mkcid`/`mkrid`/`mkevt`, `irclickid`, `awc`, `cjevent`, `sscid`, `utm_*`, `gclid`, `fbclid`) and known redirector hosts are unwrapped where the target is in the URL; if anything was stripped, `listings.had_affiliate_tag=true` (or the item's response carries `cleanedAffiliateTag: true`) and the UI shows a small "affiliate tag removed" flag. eBay API results use plain item URLs (no Partner Network).
+
+## HTTP API (JSON; errors `{ error: { code: ErrorCode, message } }`; all through `route()`)
+| Method + path | Owner | auth · rate |
+|---|---|---|
+| GET `/api/setup/status` → `{ needsSetup }` · POST `/api/setup` | platform | setup · auth |
+| POST `/api/auth/{signup,login,logout,step-up,password}` · POST/DELETE `/api/auth/totp` · POST `/api/auth/recovery` | platform | · auth |
+| GET `/api/me` · PATCH `/api/me` (name, tz) · GET/DELETE `/api/me/sessions[/:id]` · DELETE `/api/me` (delete account) | platform | user · write |
+| POST `/api/invites/redeem` `{token}` (token travels in the URL fragment, POSTed by the client) | platform | · auth |
+| GET/PATCH `/api/admin/settings` · GET/PATCH `/api/admin/users[/:id]` · POST `/api/admin/users/:id/reset-link` · GET/POST/DELETE `/api/admin/invites[/:id]` · GET `/api/admin/audit` | platform | admin (+stepUp per H4d) |
+| GET `/api/admin/secrets` · PUT/DELETE `/api/admin/secrets/:name` · GET/PUT `/api/admin/ai` · POST `/api/admin/ai/test` | platform | admin + stepUp |
+| POST `/api/track` `{url}` · GET `/api/listings?mine` · DELETE `/api/listings/:id/track` | catalog | user · expensive/read/write |
+| GET `/api/products/:id` · GET `/api/products/:id/history?days=` · GET `/api/images/:id` | catalog | user · read |
+| GET `/api/search?q=&ai=` | catalog | user · read (+expensive when ai) |
+| GET `/api/watches` · PUT/DELETE `/api/watches/:productId` | wishlist | user |
+| GET/POST `/api/groups` · GET/PATCH/DELETE `/api/groups/:id` · POST `/api/groups/:id/invites` · PATCH/DELETE `/api/groups/:id/members/:userId` (`me` = leave) | wishlist | user |
+| GET `/api/items?owner=me` · GET `/api/items?group=:id` · GET `/api/items/:id` · POST/PATCH/DELETE `/api/items[/:id]` · POST `/api/items/:id/relist` | wishlist | user |
+| GET `/api/grabs?mine` · POST/PATCH/DELETE `/api/items/:id/grab` | wishlist | user |
+| POST `/api/items/:id/reveal` · GET `/api/reveals?mine` · POST `/api/reveals/:id/answer` · POST `/api/reveals/:id/withdraw` | wishlist | user · expensive |
+| GET/POST/PATCH/DELETE `/api/occasions[/:id]` · GET `/api/notifications` · POST `/api/notifications/read` | wishlist | user |
+| GET `/api/notifications/vapid-key` · POST/DELETE `/api/notifications/push-subscribe` | wishlist | user · write |
+
+## Push (N1 — in v1)
+Subscription endpoints must be `https:`, port 443, host in an allowlist (`fcm.googleapis.com`, `updates.push.services.mozilla.com`, `*.push.apple.com`, `*.notify.windows.com`); delivery through the `safeFetch` dispatcher, no redirects; `p256dh` 65-byte point, `auth` 16 bytes; ≤10 per user; a conflict with another user's endpoint returns generic success and changes nothing; 404/410 deletes. Push text is plain, length-capped, never contains grab info for owners. VAPID private key lives in `app_secrets`.
+
+## Definition of done (every role)
+Own colocated tests green, `npm run typecheck` + `npm run lint` clean, gitreach_finish verdict in the `done` message. UI: no text overflow at the longest real string at 320 px wide; axe clean; signature-ui style.
