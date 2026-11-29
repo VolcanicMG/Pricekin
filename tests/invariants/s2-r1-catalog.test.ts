@@ -4,7 +4,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { pool, query } from '@/lib/db';
-import { ROOT, api, apiRouteFiles, concrete, deepStrings, exportedMethods, has, item, missing, patternOf, product, user } from '../helpers/api';
+import { ROOT, absent, api, apiRouteFiles, concrete, deepStrings, exportedMethods, has, item, missing, patternOf, product, user } from '../helpers/api';
 
 afterAll(() => pool.end());
 
@@ -80,7 +80,7 @@ describe('R1 no affiliate, no paid ranking', () => {
   });
 
   const CLEAN = join(ROOT, 'src/lib/ingest/cleanUrl.ts');
-  it.skipIf(!existsSync(CLEAN))('cleanUrl strips every listed affiliate/tracking parameter', async () => {
+  it.skipIf(absent(!existsSync(CLEAN)))('cleanUrl strips every listed affiliate/tracking parameter', async () => {
     const { cleanUrl } = (await import(CLEAN)) as { cleanUrl: (u: string) => { url: string; stripped: boolean } };
     const dirty = [
       'https://www.amazon.com/dp/B000TEST?tag=evil-20&linkCode=ll1&ascsubtag=x&th=1',

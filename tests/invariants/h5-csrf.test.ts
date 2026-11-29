@@ -1,7 +1,7 @@
 // H5: every mutation on every API route needs Origin == APP_ORIGIN (never Host) and `x-pricekin: 1`.
 import { afterAll, describe, expect, it } from 'vitest';
 import { pool } from '@/lib/db';
-import { ORIGIN, api, apiRouteFiles, concrete, exportedMethods, patternOf, user } from '../helpers/api';
+import { ORIGIN, absent, api, apiRouteFiles, concrete, exportedMethods, patternOf, user } from '../helpers/api';
 
 afterAll(() => pool.end());
 
@@ -26,7 +26,7 @@ describe('H5 CSRF on every mutation', () => {
     expect(apiRouteFiles().length).toBeGreaterThan(0);
   });
 
-  it.skipIf(targets.length === 0)('every mutating handler rejects each forged request with 403 csrf, signed in or not', async () => {
+  it.skipIf(absent(targets.length === 0))('every mutating handler rejects each forged request with 403 csrf, signed in or not', async () => {
     const u = await user({ role: 'admin', stepUp: true });
     const bad: string[] = [];
     for (const [m, path] of targets)
