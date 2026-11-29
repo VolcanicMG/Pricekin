@@ -1,7 +1,29 @@
-import { defineConfig } from '@playwright/test';
+import { defineConfig, devices } from '@playwright/test';
 
-// Placeholder (qa owns).
+/**
+ * e2e runs against the compose stack through nginx (the only public entry, H6/H7).
+ * `__Host-` cookies need a secure context: use https, or http://localhost (Chromium treats it as secure).
+ * APP_ORIGIN in the stack's .env must equal E2E_BASE_URL, or every mutation fails CSRF (H5).
+ * Flows share one fresh database (first-run setup happens once), so they run serially in one worker.
+ */
 export default defineConfig({
   testDir: './e2e',
-  use: { baseURL: process.env.APP_ORIGIN ?? 'http://127.0.0.1:3000' },
+  workers: 1,
+  fullyParallel: false,
+  retries: 0,
+  timeout: 120_000,
+  expect: { timeout: 10_000 },
+  reporter: [['list'], ['html', { open: 'never' }]],
+  use: {
+    baseURL: process.env.E2E_BASE_URL ?? 'http://localhost',
+    trace: 'retain-on-failure',
+    screenshot: 'only-on-failure',
+  },
+  projects: [
+    { name: 'network', testMatch: /network\.spec\.ts/ },
+    { name: 'wishlist', testMatch: /wishlist\.spec\.ts/, use: { ...devices['Desktop Chrome'] } },
+    { name: 'tracking', testMatch: /tracking\.spec\.ts/, use: { ...devices['Desktop Chrome'] } },
+    { name: 'saved-search', testMatch: /saved-search\.spec\.ts/, use: { ...devices['Desktop Chrome'] } },
+    { name: 'overflow', testMatch: /overflow\.spec\.ts/, use: { ...devices['Desktop Chrome'], viewport: { width: 320, height: 640 } } },
+  ],
 });
