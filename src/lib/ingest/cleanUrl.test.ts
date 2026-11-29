@@ -74,6 +74,16 @@ describe('retailerOf', () => {
   it('R-1: stores on a shared platform are distinct retailers', () => {
     expect(retailerOf('https://evil.square.site/p/1')).not.toBe(retailerOf('https://victim.square.site/p/1'));
     expect(retailerOf('https://a.co.kr/p')).not.toBe(retailerOf('https://b.co.kr/p'));
-    expect(retailerOf('https://smile.amazon.com/dp/1')).not.toBe(retailerOf('https://www.amazon.com/dp/1'));
+  });
+});
+
+describe('F: retailer alias prefixes', () => {
+  it('L2-F: strips exactly one www./m./smile. prefix', () => {
+    expect(retailerOf('https://smile.amazon.com/dp/1')).toBe('amazon.com');
+    expect(retailerOf('https://m.target.com/p')).toBe('target.com');
+    expect(retailerOf('https://www.m.x.com/p')).toBe('m.x.com');
+    expect(retailerOf('https://m.www.x.com/p')).toBe('www.x.com');
+    expect(retailerOf('https://shop.x.com/p')).toBe('shop.x.com');
+    expect(retailerOf('https://evil.square.site/p')).not.toBe(retailerOf('https://victim.square.site/p'));
   });
 });

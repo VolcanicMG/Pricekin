@@ -98,11 +98,11 @@ export function cleanUrl(raw: string): { url: string; stripped: boolean } {
 }
 
 /**
- * The store key: the lowercase hostname without a leading `www.`. Deliberately not a registrable
+ * The store key: the lowercase hostname minus ONE leading `www.`, `m.` or `smile.` alias prefix. Deliberately not a registrable
  * domain: stores on shared platforms (e.g. `x.square.site`, `x.myshopify.com`) must stay distinct.
  * @param url An http(s) URL.
- * @returns e.g. `bestbuy.com`, `shop.example.com`, `amazon.co.uk`.
+ * @returns e.g. `bestbuy.com`, `shop.example.com`, `amazon.co.uk`; `www.m.x.com` -> `m.x.com`.
  */
 export function retailerOf(url: string): string {
-  return new URL(url).hostname.toLowerCase().replace(/\.$/, '').replace(/^www\./, '');
+  return new URL(url).hostname.toLowerCase().replace(/\.$/, '').replace(/^(?:www|m|smile)\./, '');
 }
