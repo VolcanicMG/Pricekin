@@ -3,9 +3,10 @@ import { createHmac } from 'node:crypto';
 import AxeBuilder from '@axe-core/playwright';
 import { type Page, expect } from '@playwright/test';
 
-/** `docker compose` in the repo root (the stack e2e runs against). */
+/** `docker compose` in the repo root (the stack e2e runs against); `E2E_COMPOSE_PROJECT` picks a `-p` project. */
 export function compose(...args: string[]): string {
-  return execFileSync('docker', ['compose', ...args], { cwd: new URL('..', import.meta.url).pathname, encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'] });
+  const project = process.env.E2E_COMPOSE_PROJECT ? ['-p', process.env.E2E_COMPOSE_PROJECT] : [];
+  return execFileSync('docker', ['compose', ...project, ...args], { cwd: new URL('..', import.meta.url).pathname, encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'] });
 }
 
 /** Runs SQL as the superuser inside the db container (Postgres publishes no host port). Values must be literals the test owns. */
