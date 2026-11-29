@@ -1,6 +1,7 @@
 // Flow 1: setup → admin TOTP → group invite → signup pending → approval → group → wishlist → grab →
 // owner sees nothing → reveal → accept. Serial: each step builds on the last (first-run setup is once per DB).
-import { type Browser, type Page, expect, test } from '@playwright/test';
+// Selectors match web c918a53.
+import { type Browser, type Locator, type Page, expect, test } from '@playwright/test';
 import { PASSWORD, apiFromPage, axe, freshTotp, setupToken, uniq } from './lib';
 
 test.describe.configure({ mode: 'serial' });
@@ -19,21 +20,25 @@ async function newPage(browser: Browser): Promise<Page> {
   return (await browser.newContext()).newPage();
 }
 
+/** Answers the step-up dialog ('Confirm it's you') if it is open. */
 async function stepUp(page: Page) {
-  const dialog = page.getByRole('dialog');
+  const dialog = page.getByRole('dialog', { name: "Confirm it's you" });
   if (await dialog.isVisible().catch(() => false)) {
     await dialog.getByLabel('Password').fill(PASSWORD);
-    await dialog.getByLabel('6-digit code').fill(await freshTotp(totpSecret));
-    await dialog.getByRole('button', { name: /confirm|continue|verify/i }).click();
+    await dialog.getByLabel('Authenticator code').fill(await freshTotp(totpSecret));
+    await dialog.getByRole('button', { name: 'Confirm' }).click();
+    await expect(dialog).toBeHidden();
   }
 }
 
-/** The owner-visible text of the wishlist + item page: must not change when someone grabs. */
+/** The owner's item card on /wishlist (an article named by its title). */
+const ownerItem = (page: Page): Locator => page.getByRole('article', { name: itemTitle });
+
+/** Everything the owner can see on /wishlist: must not change when someone grabs (A1). */
 async function ownerView(page: Page): Promise<string> {
   await page.goto('/wishlist');
-  const list = await page.getByRole('main').innerText();
-  await page.getByRole('link', { name: itemTitle }).click();
-  return `${list}\n---\n${await page.getByRole('main').innerText()}`;
+  await expect(ownerItem(page)).toBeVisible();
+  return page.getByRole('main').innerText();
 }
 
 test('first run: setup token creates the admin, who must enroll TOTP', async ({ browser }) => {
@@ -45,7 +50,7 @@ test('first run: setup token creates the admin, who must enroll TOTP', async ({ 
   await adminPage.getByLabel('Email').fill(admin.email);
   await adminPage.getByLabel('Display name').fill(admin.name);
   await adminPage.getByLabel('Password', { exact: true }).fill(PASSWORD);
-  await adminPage.getByRole('button', { name: /create/i }).click();
+  await adminPage.getByRole('button', { name: 'Create admin' }).click();
 
   await expect(adminPage).toHaveURL(/\/setup\/totp/);
   await axe(adminPage);
@@ -55,11 +60,11 @@ test('first run: setup token creates the admin, who must enroll TOTP', async ({ 
   await adminPage.getByRole('button', { name: 'Get my setup key' }).click();
   totpSecret = (await adminPage.getByTestId('totp-secret').innerText()).trim();
   await adminPage.getByLabel('6-digit code').fill(await freshTotp(totpSecret));
-  await adminPage.getByRole('button', { name: /enable|verify|confirm/i }).click();
-  await expect(adminPage.getByTestId('recovery-codes')).toBeVisible();
-  expect((await adminPage.getByTestId('recovery-codes').innerText()).split(/\s+/).filter(Boolean)).toHaveLength(10);
-  await adminPage.getByRole('button', { name: /continue|done|saved/i }).click();
-  await expect(adminPage).not.toHaveURL(/\/setup/);
+  await adminPage.getByRole('button', { name: 'Confirm' }).click();
+  await expect(adminPage.getByRole('heading', { name: 'Save your recovery codes' })).toBeVisible();
+  await expect(adminPage.getByTestId('recovery-codes').getByRole('listitem')).toHaveCount(10);
+  await adminPage.getByRole('button', { name: 'I saved them' }).click();
+  await expect(adminPage).toHaveURL(/\/admin/);
 });
 
 test('admin makes a group and mints a group invite', async () => {
@@ -68,9 +73,10 @@ test('admin makes a group and mints a group invite', async () => {
   groupId = g.json.id;
   await adminPage.goto(`/groups/${groupId}`);
   await axe(adminPage);
-  await adminPage.getByRole('button', { name: /invite/i }).click();
-  inviteUrl = (await adminPage.getByTestId('invite-link').innerText()).trim();
-  expect(inviteUrl).toMatch(/#/); // token travels in the fragment
+  await adminPage.getByRole('button', { name: 'Create invite link' }).click();
+  await stepUp(adminPage);
+  inviteUrl = (await adminPage.getByTestId('invite-link').inputValue()).trim();
+  expect(inviteUrl).toMatch(/\/invite#.+/); // token travels in the fragment
 });
 
 test('a new person signs up from the invite and is pending', async ({ browser }) => {
@@ -80,8 +86,8 @@ test('a new person signs up from the invite and is pending', async ({ browser })
   await famPage.getByLabel('Email').fill(fam.email);
   await famPage.getByLabel('Display name').fill(fam.name);
   await famPage.getByLabel('Password', { exact: true }).fill(PASSWORD);
-  await famPage.getByRole('button', { name: /sign up|create account/i }).click();
-  await expect(famPage.getByText(/pending|waiting for approval/i)).toBeVisible();
+  await famPage.getByRole('button', { name: 'Create account' }).click();
+  await expect(famPage.getByRole('status').getByRole('heading', { name: 'Waiting for approval' })).toBeVisible();
   // Pending users never get a session.
   expect((await apiFromPage(famPage, 'GET', '/api/me')).status).toBe(401);
 });
@@ -89,14 +95,15 @@ test('a new person signs up from the invite and is pending', async ({ browser })
 test('admin approves (step-up), seeing the invite provenance', async () => {
   await adminPage.goto('/admin/users');
   await stepUp(adminPage);
-  const row = adminPage.getByRole('row').filter({ hasText: fam.email });
-  await expect(row).toContainText('The Family');
-  await expect(row).toContainText(admin.name);
-  await expect(row).toContainText(/unverified/i);
+  const user = adminPage.getByRole('article', { name: `User: ${fam.name}` });
+  await expect(user).toContainText(fam.email);
+  await expect(user).toContainText(/unverified/i);
+  await expect(user).toContainText('pending');
+  await expect(user).toContainText(`via group invite · The Family · minted by ${admin.name}`);
   await axe(adminPage);
-  await row.getByRole('button', { name: /approve/i }).click();
+  await user.getByRole('button', { name: 'Approve' }).click();
   await stepUp(adminPage);
-  await expect(row).toContainText(/active/i);
+  await expect(user).toContainText('active');
 });
 
 test('the member logs in and is in the group', async () => {
@@ -104,7 +111,8 @@ test('the member logs in and is in the group', async () => {
   await axe(famPage);
   await famPage.getByLabel('Email').fill(fam.email);
   await famPage.getByLabel('Password', { exact: true }).fill(PASSWORD);
-  await famPage.getByRole('button', { name: /sign in|log in/i }).click();
+  await famPage.getByRole('button', { name: 'Sign in' }).click();
+  await expect(famPage).toHaveURL(/\/search/);
   await famPage.goto(`/groups/${groupId}`);
   await expect(famPage.getByRole('main')).toContainText(admin.name);
   await expect(famPage.getByRole('main')).toContainText(fam.name);
@@ -112,22 +120,22 @@ test('the member logs in and is in the group', async () => {
 
 test('owner adds a wishlist item shared to the group', async () => {
   await adminPage.goto('/wishlist');
-  await adminPage.getByRole('button', { name: /add item/i }).click();
+  // The 'Add an item' form is always visible.
   await adminPage.getByLabel('Title').fill(itemTitle);
-  await adminPage.getByRole('checkbox', { name: 'The Family' }).check();
-  await adminPage.getByRole('button', { name: /save|add/i }).click();
-  await expect(adminPage.getByRole('link', { name: itemTitle })).toBeVisible();
+  await adminPage.getByRole('group', { name: 'Share to groups' }).getByRole('checkbox', { name: 'The Family' }).check();
+  await adminPage.getByRole('button', { name: 'Add item' }).click();
+  await expect(ownerItem(adminPage)).toBeVisible();
   await axe(adminPage);
 });
 
-test('member grabs it; the owner’s view does not change at all (A1)', async () => {
+test('member reserves it; the owner’s view does not change at all (A1)', async () => {
   const before = await ownerView(adminPage);
   await famPage.goto(`/groups/${groupId}`);
   await axe(famPage);
-  const card = famPage.getByRole('article').filter({ hasText: itemTitle });
-  await card.getByRole('button', { name: /grab|reserve/i }).click();
-  await expect(card).toContainText(/reserved|you grabbed/i);
-  await expect(famPage.getByText(/anonym/i).first()).toBeVisible(); // A9 one-line note in the grab UI
+  await expect(famPage.getByText(/hidden from the owner/i).first()).toBeVisible(); // A9 note
+  const card = famPage.getByRole('article', { name: itemTitle });
+  await card.getByRole('button', { name: 'Reserve' }).click();
+  await expect(card).toContainText('You reserved this.');
   const after = await ownerView(adminPage);
   expect(after).toBe(before);
   expect(after).not.toContain(fam.name);
@@ -136,18 +144,23 @@ test('member grabs it; the owner’s view does not change at all (A1)', async ()
   await expect(adminPage.getByRole('main')).not.toContainText(fam.name);
 });
 
-test('owner asks for a reveal; the grabber accepts; the owner sees only that name', async () => {
+test('owner asks who got it; the grabber accepts; the owner sees only that name', async () => {
   await adminPage.goto('/wishlist');
-  await adminPage.getByRole('link', { name: itemTitle }).click();
-  await adminPage.getByRole('button', { name: /ask who|reveal/i }).click();
+  const item = ownerItem(adminPage);
+  await item.getByRole('button', { name: 'Who got this?' }).click();
+  await item.getByRole('button', { name: 'Ask who got this' }).click();
+  await expect(item).toContainText('No answers yet');
   await expect(adminPage.getByRole('main')).not.toContainText(fam.name);
 
   await famPage.goto('/reveals');
   await axe(famPage);
-  const req = famPage.getByRole('article').filter({ hasText: itemTitle });
-  await req.getByRole('button', { name: /accept|tell them/i }).click();
+  const req = famPage.locator('li, article, section').filter({ hasText: `asked who got ${itemTitle}` }).last();
+  await req.getByRole('button', { name: 'Accept' }).click();
+  await expect(req.getByRole('button', { name: 'Withdraw' })).toBeVisible();
 
   await adminPage.reload();
-  await expect(adminPage.getByRole('main')).toContainText(fam.name);
+  const again = ownerItem(adminPage);
+  await again.getByRole('button', { name: 'Who got this?' }).click();
+  await expect(again).toContainText(`Revealed by: ${fam.name}`);
   await axe(adminPage);
 });
