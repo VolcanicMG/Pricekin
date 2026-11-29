@@ -1,0 +1,71 @@
+# Day-0 compose. platform/lead harden it (secrets, read-only fs, networks).
+name: pricekin
+
+services:
+  db:
+    image: postgres:17@sha256:97fb53376be3e4fb1a8a61421daa69dcc3bf2fa39bda3259f5245f9a455af1a9
+    environment:
+      POSTGRES_DB: pricekin
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}  # set in .env; empty refuses to start
+      PRICEKIN_MIGRATE_DB_PASSWORD: ${PRICEKIN_MIGRATE_DB_PASSWORD:-}
+      PRICEKIN_APP_DB_PASSWORD: ${PRICEKIN_APP_DB_PASSWORD:-}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      # First boot only: db/bootstrap.sql + role passwords. Then `npm run migrate` as pricekin_migrate.
+      - ./db/bootstrap.sql:/pricekin/bootstrap.sql:ro
+      - ./db/init-roles.sh:/docker-entrypoint-initdb.d/10_pricekin_roles.sh:ro
+    # Ops: no host port. Dev-only override:
+    # ports: ["127.0.0.1:5432:5432"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d pricekin"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  # vitest only: throwaway, in-memory.
+  db-test:
+    image: postgres:17@sha256:97fb53376be3e4fb1a8a61421daa69dcc3bf2fa39bda3259f5245f9a455af1a9
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: test
+    tmpfs:
+      - /var/lib/postgresql/data
+    ports:
+      - "127.0.0.1:55432:5432"
+    command: ["postgres", "-c", "fsync=off", "-c", "synchronous_commit=off", "-c", "full_page_writes=off"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  app:
+    build: .
+    env_file: [{ path: .env, required: false }]
+    depends_on:
+      db: { condition: service_healthy }
+    # No ports: only nginx reaches it (H6).
+    restart: unless-stopped
+
+  worker:
+    build: .
+    command: ["npm", "run", "worker"]
+    env_file: [{ path: .env, required: false }]
+    depends_on:
+      db: { condition: service_healthy }
+    restart: unless-stopped
+
+  nginx:
+    image: nginx:1.29-alpine@sha256:5616878291a2eed594aee8db4dade5878cf7edcb475e59193904b198d9b830de
+    volumes:
+      - ./deploy/nginx.conf:/etc/nginx/nginx.conf:ro
+    ports:
+      - "80:80"
+    depends_on:
+      - app
+    restart: unless-stopped
+
+volumes:
+  pgdata:
