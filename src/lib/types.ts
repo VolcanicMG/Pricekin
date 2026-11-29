@@ -13,7 +13,7 @@ export type Session = { userId: string; role: 'admin' | 'member'; totpPending: b
 /** Every error code the API can return (H9). Body shape: `{ error: { code, message } }`. */
 export type ErrorCode =
   | 'bad_request' | 'unauthenticated' | 'not_found' | 'rate_limited' | 'busy' | 'locked' | 'csrf'
-  | 'step_up_required' | 'totp_required' | 'totp_enroll_required' | 'pending_approval' | 'invalid_invite'
+  | 'step_up_required' | 'totp_required' | 'totp_enroll_required' | 'totp_code_required' | 'pending_approval' | 'invalid_invite'
   | 'conflict' | 'ai_unavailable' | 'internal';
 
 /** JSON error body every failing route returns (H9). */
@@ -374,10 +374,31 @@ export type GetSecret = (name: SecretName) => Promise<string | null>;
 export type RewriteQuery = (q: string, userId: string) => Promise<ParsedQuery | null>;
 export type Audit = (e: AuditEvent) => Promise<void>;
 export type TrackUrl = (url: string, userId: string) => Promise<{ productId: string; listingId: string }>;
-export type GetDealStats = (productId: string) => Promise<DealStats>;
+/** A7: stats are viewer-relative — listings another user created <30 d ago (and not tracked by the viewer) are invisible. */
+export type GetDealStats = (productId: string, viewerId: string) => Promise<DealStats>;
 export type Search = (q: SearchQuery, userId: string) => Promise<SearchResult>;
 export type OnPriceChange = (e: PriceChange) => Promise<void>;
 export type RunOccasionLifecycle = (now: Date) => Promise<void>;
+
+// ───────────── v0.5 seam signatures (module paths pinned in the contract) ─────────────
+/** Postgres pool or a transaction client; seams that take it run inside the caller's transaction. */
+export type DbClient = import('pg').Pool | import('pg').PoolClient;
+/** R1 link hygiene (catalog, `@/lib/ingest/cleanUrl`). Throws `HttpError('bad_request')` for non-http(s) or credentialed URLs. */
+export type CleanUrl = (url: string) => { url: string; stripped: boolean };
+/** Mint an invite (platform, `@/lib/auth/invites`). Returns the raw token once; only its hash is stored (S6). */
+export type MintInvite = (
+  i: { kind: InviteKind; groupId: string | null; createdBy: string; email?: string | null; maxUses?: number; ttlDays?: number },
+  db?: DbClient,
+) => Promise<{ token: string; row: InviteRow }>;
+/** Revoke unrevoked invites a user minted, for one group or all (platform, `@/lib/auth/invites`). */
+export type RevokeInvitesBy = (i: { createdBy: string; groupId?: string }, db?: DbClient) => Promise<void>;
+/** Idempotent join + "X joined" notifications in the same tx (wishlist, `@/lib/wishlist/groups`). */
+export type JoinGroup = (userId: string, groupId: string, db?: DbClient) => Promise<void>;
+/** Account deletion helpers (wishlist): run inside platform's deletion tx. */
+export type LeaveAllGroups = (userId: string, db: DbClient) => Promise<void>;
+export type RemoveAllItemsForUser = (userId: string, db: DbClient) => Promise<void>;
+/** C2 fail-closed boot check (platform, `@/lib/crypto/secrets`); throws when APP_KEY / APP_KEY_OLD are missing or malformed. */
+export type AssertAppKey = () => void;
 
 // A1 by type: adding any grab-derived key to OwnerItem breaks the build.
 type GrabKey = 'claim' | 'contributors' | 'funded' | 'myGrab' | 'grabbed' | 'grabs' | 'grabCount' | 'viewer';
