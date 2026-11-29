@@ -352,6 +352,8 @@ Subscription endpoints must be `https:`, port 443, host in an allowlist (`fcm.go
 
 ## v0.10 amendments
 - **A7 scope:** the listing-visibility predicate guards what an **owner** (or any explicit watcher, including saved-search auto-watches) can observe. Implicit grabber watches are exempt: a grabber gets price drops on the owner's own item listing immediately.
+- **Retailer identity:** `listings.retailer` = the full lowercase hostname minus a leading `www.` (overrides v0.3's "registrable domain"). Stores on shared platforms (`a.square.site` vs `b.square.site`) never collapse into one retailer. `app_settings.trusted_retailers` entries are hostnames.
+- **Merged products:** catalog emits a `PriceChange` for the merge target **and** for every product with `merged_into` = target, so watches and items on a placeholder id keep working with no wishlist change.
 - **A2, one note per request:** at most one `reveal_answered` notification per reveal request. It's inserted on the first accept and deleted when the last accept is withdrawn or declined. Known limit (README): a push already delivered can't be recalled.
 
 ## Definition of done (every role)
