@@ -12,6 +12,10 @@ type Rules = { allow: string[]; disallow: string[] };
 type Robots = { rules: Rules | 'blocked'; expires: number };
 
 const ROBOTS_TTL_MS = 24 * 3600_000;
+const MAX_RULES = 2000;
+const MAX_RULE_LEN = 512;
+const MAX_LINE = 1024;
+const MAP_CAP = 5000;
 // Robots group token we answer to; falls back to `*`.
 const UA_TOKEN = 'pricekin';
 
@@ -21,7 +25,7 @@ export function parseRobots(text: string): Rules {
   let cur: { agents: string[]; rules: Rules } | null = null;
   let collecting = false;
   for (const raw of text.slice(0, 512 * 1024).split(/\r?\n/)) {
-    const line = raw.replace(/#.*$/, '').trim();
+    const line = raw.slice(0, MAX_LINE).replace(/#.*$/, '').trim();
     const i = line.indexOf(':');
     if (i < 0) continue;
     const k = line.slice(0, i).trim().toLowerCase();
@@ -35,22 +39,57 @@ export function parseRobots(text: string): Rules {
       collecting = true;
     } else if ((k === 'allow' || k === 'disallow') && cur) {
       collecting = false;
-      if (v) cur.rules[k].push(v);
+      if (v && v.length <= MAX_RULE_LEN && cur.rules[k].length < MAX_RULES) cur.rules[k].push(v);
     } else collecting = false;
   }
-  const pick = groups.find((g) => g.agents.some((a) => a !== '*' && UA_TOKEN.includes(a))) ?? groups.find((g) => g.agents.includes('*'));
+  const pick = groups.find((g) => g.agents.includes(UA_TOKEN)) ?? groups.find((g) => g.agents.includes('*'));
   return pick?.rules ?? { allow: [], disallow: [] };
 }
 
-/** Longest-match robots check with `*` and `$` wildcards; Allow wins ties. */
+/**
+ * Linear glob match of a robots rule against a path: `*` = any run, trailing `$` anchors the end,
+ * otherwise prefix match. Single backtrack point (last star), so no regex and no ReDoS.
+ */
+export function globMatch(rule: string, path: string): boolean {
+  const anchored = rule.endsWith('$');
+  const p = anchored ? rule.slice(0, -1) : rule;
+  let i = 0;
+  let j = 0;
+  let star = -1;
+  let mark = 0;
+  for (;;) {
+    if (j < p.length && p[j] === '*') {
+      star = j++;
+      mark = i;
+    } else if (j === p.length && (!anchored || i === path.length)) {
+      return true;
+    } else if (j < p.length && i < path.length && p[j] === path[i]) {
+      i++;
+      j++;
+    } else if (star >= 0 && mark < path.length) {
+      mark++;
+      i = mark;
+      j = star + 1;
+    } else return false;
+  }
+}
+
+/** Longest-match robots check (Allow wins ties); rules are glob-matched in linear time. */
 export function robotsAllows(rules: Rules, pathAndQuery: string): boolean {
-  const matchLen = (p: string): number => {
-    const re = new RegExp('^' + p.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\\\$$/, '$'));
-    return re.test(pathAndQuery) ? p.length : -1;
-  };
-  const a = Math.max(-1, ...rules.allow.map(matchLen));
-  const d = Math.max(-1, ...rules.disallow.map(matchLen));
+  const path = pathAndQuery.slice(0, 4096);
+  const longest = (list: string[]) => list.reduce((m, r) => (r.length > m && globMatch(r, path) ? r.length : m), -1);
+  const a = longest(rules.allow);
+  const d = longest(rules.disallow);
   return d < 0 || a >= d;
+}
+
+/** Evicts expired entries, then the oldest, so a map never exceeds MAP_CAP. */
+function boundedSet<V>(m: Map<string, V>, k: string, v: V, expired: (v: V) => boolean): void {
+  if (m.size >= MAP_CAP) {
+    for (const [key, val] of m) if (expired(val)) m.delete(key);
+    if (m.size >= MAP_CAP) m.delete(m.keys().next().value!);
+  }
+  m.set(k, v);
 }
 
 /**
@@ -74,7 +113,7 @@ export function createPoliteFetch(
 
   const slot = async (host: string, signal?: AbortSignal): Promise<void> => {
     const at = Math.max(now(), hostNext.get(host) ?? 0);
-    hostNext.set(host, at + interval);
+    boundedSet(hostNext, host, at + interval, (t) => t <= now());
     if (at > now()) await sleep(at - now(), signal);
     signal?.throwIfAborted();
   };
@@ -124,7 +163,7 @@ export function createPoliteFetch(
       else if (err instanceof BlockedError) rules = 'blocked';
       else throw err;
     }
-    robots.set(u.origin, { rules, expires: now() + ROBOTS_TTL_MS });
+    boundedSet(robots, u.origin, { rules, expires: now() + ROBOTS_TTL_MS }, (r) => r.expires <= now());
     return rules;
   };
 

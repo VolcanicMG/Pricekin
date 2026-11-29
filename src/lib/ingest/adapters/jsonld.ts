@@ -7,16 +7,42 @@ const isObj = (v: unknown): v is J => typeof v === 'object' && v !== null && !Ar
 const arr = (v: unknown): unknown[] => (Array.isArray(v) ? v : v === undefined || v === null ? [] : [v]);
 const typeOf = (n: J): string[] => arr(n['@type']).map(String);
 
+const MAX_BLOCKS = 30;
+const MAX_BLOCK_CHARS = 512 * 1024;
+
+/** Case-insensitive indexOf for a lowercase ASCII needle starting with `<`; linear in the haystack. */
+function indexOfCI(hay: string, needle: string, from: number): number {
+  for (let i = hay.indexOf('<', from); i >= 0; i = hay.indexOf('<', i + 1)) {
+    if (hay.slice(i, i + needle.length).toLowerCase() === needle) return i;
+  }
+  return -1;
+}
+
+/** Raw text of up to 30 ld+json script blocks. Linear scan (no backtracking regex over the page). */
+export function ldJsonBlocks(html: string): string[] {
+  const out: string[] = [];
+  let i = 0;
+  while (out.length < MAX_BLOCKS) {
+    i = indexOfCI(html, '<script', i);
+    if (i < 0) break;
+    const gt = html.indexOf('>', i);
+    if (gt < 0) break;
+    const end = indexOfCI(html, '</script', gt + 1);
+    if (end < 0) break;
+    const attrs = html.slice(i + 7, Math.min(gt, i + 7 + 1024)).toLowerCase();
+    if (/(^|\s)type\s*=\s*["']?application\/ld\+json/.test(attrs)) out.push(html.slice(gt + 1, Math.min(end, gt + 1 + MAX_BLOCK_CHARS)));
+    i = end + 8;
+  }
+  return out;
+}
+
 /** Flattens ld+json blocks (arrays, @graph) into candidate nodes. */
 function nodes(html: string): J[] {
   const out: J[] = [];
-  const re = /<script\b[^>]*type\s*=\s*["']?application\/ld\+json["']?[^>]*>([\s\S]*?)<\/script>/gi;
-  let m: RegExpExecArray | null;
-  let blocks = 0;
-  while ((m = re.exec(html)) && blocks++ < 30) {
+  for (const block of ldJsonBlocks(html)) {
     let data: unknown;
     try {
-      data = JSON.parse(m[1]!);
+      data = JSON.parse(block);
     } catch {
       continue;
     }
