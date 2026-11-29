@@ -93,7 +93,7 @@ function OwnerItemRow({ item, ctx, onChange }: { item: OwnerItem; ctx: Ctx; onCh
         {shared.length > 0 && <span> · Shared to {shared.map((g) => g.name).join(', ')}</span>}
       </p>
       {item.notes && <p className="small muted">{item.notes}</p>}
-      {cleaned && <p role="status" className="note small">Affiliate tag removed from the link.</p>}
+      {cleaned && <p role="status" className="note small">Link cleaned: tracking or affiliate parameters removed.</p>}
       <div className="row small">
         {item.url && <ExtLink url={item.url}>Store link ↗</ExtLink>}
         {item.productId && <Link href={`/products/${encodeURIComponent(item.productId)}`}>Price history</Link>}
@@ -233,7 +233,7 @@ function ItemForm({ item, ctx, onSaved, onCancel }: { item?: OwnerItem; ctx: Ctx
         ))}
         {picked.length === 0 && <span className="row small"><span className="badge">Private draft</span><span className="dim">Only you can see it until you share it.</span></span>}
       </fieldset>
-      {cleaned && <p role="status" className="note small">Affiliate tag removed from the link.</p>}
+      {cleaned && <p role="status" className="note small">Link cleaned: tracking or affiliate parameters removed.</p>}
       <Note error={error} ok={ok} />
       <div className="row">
         <button className={item ? 'btn btn-sm' : 'btn btn-primary'} disabled={busy}>{item ? 'Save' : 'Add item'}</button>

@@ -30,7 +30,7 @@ export function ShownOnce({ value, what = 'link' }: { value: string; what?: stri
 export function RecoveryCodes({ codes }: { codes: string[] }) {
   return (
     <div className="stack-sm">
-      <ul className="pk-codes mono" aria-label="Recovery codes">
+      <ul className="pk-codes mono" aria-label="Recovery codes" data-testid="recovery-codes">
         {codes.map((c) => <li key={c}>{c}</li>)}
       </ul>
       <div><CopyButton text={codes.join('\n')} label="Copy all" /></div>
