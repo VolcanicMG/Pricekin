@@ -18,4 +18,5 @@ export const registry: Readonly<JobHandlers> = merged;
 export const RECURRING: { kind: string; everyMs: number }[] = [
   { kind: 'platform.sweep', everyMs: 3_600_000 },
   { kind: 'wishlist.occasion_lifecycle', everyMs: 3_600_000 },
+  { kind: 'catalog.saved_search', everyMs: 3_600_000 },
 ];
