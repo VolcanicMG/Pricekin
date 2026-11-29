@@ -5,6 +5,7 @@ import { SwRegister } from '@/components/SwRegister';
 import { ThemeSwitch } from '@/components/ThemeSwitch';
 import '@/styles/globals.css';
 import '@/styles/themes.css';
+import '@/styles/themes-v2.css';
 
 // Vendored OFL fonts (public/fonts): no network at build or runtime.
 const display = localFont({
@@ -29,7 +30,23 @@ const receipt = localFont({
 const tag = localFont({ src: '../../public/fonts/nunito-var.woff2', weight: '500 900', variable: '--f-tag', preload: false });
 const almanacDisplay = localFont({ src: '../../public/fonts/fraunces-var.woff2', weight: '400 700', variable: '--f-alm-display', preload: false });
 const almanacBody = localFont({ src: '../../public/fonts/source-serif-4-var.woff2', weight: '400 600', variable: '--f-alm-body', preload: false });
-const fontVars = [display, body, mono, receipt, tag, almanacDisplay, almanacBody].map((f) => f.variable).join(' ');
+// Round-2 mockups (themes-v2.css).
+const youngSerif = localFont({ src: '../../public/fonts/young-serif-400.woff2', weight: '400', variable: '--f-young', preload: false });
+const figtree = localFont({ src: '../../public/fonts/figtree-var.woff2', weight: '400 800', variable: '--f-figtree', preload: false });
+const archivo = localFont({ src: '../../public/fonts/archivo-var.woff2', weight: '400 900', variable: '--f-archivo', preload: false });
+const instrumentSerif = localFont({
+  src: [
+    { path: '../../public/fonts/instrument-serif-400.woff2', weight: '400', style: 'normal' },
+    { path: '../../public/fonts/instrument-serif-400-italic.woff2', weight: '400', style: 'italic' },
+  ],
+  variable: '--f-iserif',
+  preload: false,
+});
+const instrumentSans = localFont({ src: '../../public/fonts/instrument-sans-var.woff2', weight: '400 700', variable: '--f-isans', preload: false });
+const bricolage = localFont({ src: '../../public/fonts/bricolage-grotesque-var.woff2', weight: '400 800', variable: '--f-bricolage', preload: false });
+const fontVars = [display, body, mono, receipt, tag, almanacDisplay, almanacBody, youngSerif, figtree, archivo, instrumentSerif, instrumentSans, bricolage]
+  .map((f) => f.variable)
+  .join(' ');
 
 export const metadata: Metadata = {
   title: { default: 'Pricekin', template: '%s · Pricekin' },

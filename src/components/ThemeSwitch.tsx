@@ -1,11 +1,11 @@
 'use client';
 import { useEffect } from 'react';
 
-const THEMES = ['default', 'receipt', 'tag', 'almanac'];
+const THEMES = ['default', 'receipt', 'tag', 'almanac', 'wrapped', 'riso', 'folio', 'sticker'];
 // Dev-only design mockups: same gate as fixtures, never active in production builds.
 const ON = process.env.NODE_ENV !== 'production' && process.env.NEXT_PUBLIC_FIXTURES === '1';
 
-/** `?theme=receipt|tag|almanac|default` → `<html data-theme>`, kept for the tab via sessionStorage. */
+/** `?theme=receipt|tag|almanac|wrapped|riso|folio|sticker|default` → `<html data-theme>`, kept for the tab via sessionStorage. */
 export function ThemeSwitch() {
   useEffect(() => {
     if (!ON) return;
