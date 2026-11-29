@@ -15,7 +15,7 @@ let n = 0;
 async function prod(title: string, o: { category?: string; brand?: string; price?: number; inStock?: boolean; retailer?: string } = {}): Promise<string> {
   const [p] = await query<{ id: string }>('insert into products (title, category, brand) values ($1, $2, $3) returning id', [title, o.category ?? null, o.brand ?? null]);
   if (o.price !== undefined) {
-    const [l] = await query<{ id: string }>('insert into listings (product_id, retailer, url) values ($1, $2, $3) returning id', [p!.id, o.retailer ?? `s${++n}.example`, `https://s${++n}.example/${n}`]);
+    const [l] = await query<{ id: string }>('insert into listings (product_id, retailer, url, created_at) values ($1, $2, $3, now() - make_interval(days => 31)) returning id', [p!.id, o.retailer ?? `s${++n}.example`, `https://s${++n}.example/${n}`]);
     await query('insert into price_points (listing_id, observed_at, price_cents, in_stock) values ($1, now(), $2, $3)', [l!.id, o.price, o.inStock ?? true]);
   }
   return p!.id;

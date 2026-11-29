@@ -3,7 +3,8 @@ import { pool, query } from '@/lib/db';
 import { createSession } from '@/lib/auth/session';
 import { GET as productGet } from '@/app/api/products/[id]/route';
 import { GET as historyGet } from '@/app/api/products/[id]/history/route';
-import { getDealStats } from './stats';
+import { getDealStats, getDealStatsFor } from './stats';
+import { search } from '@/lib/search/search';
 import { scoreDeal, type ScoreInput } from './score';
 
 afterAll(() => pool.end());
@@ -77,10 +78,12 @@ async function product(): Promise<string> {
   const [p] = await query<{ id: string }>("insert into products (title) values ($1) returning id", [`P${++n}`]);
   return p!.id;
 }
-async function listing(productId: string, retailer: string, status = 'ok'): Promise<string> {
+/** Listings are backdated 31 d (visible to all, A7) unless `createdBy` is given: then fresh. */
+async function listing(productId: string, retailer: string, status = 'ok', createdBy: string | null = null): Promise<string> {
   const [l] = await query<{ id: string }>(
-    'insert into listings (product_id, retailer, url, status) values ($1, $2, $3, $4) returning id',
-    [productId, retailer, `https://${retailer}/p/${++n}`, status],
+    `insert into listings (product_id, retailer, url, status, created_by, created_at)
+     values ($1, $2, $3, $4, $5, now() - make_interval(days => $6::int)) returning id`,
+    [productId, retailer, `https://${retailer}/p/${++n}`, status, createdBy, createdBy ? 0 : 31],
   );
   return l!.id;
 }
@@ -165,5 +168,53 @@ describe('product routes', () => {
     expect(h2.points.map((x: { cents: number }) => x.cents)).toEqual([5100, 5000]);
     expect((await historyGet(req('/x?days=400', ck), ctx(p))).status).toBe(400);
     expect((await historyGet(req('/x?days=0', ck), ctx(p))).status).toBe(400);
+  });
+});
+
+describe('A7 listing visibility', () => {
+  async function user(): Promise<{ id: string; ck: string }> {
+    const [u] = await query<{ id: string }>("insert into users (email, display_name, password_hash, status, role) values ($1, 'T', 'x', 'active', 'member') returning id", [`v${++n}@test`]);
+    return { id: u!.id, ck: `__Host-pk_session=${(await createSession(u!.id)).token}` };
+  }
+  const get = (path: string, ck: string, id: string, h = false) =>
+    (h ? historyGet : productGet)(new Request(`http://x${path}`, { headers: { cookie: ck } }), { params: Promise.resolve({ id }) });
+
+  it('hides another user\'s fresh listing until 30 d, except to creator/trackers', async () => {
+    const owner = await user();
+    const other = await user();
+    const tracker = await user();
+    const p = await product();
+    const ownerL = await listing(p, 'owner.example', 'ok', owner.id);
+    await point(ownerL, 0, 6000);
+    const otherL = await listing(p, 'other.example', 'ok', other.id);
+    await point(otherL, 0, 4000);
+    await query('insert into listing_trackers (listing_id, user_id) values ($1, $2)', [otherL, tracker.id]);
+
+    const saw = async (u: { id: string; ck: string }) => {
+      const page = await (await get('/x', u.ck, p)).json();
+      const hist = await (await get('/x', u.ck, p, true)).json();
+      const s = await search({ q: 'P' + (await query<{ title: string }>('select title from products where id=$1', [p]))[0]!.title.slice(1) }, u.id);
+      return { retailers: page.listings.map((l: { retailer: string }) => l.retailer).sort(), current: page.deal.current?.cents, others: page.deal.otherRetailers.length, hist: hist.points.length, best: s.results.find((r) => r.productId === p)?.best?.cents };
+    };
+    expect(await saw(owner)).toEqual({ retailers: ['owner.example'], current: 6000, others: 0, hist: 1, best: 6000 });
+    for (const u of [other, tracker]) expect(await saw(u)).toEqual({ retailers: ['other.example'], current: 4000, others: 0, hist: 1, best: 4000 });
+    expect((await getDealStats(p)).current).toBeNull();
+
+    await query('update listings set created_at = now() - interval \'31 days\' where id = $1', [otherL]);
+    expect(await saw(owner)).toMatchObject({ retailers: ['other.example', 'owner.example'], current: 4000, others: 1, hist: 2, best: 4000 });
+    expect((await getDealStatsFor(p, null)).current?.cents).toBe(4000);
+  });
+
+  it('no visible listings: 200 with empty listings and unknown verdict', async () => {
+    const a = await user();
+    const b = await user();
+    const p = await product();
+    await point(await listing(p, 'x.example', 'ok', b.id), 0, 100);
+    const res = await get('/x', a.ck, p);
+    expect(res.status).toBe(200);
+    const page = await res.json();
+    expect(page.listings).toEqual([]);
+    expect(page.deal.verdict).toBe('unknown');
+    expect(page.deal.current).toBeNull();
   });
 });

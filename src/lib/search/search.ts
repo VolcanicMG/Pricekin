@@ -1,5 +1,5 @@
 import 'server-only';
-import { getDealStats } from '@/lib/deals/stats';
+import { getDealStatsFor, visibleListing } from '@/lib/deals/stats';
 import { query } from '@/lib/db';
 import type { ParsedQuery, Search, Verdict } from '@/lib/types';
 import { rewriteQuery } from './ai';
@@ -52,7 +52,7 @@ export const search: Search = async ({ q, ai, limit }, userId) => {
      latest as (
        select distinct on (l.id) l.product_id, pp.price_cents, pp.in_stock
          from listings l join price_points pp on pp.listing_id = l.id
-        where l.status = 'ok' and l.product_id in (select id from cand)
+        where l.status = 'ok' and ${visibleListing('$9')} and l.product_id in (select id from cand)
         order by l.id, pp.observed_at desc
      ),
      best as (
@@ -63,7 +63,7 @@ export const search: Search = async ({ q, ai, limit }, userId) => {
       where ($4::int is null or b.price_cents >= $4) and ($5::int is null or b.price_cents <= $5)
       order by score desc, c.title, c.id
       limit $7`,
-    [text, variant?.text ?? '', catPatterns, parsed.minCents ?? null, parsed.maxCents ?? null, specPatterns, lim * 2, FUZZY_MIN],
+    [text, variant?.text ?? '', catPatterns, parsed.minCents ?? null, parsed.maxCents ?? null, specPatterns, lim * 2, FUZZY_MIN, userId],
   );
 
   const swaps = variant?.swaps.map(([a, b]) => `${a}→${b}`).join(', ');
@@ -72,7 +72,7 @@ export const search: Search = async ({ q, ai, limit }, userId) => {
     return [base, cat ? `category ${cat}` : null].filter(Boolean).join(' + ') || 'filters';
   };
 
-  const withDeals = await Promise.all(rows.map(async (r, i) => ({ r, i, deal: await getDealStats(r.id) })));
+  const withDeals = await Promise.all(rows.map(async (r, i) => ({ r, i, deal: await getDealStatsFor(r.id, userId) })));
   withDeals.sort((a, b) => Math.round(b.r.score * 4) - Math.round(a.r.score * 4) || VERDICT_RANK[b.deal.verdict] - VERDICT_RANK[a.deal.verdict] || a.i - b.i);
 
   return {

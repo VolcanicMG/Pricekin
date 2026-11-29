@@ -2,7 +2,7 @@ import 'server-only';
 import { query } from '@/lib/db';
 import { HttpError } from '@/lib/http/errors';
 import type { PriceHistory, ProductPage } from '@/lib/types';
-import { getDealStats } from './stats';
+import { getDealStatsFor, visibleListing } from './stats';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -12,8 +12,8 @@ export function productIdOr404(id: string | undefined): string {
   return id;
 }
 
-/** Product, its listings (latest point each) and deal stats. Throws 404 for an unknown product. */
-export async function getProductPage(id: string): Promise<ProductPage> {
+/** Product, its visible listings (A7) (latest point each) and deal stats. Throws 404 for an unknown product. */
+export async function getProductPage(id: string, viewerId: string): Promise<ProductPage> {
   const [p] = await query<{ id: string; title: string; brand: string | null; category: string | null; gtin: string | null; model: string | null; unit_qty: string | null; unit_kind: string | null; image_id: string | null }>(
     'select id, title, brand, category, gtin, model, unit_qty, unit_kind, image_id from products where id = $1',
     [id],
@@ -23,8 +23,8 @@ export async function getProductPage(id: string): Promise<ProductPage> {
     `select l.id, l.retailer, l.url, l.status, l.had_affiliate_tag, pp.price_cents, pp.in_stock, l.last_checked_at
        from listings l left join lateral (
          select price_cents, in_stock from price_points where listing_id = l.id order by observed_at desc limit 1) pp on true
-      where l.product_id = $1 order by l.retailer, l.created_at, l.id`,
-    [id],
+      where l.product_id = $1 and ${visibleListing('$2')} order by l.retailer, l.created_at, l.id`,
+    [id, viewerId],
   );
   return {
     id: p.id, title: p.title, brand: p.brand, category: p.category, gtin: p.gtin, model: p.model,
@@ -33,20 +33,20 @@ export async function getProductPage(id: string): Promise<ProductPage> {
       id: l.id, retailer: l.retailer, url: l.url, status: l.status, hadAffiliateTag: l.had_affiliate_tag,
       currentCents: l.price_cents, inStock: l.in_stock, lastCheckedAt: l.last_checked_at?.toISOString() ?? null,
     })),
-    deal: await getDealStats(id),
+    deal: await getDealStatsFor(id, viewerId),
   };
 }
 
-/** Raw price points for a product over the last `days` days (capped at 20k rows). Throws 404 for an unknown product. */
-export async function getPriceHistory(id: string, days: number): Promise<PriceHistory> {
+/** Raw price points of visible listings (A7) for a product over the last `days` days (capped at 20k rows). Throws 404 for an unknown product. */
+export async function getPriceHistory(id: string, days: number, viewerId: string): Promise<PriceHistory> {
   const [p] = await query('select 1 from products where id = $1', [id]);
   if (!p) throw new HttpError('not_found');
   const rows = await query<{ listing_id: string; at: Date; cents: number }>(
     `select pp.listing_id, pp.observed_at as at, pp.price_cents as cents
        from price_points pp join listings l on l.id = pp.listing_id
-      where l.product_id = $1 and pp.observed_at >= now() - make_interval(days => $2::int)
+      where l.product_id = $1 and ${visibleListing('$3')} and pp.observed_at >= now() - make_interval(days => $2::int)
       order by pp.observed_at, pp.listing_id limit 20000`,
-    [id, days],
+    [id, days, viewerId],
   );
   return { points: rows.map((r) => ({ listingId: r.listing_id, at: r.at.toISOString(), cents: r.cents })) };
 }
