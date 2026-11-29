@@ -66,5 +66,14 @@ export async function getDealStatsBatch(productIds: string[], viewerId: string):
   return out;
 }
 
-/** Deal stats for one product as seen by `viewerId` (frozen `GetDealStats`; A7 visibility via {@link getDealStatsBatch}). */
-export const getDealStats: GetDealStats = async (productId, viewerId) => (await getDealStatsBatch([productId], viewerId)).get(productId)!;
+/** One-hop merge resolution (`products.merged_into`): the id to read, or the input id when not merged/unknown. */
+export async function resolveProductId(id: string): Promise<string> {
+  const [r] = await query<{ merged_into: string | null }>('select merged_into from products where id = $1', [id]);
+  return r?.merged_into ?? id;
+}
+
+/** Deal stats for one product as seen by `viewerId` (frozen `GetDealStats`; A7 visibility via {@link getDealStatsBatch}). A merged product returns its target's stats and id. */
+export const getDealStats: GetDealStats = async (productId, viewerId) => {
+  const id = await resolveProductId(productId);
+  return (await getDealStatsBatch([id], viewerId)).get(id)!;
+};

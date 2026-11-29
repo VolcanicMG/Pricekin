@@ -2,7 +2,7 @@ import 'server-only';
 import { query } from '@/lib/db';
 import { HttpError } from '@/lib/http/errors';
 import type { PriceHistory, ProductPage } from '@/lib/types';
-import { getDealStats, visibleListing } from './stats';
+import { getDealStats, resolveProductId, visibleListing } from './stats';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -12,8 +12,9 @@ export function productIdOr404(id: string | undefined): string {
   return id;
 }
 
-/** Product, its visible listings (A7) (latest point each) and deal stats. Throws 404 for an unknown product. */
-export async function getProductPage(id: string, viewerId: string): Promise<ProductPage> {
+/** Product (a merged one resolves to its target, so `id` may differ from the request), its visible listings (A7) (latest point each) and deal stats. Throws 404 for an unknown product. */
+export async function getProductPage(requested: string, viewerId: string): Promise<ProductPage> {
+  const id = await resolveProductId(requested);
   const [p] = await query<{ id: string; title: string; brand: string | null; category: string | null; gtin: string | null; model: string | null; unit_qty: string | null; unit_kind: string | null; image_id: string | null }>(
     'select id, title, brand, category, gtin, model, unit_qty, unit_kind, image_id from products where id = $1',
     [id],
@@ -38,7 +39,8 @@ export async function getProductPage(id: string, viewerId: string): Promise<Prod
 }
 
 /** Raw price points of visible listings (A7) for a product over the last `days` days (capped at 20k rows). Throws 404 for an unknown product. */
-export async function getPriceHistory(id: string, days: number, viewerId: string): Promise<PriceHistory> {
+export async function getPriceHistory(requested: string, days: number, viewerId: string): Promise<PriceHistory> {
+  const id = await resolveProductId(requested);
   const [p] = await query('select 1 from products where id = $1', [id]);
   if (!p) throw new HttpError('not_found');
   const rows = await query<{ listing_id: string; at: Date; cents: number }>(

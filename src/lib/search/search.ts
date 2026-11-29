@@ -46,7 +46,8 @@ export const search: Search = async ({ q, ai, limit }, userId) => {
               (case when $1::text = '' then 0 else ts_rank_cd(p.search, q.q1 || q.q2, 32) end)
                 + (case when $6::text[] is not null and (p.title ilike any($6) or coalesce(p.model, '') ilike any($6)) then 0.5 else 0 end) as rank
          from products p, q
-        where ($1::text = '' or p.search @@ q.q1 or p.search @@ q.q2 or word_similarity($1::text, p.title) >= $8)
+        where p.merged_into is null
+          and ($1::text = '' or p.search @@ q.q1 or p.search @@ q.q2 or word_similarity($1::text, p.title) >= $8)
           and ($3::text[] is null or p.category ilike any($3) or p.title ilike any($3))
      ),
      latest as (

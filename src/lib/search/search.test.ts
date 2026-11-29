@@ -105,6 +105,16 @@ describe('search cost and consistency', () => {
   });
 });
 
+describe('search merged products', () => {
+  it('never returns a merged product', async () => {
+    const p1 = await prod('Mergium placeholder');
+    const p2 = await prod('Mergium real', { price: 100 });
+    await query('update products set merged_into = $1 where id = $2', [p2, p1]);
+    const ids = (await search({ q: 'mergium' }, U)).results.map((r) => r.productId);
+    expect(ids).toEqual([p2]);
+  });
+});
+
 describe('GET /api/search', () => {
   async function cookie(): Promise<string> {
     const [u] = await query<{ id: string }>("insert into users (email, display_name, password_hash, status, role) values ($1, 'T', 'x', 'active', 'member') returning id", [`sr${++n}@test`]);

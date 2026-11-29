@@ -219,3 +219,24 @@ describe('A7 listing visibility', () => {
     expect(page.deal.current).toBeNull();
   });
 });
+
+describe('merged products', () => {
+  it('page, stats and history for a merged product return the target', async () => {
+    const [u] = await query<{ id: string }>("insert into users (email, display_name, password_hash, status, role) values ($1, 'T', 'x', 'active', 'member') returning id", [`m${++n}@test`]);
+    const ck = `__Host-pk_session=${(await createSession(u!.id)).token}`;
+    const p1 = await product();
+    const p2 = await product();
+    await point(await listing(p2, 'a.example'), 0, 7700);
+    await query('update products set merged_into = $1 where id = $2', [p2, p1]);
+    const ctx = { params: Promise.resolve({ id: p1 }) };
+    const page = await (await productGet(new Request('http://x/x', { headers: { cookie: ck } }), ctx)).json();
+    expect(page.id).toBe(p2);
+    expect(page.deal.productId).toBe(p2);
+    expect(page.deal.current.cents).toBe(7700);
+    const d = await getDealStats(p1, V);
+    expect(d.productId).toBe(p2);
+    expect(d.current?.cents).toBe(7700);
+    const h = await (await historyGet(new Request('http://x/x', { headers: { cookie: ck } }), ctx)).json();
+    expect(h.points).toHaveLength(1);
+  });
+});
