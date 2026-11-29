@@ -66,11 +66,10 @@ describe('scoreDeal (pure)', () => {
     expect(scoreDeal(base({ series, firstSeen: day(365) })).seasonal).toMatch(/November/);
     expect(scoreDeal(base({ series, firstSeen: day(200) })).seasonal).toBeNull();
   });
-  it('out of stock caps buy at fair; API-only retailer gets a plain-English note', () => {
+  it('out of stock caps buy at fair', () => {
     const series = hist(60, () => 10000);
-    const s = scoreDeal(base({ series, firstSeen: day(60), current: cur(9000, 'bestbuy.com', false), liveOnly: ['bestbuy.com'] }));
+    const s = scoreDeal(base({ series, firstSeen: day(60), current: cur(9000, 'shop.example', false) }));
     expect(s.verdict).toBe('fair');
-    expect(s.reasons.join(' ')).toContain("bestbuy.com price shown live; its history isn't stored (retailer terms).");
   });
 });
 
@@ -115,16 +114,6 @@ describe('getDealStats (db)', () => {
     const a = await listing(p, 'a.example');
     await point(a, 0, 4000, false);
     expect((await getDealStats(p, V)).current).toMatchObject({ cents: 4000, inStock: false });
-  });
-  it('excludes API-only retailer history but still shows the live price', async () => {
-    const p = await product();
-    const bb = await listing(p, 'bestbuy.com');
-    for (let i = 0; i < 40; i++) await point(bb, i, 10000 + i);
-    const d = await getDealStats(p, V);
-    expect(d.current?.retailer).toBe('bestbuy.com');
-    expect(d.windows).toEqual([]);
-    expect(d.historyDays).toBe(0);
-    expect(d.reasons.join(' ')).toContain('price shown live');
   });
   it('builds windows from stored history', async () => {
     const p = await product();

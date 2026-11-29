@@ -1,7 +1,6 @@
 import 'server-only';
 import { query } from '@/lib/db';
 import type { DealStats, GetDealStats } from '@/lib/types';
-import { API_ONLY_RETAILERS } from './retailers';
 import { scoreDeal } from './score';
 
 /** A7: SQL predicate for listing alias `l`; `v` is the viewer-id placeholder . */
@@ -12,8 +11,7 @@ type Latest = { product_id: string; listing_id: string; retailer: string; price_
 
 /**
  * Deal stats for many products as seen by `viewerId`, in a constant 4 queries (A7: listings created by others count
- * only once 30 days old, unless the viewer created or tracks them). History from API_ONLY_RETAILERS is never used
- * (licence terms); they only appear as live prices. Never reads grabs or watches.
+ * only once 30 days old, unless the viewer created or tracks them). Never reads grabs or watches.
  * `current` = cheapest in-stock latest price across visible ok listings, else cheapest out-of-stock.
  */
 export async function getDealStatsBatch(productIds: string[], viewerId: string): Promise<Map<string, DealStats>> {
@@ -32,14 +30,14 @@ export async function getDealStatsBatch(productIds: string[], viewerId: string):
   const series = await query<{ product_id: string; day: Date; cents: number }>(
     `select l.product_id, date_trunc('day', pp.observed_at) as day, min(pp.price_cents)::int as cents
        from price_points pp join listings l on l.id = pp.listing_id
-      where l.product_id = any($1::uuid[]) and l.retailer <> all($2) and ${visibleListing('$3')} and pp.in_stock and pp.observed_at >= now() - interval '365 days'
+      where l.product_id = any($1::uuid[]) and ${visibleListing('$2')} and pp.in_stock and pp.observed_at >= now() - interval '365 days'
       group by 1, 2 order by 2`,
-    [productIds, API_ONLY_RETAILERS, viewerId],
+    [productIds, viewerId],
   );
   const firsts = await query<{ product_id: string; first: Date }>(
     `select l.product_id, min(pp.observed_at) as first from price_points pp join listings l on l.id = pp.listing_id
-      where l.product_id = any($1::uuid[]) and l.retailer <> all($2) and ${visibleListing('$3')} group by 1`,
-    [productIds, API_ONLY_RETAILERS, viewerId],
+      where l.product_id = any($1::uuid[]) and ${visibleListing('$2')} group by 1`,
+    [productIds, viewerId],
   );
 
   for (const productId of productIds) {
@@ -59,7 +57,6 @@ export async function getDealStatsBatch(productIds: string[], viewerId: string):
       now: new Date(), currency, current, listCents: best?.list_price_cents ?? null, others,
       series: series.filter((r) => r.product_id === productId),
       firstSeen: firsts.find((r) => r.product_id === productId)?.first ?? null,
-      liveOnly: [...new Set([current?.retailer, ...others.map((o) => o.retailer)])].filter((r): r is string => !!r && API_ONLY_RETAILERS.includes(r)),
     });
     out.set(productId, { productId, currency, current, listCents: best?.list_price_cents ?? null, otherRetailers: others, ...score });
   }

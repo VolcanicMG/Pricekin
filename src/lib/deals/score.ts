@@ -39,8 +39,6 @@ export type ScoreInput = {
   series: { day: Date; cents: number }[];
   /** Earliest observation of any kind, or null when there is none. */
   firstSeen: Date | null;
-  /** API-only retailers shown as live prices whose history is not stored (retailer terms). */
-  liveOnly?: string[];
 };
 
 export type Score = Pick<DealStats, 'windows' | 'percentile365' | 'fakeSale' | 'seasonal' | 'verdict' | 'reasons' | 'historyDays'>;
@@ -148,7 +146,6 @@ export function scoreDeal(i: ScoreInput): Score {
     reasons.push('It is out of stock right now, so this price may not be available.');
     if (verdict === 'buy') verdict = 'fair';
   }
-  for (const r of i.liveOnly ?? []) reasons.push(`${r} price shown live; its history isn't stored (retailer terms).`);
   if (fakeSale?.flagged && fakeSale.reason) reasons.push(fakeSale.reason);
   if (verdict === 'unknown') reasons.push('Not enough information to call this a good or bad price yet.');
   if (seasonal) reasons.push(seasonal);
