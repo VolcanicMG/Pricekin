@@ -23,9 +23,10 @@ test('track a seeded link, see its history and an honest deal panel', async ({ p
 
   await page.goto('/tracking');
   await axe(page);
-  await page.getByLabel(/link|url/i).fill(`${url}?utm_source=e2e&tag=aff-20`);
+  await page.getByLabel(/link|url/i).fill(`${url}?utm_source=e2e&aff_id=e2e-20`);
   await page.getByRole('button', { name: /track/i }).click();
-  await expect(page.getByText(/affiliate tag removed/i)).toBeVisible(); // R1 flag
+  // R1: tracking/affiliate params stripped; `tag` is only stripped on Amazon, so use a global one.
+  await expect(page.getByText(/link cleaned/i)).toBeVisible();
 
   // v0.7: track writes a placeholder and web polls /api/listings?mine; the seeded listing is already checked.
   await expect(page.getByText(/checking/i)).toHaveCount(0, { timeout: 30_000 });

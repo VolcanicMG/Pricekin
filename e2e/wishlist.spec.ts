@@ -23,7 +23,7 @@ async function stepUp(page: Page) {
   const dialog = page.getByRole('dialog');
   if (await dialog.isVisible().catch(() => false)) {
     await dialog.getByLabel('Password').fill(PASSWORD);
-    await dialog.getByLabel('Authentication code').fill(await freshTotp(totpSecret));
+    await dialog.getByLabel('6-digit code').fill(await freshTotp(totpSecret));
     await dialog.getByRole('button', { name: /confirm|continue|verify/i }).click();
   }
 }
@@ -51,8 +51,10 @@ test('first run: setup token creates the admin, who must enroll TOTP', async ({ 
   await axe(adminPage);
   // A totpPending session can reach nothing else.
   expect((await apiFromPage(adminPage, 'GET', '/api/groups')).status).toBe(403);
+  // The secret is only shown after asking for it.
+  await adminPage.getByRole('button', { name: 'Get my setup key' }).click();
   totpSecret = (await adminPage.getByTestId('totp-secret').innerText()).trim();
-  await adminPage.getByLabel('Authentication code').fill(await freshTotp(totpSecret));
+  await adminPage.getByLabel('6-digit code').fill(await freshTotp(totpSecret));
   await adminPage.getByRole('button', { name: /enable|verify|confirm/i }).click();
   await expect(adminPage.getByTestId('recovery-codes')).toBeVisible();
   expect((await adminPage.getByTestId('recovery-codes').innerText()).split(/\s+/).filter(Boolean)).toHaveLength(10);
