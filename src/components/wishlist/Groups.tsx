@@ -19,7 +19,7 @@ export function Groups() {
           <ul className="list">
             {groups.data?.map((g) => (
               <li key={g.id}>
-                <Link href={`/groups/${encodeURIComponent(g.id)}`} className="card-link wl-card">
+                <Link prefetch={false} href={`/groups/${encodeURIComponent(g.id)}`} className="card-link wl-card">
                   <Trunc as="strong" text={g.name} />
                   <span className="small dim mono">{g.memberCount} {g.memberCount === 1 ? 'member' : 'members'} · {g.myRole === 'admin' ? 'Admin' : 'Member'}</span>
                 </Link>

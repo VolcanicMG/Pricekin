@@ -13,7 +13,7 @@ export function NavLinks({ links, label = 'Primary', className = '' }: { links: 
   return (
     <nav className={`nav ${className}`} aria-label={label} ref={ref}>
       {links.map((l) => (
-        <Link key={l.href} href={l.href} aria-current={path === l.href || path.startsWith(`${l.href}/`) ? 'page' : undefined}>
+        <Link prefetch={false} key={l.href} href={l.href} aria-current={path === l.href || path.startsWith(`${l.href}/`) ? 'page' : undefined}>
           {l.label}
         </Link>
       ))}

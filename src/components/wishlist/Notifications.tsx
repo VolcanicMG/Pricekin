@@ -52,12 +52,12 @@ export function Notifications() {
 function Body({ n }: { n: Notif }) {
   switch (n.kind) {
     case 'search_match':
-      return <span>Your saved search <strong>“{n.payload.q}”</strong> found <Link href={`/products/${encodeURIComponent(n.payload.productId)}`}><strong>{n.payload.title}</strong></Link>. It&apos;s now on your <Link href="/tracking">watches</Link>.</span>;
+      return <span>Your saved search <strong>“{n.payload.q}”</strong> found <Link prefetch={false} href={`/products/${encodeURIComponent(n.payload.productId)}`}><strong>{n.payload.title}</strong></Link>. It&apos;s now on your <Link prefetch={false} href="/tracking">watches</Link>.</span>;
     case 'price_drop': {
       const p = n.payload;
       return (
         <span className="stack-sm wl-gap0">
-          <Link href={`/products/${encodeURIComponent(p.productId)}`}><strong>{p.title}</strong></Link>
+          <Link prefetch={false} href={`/products/${encodeURIComponent(p.productId)}`}><strong>{p.title}</strong></Link>
           <span className="small">
             Price drop at <span className="mono">{p.retailer}</span>: {p.previousCents !== null && <><s className="mono dim">{money(p.previousCents)}</s> → </>}
             <span className="mono">{money(p.cents)}</span>
@@ -66,19 +66,19 @@ function Body({ n }: { n: Notif }) {
       );
     }
     case 'item_removed':
-      return <span>Something you were getting was removed: <Link href="/shopping"><strong>{n.payload.title}</strong></Link></span>;
+      return <span>Something you were getting was removed: <Link prefetch={false} href="/shopping"><strong>{n.payload.title}</strong></Link></span>;
     case 'item_unshared':
-      return <span>Something you were getting is no longer shared with you: <Link href="/shopping"><strong>{n.payload.title}</strong></Link></span>;
+      return <span>Something you were getting is no longer shared with you: <Link prefetch={false} href="/shopping"><strong>{n.payload.title}</strong></Link></span>;
     case 'reveal_requested':
-      return <span>Someone asked who got <strong>{n.payload.title}</strong>. <Link href="/reveals">Answer</Link></span>;
+      return <span>Someone asked who got <strong>{n.payload.title}</strong>. <Link prefetch={false} href="/reveals">Answer</Link></span>;
     case 'reveal_answered':
-      return <span>You have an answer about <strong>{n.payload.title}</strong>. <Link href="/wishlist">See wishlist</Link></span>;
+      return <span>You have an answer about <strong>{n.payload.title}</strong>. <Link prefetch={false} href="/wishlist">See wishlist</Link></span>;
     case 'occasion_past':
-      return <span><strong>{n.payload.name}</strong> has passed. <Link href="/occasions">Re-list items?</Link></span>;
+      return <span><strong>{n.payload.name}</strong> has passed. <Link prefetch={false} href="/occasions">Re-list items?</Link></span>;
     case 'member_joined':
-      return <span><strong>{n.payload.member.displayName}</strong> joined <Link href={`/groups/${encodeURIComponent(n.payload.groupId)}`}>{n.payload.groupName}</Link></span>;
+      return <span><strong>{n.payload.member.displayName}</strong> joined <Link prefetch={false} href={`/groups/${encodeURIComponent(n.payload.groupId)}`}>{n.payload.groupName}</Link></span>;
     case 'approval_needed':
-      return <span><strong>{n.payload.displayName}</strong> ({n.payload.email}) is waiting for approval. <Link href="/admin/users">Review</Link></span>;
+      return <span><strong>{n.payload.displayName}</strong> ({n.payload.email}) is waiting for approval. <Link prefetch={false} href="/admin/users">Review</Link></span>;
   }
 }
 

@@ -66,7 +66,7 @@ export function TrackingView() {
           <div role="status" className="note note-ok stack-sm" style={{ gap: 4 }}>
             <span className="row" style={{ gap: 8 }}>
               {pending ? <Status label="Checking the page…" tone="accent" live /> : <span>Tracking.</span>}
-              <Link href={`/products/${done.productId}`}>View the product →</Link>
+              <Link prefetch={false} href={`/products/${done.productId}`}>View the product →</Link>
             </span>
             {done.cleanedAffiliateTag && <span className="small">Link cleaned: tracking or affiliate parameters removed. Pricekin never adds affiliate links.</span>}
           </div>
@@ -82,7 +82,7 @@ export function TrackingView() {
               {listings.data.map((l) => (
                 <li key={l.listingId} className="stack-sm" style={{ gap: 4 }}>
                   <div className="row-between" style={{ flexWrap: 'nowrap' }}>
-                    <Link href={`/products/${l.productId}`} className="trunc grow" title={l.title}>{l.title}</Link>
+                    <Link prefetch={false} href={`/products/${l.productId}`} className="trunc grow" title={l.title}>{l.title}</Link>
                     <span className="mono nowrap" style={{ flex: 'none' }}>{money(l.currentCents)}</span>
                   </div>
                   <div className="row-between small">
@@ -112,8 +112,8 @@ export function TrackingView() {
               {watches.data.map((w) => (
                 <li key={w.productId}><article className="stack-sm" aria-label={`Watch: ${w.title}`}>
                   <div className="row-between" style={{ flexWrap: 'nowrap' }}>
-                    <Link href={`/products/${w.productId}`} className="trunc grow" title={w.title}>{w.title}</Link>
-                    {w.sourceSearchId && <Link href="/saved-searches" className="badge badge-accent" style={{ flex: 'none' }}>from saved search</Link>}
+                    <Link prefetch={false} href={`/products/${w.productId}`} className="trunc grow" title={w.title}>{w.title}</Link>
+                    {w.sourceSearchId && <Link prefetch={false} href="/saved-searches" className="badge badge-accent" style={{ flex: 'none' }}>from saved search</Link>}
                     <span style={{ flex: 'none' }}><Status label={w.armed ? 'Armed' : 'Not armed'} tone={w.armed ? 'accent' : 'unknown'} /></span>
                   </div>
                   <details>

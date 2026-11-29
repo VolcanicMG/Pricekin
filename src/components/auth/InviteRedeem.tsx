@@ -36,7 +36,7 @@ export function InviteRedeem() {
       <div className="stack" role="status">
         <p className="muted">You joined</p>
         <Trunc as="h2" text={r.groupName ?? 'the group'} />
-        <Link className="btn btn-primary" href="/groups">Go to your groups</Link>
+        <Link prefetch={false} className="btn btn-primary" href="/groups">Go to your groups</Link>
       </div>
     ) : (
       <div className="stack" role="status">

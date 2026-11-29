@@ -96,7 +96,7 @@ function OwnerItemRow({ item, ctx, onChange }: { item: OwnerItem; ctx: Ctx; onCh
       {cleaned && <p role="status" className="note small">Link cleaned: tracking or affiliate parameters removed.</p>}
       <div className="row small">
         {item.url && <ExtLink url={item.url}>Store link ↗</ExtLink>}
-        {item.productId && <Link href={`/products/${encodeURIComponent(item.productId)}`}>Price history</Link>}
+        {item.productId && <Link prefetch={false} href={`/products/${encodeURIComponent(item.productId)}`}>Price history</Link>}
       </div>
       <div className="row">
         <button type="button" className="btn btn-sm" onClick={() => setEditing(true)}>Edit</button>
@@ -224,7 +224,7 @@ function ItemForm({ item, ctx, onSaved, onCancel }: { item?: OwnerItem; ctx: Ctx
       )}
       <fieldset className="wl-fieldset stack-sm wl-checks">
         <legend className="label">Share to groups</legend>
-        {ctx.grp.length === 0 && <span className="hint">You&apos;re not in any groups yet. <Link href="/groups">Create or join one</Link>.</span>}
+        {ctx.grp.length === 0 && <span className="hint">You&apos;re not in any groups yet. <Link prefetch={false} href="/groups">Create or join one</Link>.</span>}
         {ctx.grp.map((g) => (
           <label key={g.id} className="check">
             <input type="checkbox" checked={picked.includes(g.id)} onChange={(e) => setPicked(e.target.checked ? [...picked, g.id] : picked.filter((x) => x !== g.id))} />

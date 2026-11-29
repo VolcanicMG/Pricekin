@@ -17,7 +17,7 @@ export function GroupView({ id }: { id: string }) {
   const { run, busy, error, dialog } = useAction();
   const g = detail.data;
 
-  if (isNotFound(detail.error)) return <Empty>Not found. <Link href="/groups">Back to groups</Link></Empty>;
+  if (isNotFound(detail.error)) return <Empty>Not found. <Link prefetch={false} href="/groups">Back to groups</Link></Empty>;
   if (!g) return detail.error ? <Note error={detail.error} /> : <p className="dim">Loading…</p>;
   const admin = g.myRole === 'admin';
 
@@ -153,7 +153,7 @@ function MemberItemCard({ item, onChange }: { item: MemberItem; onChange: () => 
       {item.notes && <p className="small muted">{item.notes}</p>}
       <div className="row small">
         {item.url && <ExtLink url={item.url}>Store link ↗</ExtLink>}
-        {item.productId && <Link href={`/products/${encodeURIComponent(item.productId)}`}>Price history</Link>}
+        {item.productId && <Link prefetch={false} href={`/products/${encodeURIComponent(item.productId)}`}>Price history</Link>}
       </div>
 
       {item.mode === 'solo' && item.viewer === 'member' && item.claim === 'none' && (
