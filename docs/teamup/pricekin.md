@@ -287,7 +287,7 @@ Subscription endpoints must be `https:`, port 443, host in an allowlist (`fcm.go
   - Mint responses → `{ invite: InviteRow, url }` with `url = APP_ORIGIN/invite#<token>`, shown once. `PATCH /api/admin/users/:id {status?|role?}`; reset-link → `{url}`.
 - **Fonts:** vendored woff2 in `public/fonts/` via `next/font/local` (no build-time network). CSP adds `font-src 'self'`.
 - **Ops hardening** (security round 0, lead):
-  - **Env split:** `.env.app` (app + worker: `DATABASE_URL`, `APP_ORIGIN`, `APP_KEY_FILE`, C6 fallbacks) and `.env.db` (db: `POSTGRES_PASSWORD`, role passwords). `migrate` becomes a one-shot compose service (`profiles: [ops]`) with only `DATABASE_URL_MIGRATE`.
+  - **Env split:** `.env.app` (app + worker: `DATABASE_URL`, `APP_ORIGIN`, `APP_KEY_FILE`, C6 fallbacks) and `.env.db` (db: `POSTGRES_PASSWORD`, role passwords). `migrate` is a one-shot compose service that runs on every `up` (app and worker wait for `service_completed_successfully`), with only `DATABASE_URL_MIGRATE`. `db-test` sits in `profiles: [test]`. The app key is a compose secret (`APP_KEY_FILE=/run/secrets/app_key`).
   - **Networks:** `edge` (nginx, app), `app_db` internal (app, db), `worker_db` internal (worker, db), `app_out` (app), `worker_out` (worker). The worker can't reach app; nginx can't reach db.
   - **Timeouts:** `pricekin_app` gets `statement_timeout 5s` and `idle_in_transaction_session_timeout 10s`; the worker may `set local` longer for known-long jobs.
   - **Lint:** HTML-sink bans extended (insertAdjacentHTML, document.write, createContextualFragment, `srcDoc`, eval/new Function, `node:process` imports outside crypto).
