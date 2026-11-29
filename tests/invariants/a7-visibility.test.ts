@@ -2,12 +2,12 @@
 // everyone once it is 30 days old. Same predicate on product pages, history and search.
 import { afterAll, describe, expect, it } from 'vitest';
 import { pool, query } from '@/lib/db';
-import { api, has, product, user } from '../helpers/api';
+import { api, has, missing, product, user } from '../helpers/api';
 
 afterAll(() => pool.end());
 
 describe('A7 listing visibility', () => {
-  it.skipIf(!has('GET', '/api/products/x'))('a fresh listing someone else created is invisible until tracked or 30 days old', async () => {
+  it.skipIf(missing('GET /api/products/x'))('a fresh listing someone else created is invisible until tracked or 30 days old', async () => {
     const [creator, viewer] = [await user(), await user()];
     const old = await product({ title: 'QA Visibility Toaster' });
     const fresh = await product({ title: 'QA Visibility Toaster', fresh: true, createdBy: creator });
@@ -35,7 +35,7 @@ describe('A7 listing visibility', () => {
     expect(await seen(third)).toContain(fresh.listingId);
   });
 
-  it.skipIf(!has('GET', '/api/products/x'))('a product whose only listing is invisible does not leak its current price', async () => {
+  it.skipIf(missing('GET /api/products/x'))('a product whose only listing is invisible does not leak its current price', async () => {
     const [creator, viewer] = [await user(), await user()];
     const p = await product({ title: 'QA Hidden Price Kettle', cents: 12345, fresh: true, createdBy: creator });
     const r = await api('GET', `/api/products/${p.productId}`, { as: viewer });

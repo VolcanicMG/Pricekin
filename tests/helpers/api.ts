@@ -70,12 +70,22 @@ export function has(method: Method, path: string): boolean {
   return !!m && exportedMethods(m.file).includes(method);
 }
 
-/** Skip reason helper: `it.skipIf(missing('GET /api/x'))`. Every route in the list must exist. */
+/**
+ * Q19-5 zero-skip gate: with `REQUIRE_ALL_SUITES=1` (integration CI) no invariant may skip, so a missing
+ * or renamed route/module fails loudly instead of silently dropping a security test.
+ */
+export const REQUIRE_ALL = process.env.REQUIRE_ALL_SUITES === '1';
+/** Wrap every `skipIf` condition in this: it is always false under `REQUIRE_ALL_SUITES=1`. */
+export const absent = (cond: boolean): boolean => !REQUIRE_ALL && cond;
+
+/** Skip reason helper: `it.skipIf(missing('GET /api/x'))`. Every route in the list must exist (see `absent`). */
 export const missing = (...specs: string[]): boolean =>
-  specs.some((s) => {
-    const [m, p] = s.split(' ') as [Method, string];
-    return !has(m, p);
-  });
+  absent(
+    specs.some((s) => {
+      const [m, p] = s.split(' ') as [Method, string];
+      return !has(m, p);
+    }),
+  );
 
 export type Actor = { id: string; cookie: string; ip: string; email: string; displayName: string };
 export type CallOpts = { as?: Actor | null; body?: unknown; headers?: Record<string, string>; ip?: string; csrf?: boolean };

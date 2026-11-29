@@ -4,7 +4,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { ROOT, walk } from '../helpers/api';
+import { ROOT, absent, walk } from '../helpers/api';
 
 // Override to check another checkout's template, e.g. a role branch before it merges.
 const TEMPLATE = process.env.QA_NGINX_TEMPLATE ?? join(ROOT, 'deploy/nginx.conf.template');
@@ -17,7 +17,7 @@ function nextHeaderNames(): string[] {
   return [...names].sort();
 }
 
-describe.skipIf(!existsSync(TEMPLATE))('H7 nginx strips Next-internal headers', () => {
+describe.skipIf(absent(!existsSync(TEMPLATE)))('H7 nginx strips Next-internal headers', () => {
   // Read lazily: describe bodies run even when skipped.
   const conf = existsSync(TEMPLATE) ? readFileSync(TEMPLATE, 'utf8') : '';
   const stripped = new Set([...conf.matchAll(/proxy_set_header\s+(X-[A-Za-z0-9-]+)\s+""\s*;/gi)].map((m) => m[1]!.toLowerCase()));
