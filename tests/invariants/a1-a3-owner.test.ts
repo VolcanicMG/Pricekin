@@ -174,19 +174,26 @@ describe('A3 owner actions are identical regardless of grabs', () => {
     ['an open grab transaction (item FOR KEY SHARE)', 'select 1 from items where id = $1 for key share'],
     ['a gift claim FOR UPDATE (v0.12)', 'select 1 from gift_claims where item_id = $1 for update'],
   ] as const;
-  for (const method of ['PATCH', 'DELETE'] as const)
+  // v0.12: an un-grab without a grab (the owner, or a member who has none) must 404 before taking any lock,
+  // or its latency would reveal a giver's open claim transaction.
+  const CALLS: { name: string; needs: string; status: (s: number) => boolean; run: (w: World) => Promise<{ status: number }> }[] = [
+    { name: 'PATCH item', needs: 'PATCH /api/items/x', status: (s) => s < 300, run: (w) => api('PATCH', `/api/items/${w.id}`, { as: w.owner, body: { notes: 'x' } }) },
+    { name: 'DELETE item', needs: 'DELETE /api/items/x', status: (s) => s < 300, run: (w) => api('DELETE', `/api/items/${w.id}`, { as: w.owner }) },
+    { name: 'owner DELETE grab', needs: 'DELETE /api/items/x/grab', status: (s) => s === 404, run: (w) => api('DELETE', `/api/items/${w.id}/grab`, { as: w.owner }) },
+    { name: 'non-grabber DELETE grab', needs: 'DELETE /api/items/x/grab', status: (s) => s === 404, run: (w) => api('DELETE', `/api/items/${w.id}/grab`, { as: w.grabbers[2] }) },
+  ];
+  for (const call of CALLS)
     for (const [what, sql] of LOCKS)
-      it.skipIf(missing(`${method} /api/items/x`))(`${method} item never waits on ${what}`, async () => {
+      it.skipIf(missing(call.needs))(`${call.name} never waits on ${what}`, async () => {
         const w = await world(1);
         const c = await pool.connect();
         try {
           await c.query('begin');
           await c.query(sql, [w.id]);
-          const call = api(method, `/api/items/${w.id}`, { as: w.owner, body: method === 'PATCH' ? { notes: 'x' } : undefined });
           const timeout = new Promise<'blocked'>((r) => setTimeout(() => r('blocked'), 2000));
-          const r = await Promise.race([call, timeout]);
+          const r = await Promise.race([call.run(w), timeout]);
           expect(r).not.toBe('blocked');
-          if (r !== 'blocked') expect(r.status).toBeLessThan(300);
+          if (r !== 'blocked') expect(call.status(r.status)).toBe(true);
         } finally {
           await c.query('rollback');
           c.release();

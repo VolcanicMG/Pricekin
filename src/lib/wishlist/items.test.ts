@@ -388,6 +388,30 @@ describe('v0.12: givers choose the gift type', () => {
     expect(await claims(done.id)).toEqual([{ mode: 'solo', target_cents: null }]);
   });
 
+  it('the goal can be reset on an open group gift, but not on a past item or a bought gift (409)', async () => {
+    const owner = await user();
+    const [a, b] = [await user(), await user()];
+    const gid = await group(owner, a, b);
+
+    const archived = await newItem(owner, { groupIds: [gid] });
+    await grab(a, archived.id);
+    await query(`update items set status = 'past', past_at = now() where id = $1`, [archived.id]);
+    const late = await patch(a, archived.id, { targetCents: 5000 });
+    expect([late.status, late.json.error.code]).toEqual([409, 'conflict']);
+    expect(await claims(archived.id)).toEqual([{ mode: 'solo', target_cents: null }]);
+    expect((await patch(a, archived.id, { state: 'bought' })).status).toBe(200); // other edits still work
+
+    const grp = await newItem(owner, { groupIds: [gid] });
+    await grab(a, grp.id, { intent: 'start_group', targetCents: 4000 });
+    await grab(b, grp.id, { intent: 'join_group', amountCents: 1000 });
+    expect((await patch(b, grp.id, { targetCents: 6000 })).status).toBe(200); // any contributor, while open
+    expect(await claims(grp.id)).toEqual([{ mode: 'group', target_cents: 6000 }]);
+    await patch(a, grp.id, { state: 'bought' });
+    const settled = await patch(b, grp.id, { targetCents: 9000 });
+    expect([settled.status, settled.json.error.code]).toEqual([409, 'conflict']);
+    expect(await claims(grp.id)).toEqual([{ mode: 'group', target_cents: 6000 }]);
+  });
+
   it('racing first givers end in one claim; a conversion racing a chip-in stays consistent', async () => {
     const owner = await user();
     const [a, b] = [await user(), await user()];

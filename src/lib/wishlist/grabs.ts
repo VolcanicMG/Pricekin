@@ -34,15 +34,16 @@ type Row = { id: string; state: GrabState; amount_cents: number | null; note: st
  * The item a grab transaction may act on: visible to the grabber (A4), not theirs, with an allowed
  * status. A3: grab transactions take only `FOR KEY SHARE` on the item, so owner edits never wait on them.
  */
-async function lockItem(c: Db, userId: string, itemId: string, statuses: ItemStatus[]): Promise<void> {
-  const [it] = await query(
-    `select 1 from items i
+async function lockItem(c: Db, userId: string, itemId: string, statuses: ItemStatus[]): Promise<ItemStatus> {
+  const [it] = await query<{ status: ItemStatus }>(
+    `select i.status from items i
       where i.id = $2 and i.owner_id <> $1 and i.status = any($3::text[]) and ${VISIBLE_TO_VIEWER}
       for key share of i`,
     [userId, itemId, statuses],
     c,
   );
   if (!it) throw notFound();
+  return it.status;
 }
 
 /**
@@ -104,18 +105,25 @@ export async function grab(userId: string, itemId: string, b: Infer<typeof grabB
 
 /**
  * Updates the caller's grab. `targetCents` makes their claim a group gift (solo→group keeps their note,
- * state and row; only they can, since a solo item has one grab). `state: 'bought'` on a group gift marks
+ * state and row; only they can, since a solo item has one grab) or resets an open group's goal; 409 on a
+ * past item or a bought gift. `state: 'bought'` on a group gift marks
  * every contribution bought (A5); any other state change touches only the caller's own row.
  */
 export async function updateGrab(userId: string, itemId: string, b: Infer<typeof updateGrabBody>): Promise<OwnGrab> {
   return tx(async (c) => {
-    await lockItem(c, userId, itemId, ['active', 'past']);
+    const status = await lockItem(c, userId, itemId, ['active', 'past']);
     const claim = await lockClaim(c, itemId);
     const [cur] = await query<{ state: GrabState }>('select state from grabs where item_id = $1 and user_id = $2', [itemId, userId], c);
     if (!claim || !cur) throw notFound();
     let mode = claim.mode;
     if (b.targetCents !== undefined) {
+      // A past item's gift is settled: no new group nobody could join.
+      if (status !== 'active') throw new HttpError('conflict', 409, 'past items are read-only');
       if (mode === 'solo' && cur.state === 'bought') throw new HttpError('conflict', 409, 'already bought');
+      if (mode === 'group') {
+        const [bought] = await query(`select 1 from grabs where item_id = $1 and state = 'bought' limit 1`, [itemId], c);
+        if (bought) throw new HttpError('conflict', 409, 'already bought');
+      }
       // The FK cascades the new mode onto the grab row.
       await query(`update gift_claims set mode = 'group', target_cents = $2 where item_id = $1`, [itemId, b.targetCents], c);
       mode = 'group';
@@ -143,10 +151,14 @@ export async function updateGrab(userId: string, itemId: string, b: Infer<typeof
  * The last grab out releases the claim, so the item is available again for either gift type.
  */
 export async function ungrab(userId: string, itemId: string): Promise<void> {
+  // A1/A3: no grab → 404 before any lock, so the owner (or anyone) can't time a giver's claim lock.
+  const [mine] = await query('select 1 from grabs where item_id = $1 and user_id = $2', [itemId, userId]);
+  if (!mine) throw notFound();
   await tx(async (c) => {
+    // Lock order claim → grab, same as updateGrab (deleting the grab first would deadlock against it).
     await lockClaim(c, itemId);
     const rows = await query('delete from grabs where item_id = $1 and user_id = $2 returning id', [itemId, userId], c);
-    if (!rows.length) throw notFound();
+    if (!rows.length) throw notFound(); // a concurrent ungrab got there first
     await query('delete from gift_claims where item_id = $1 and not exists (select 1 from grabs where item_id = $1)', [itemId], c);
   });
 }
