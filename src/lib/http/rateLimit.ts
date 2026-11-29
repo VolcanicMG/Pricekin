@@ -12,46 +12,56 @@ export const TIERS: Record<RateTier | PreTier, { cap: number; windowMs: number }
   expensive: { cap: 20, windowMs: 3_600_000 },
 };
 
-const MAX_BUCKETS = 100_000;
-// Map order = least recently used first (entries are re-inserted on every take).
-const buckets = new Map<string, { tokens: number; at: number }>();
+type Bucket = { tokens: number; at: number };
+type Store = { map: Map<string, Bucket>; max: number; lastSweep: number };
+// User-id buckets live apart from IP-prefix ones, so an IP-key flood can't evict them (review #3).
+const users: Store = { map: new Map(), max: 200_000, lastSweep: 0 };
+const ips: Store = { map: new Map(), max: 100_000, lastSweep: 0 };
+const SWEEP_EVERY_MS = 1000;
 
-/** Drops buckets that have refilled (same as absent); then the oldest if still over the cap. */
-function evict(now: number): void {
-  for (const [k, b] of buckets) {
+/** IP-prefix keys look like `a.b.c.d/32`, `x:y::/64` or `unknown`; user ids are UUIDs. */
+const isIpKey = (key: string) => key.includes('/') || key === 'unknown';
+
+/** Drops only buckets that have fully refilled (equivalent to absent); at most once per second. */
+function sweep(s: Store, now: number): void {
+  if (now - s.lastSweep < SWEEP_EVERY_MS) return;
+  s.lastSweep = now;
+  for (const [k, b] of s.map) {
     const { cap, windowMs } = TIERS[k.slice(0, k.indexOf(':')) as RateTier | PreTier];
-    if (b.tokens + ((now - b.at) * cap) / windowMs >= cap) buckets.delete(k);
-  }
-  for (const k of buckets.keys()) {
-    if (buckets.size <= MAX_BUCKETS * 0.9) break;
-    buckets.delete(k);
+    if (b.tokens + ((now - b.at) * cap) / windowMs >= cap) s.map.delete(k);
   }
 }
 
 /**
  * Takes one token from `tier`'s bucket for `key` (H2): `'ip'` is the cheap pre-session bucket keyed
- * by IP prefix; the others are keyed by user id when signed in, else IP prefix.
+ * by IP prefix; the others are keyed by user id when signed in, else IP prefix. Live buckets are never
+ * dropped: when a store is full of them, new keys are refused (fail closed).
  * @throws HttpError 429 `rate_limited` with `Retry-After` (seconds until one token is back).
  */
 export function take(tier: RateTier | PreTier, key: string): void {
   const { cap, windowMs } = TIERS[tier];
   const perMs = cap / windowMs;
+  const s = isIpKey(key) ? ips : users;
   const k = `${tier}:${key}`;
   const now = Date.now();
-  const b = buckets.get(k);
+  const b = s.map.get(k);
+  if (!b && s.map.size >= s.max) {
+    sweep(s, now);
+    if (s.map.size >= s.max) throw new HttpError('rate_limited', 429, 'too many requests, slow down', { 'Retry-After': '1' });
+  }
   const tokens = b ? Math.min(cap, b.tokens + (now - b.at) * perMs) : cap;
   if (tokens < 1) {
     throw new HttpError('rate_limited', 429, 'too many requests, slow down', { 'Retry-After': String(Math.max(1, Math.ceil((1 - tokens) / perMs / 1000))) });
   }
-  buckets.delete(k);
-  buckets.set(k, { tokens: tokens - 1, at: now });
-  if (buckets.size > MAX_BUCKETS) evict(now);
+  s.map.set(k, { tokens: tokens - 1, at: now });
 }
 
 /** Test-only: empty every bucket. */
 export function __resetRateLimitsForTests(): void {
-  buckets.clear();
+  users.map.clear();
+  ips.map.clear();
+  users.lastSweep = ips.lastSweep = 0;
 }
 
-/** Test/diagnostic: live bucket count. */
-export const __bucketCount = (): number => buckets.size;
+/** Test/diagnostic: live bucket count across both stores. */
+export const __bucketCount = (): number => users.map.size + ips.map.size;

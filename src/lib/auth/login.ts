@@ -2,10 +2,11 @@ import 'server-only';
 import { audit } from '@/lib/audit/audit';
 import { query, tx } from '@/lib/db';
 import { HttpError } from '@/lib/http/errors';
-import { clearFailures, reserveAttempt, throttleSubject } from './lockout';
+import { clearFailures, rememberPrefix, reserveAttempt, throttleSubject } from './lockout';
 import { verifyDecoy, verifyPassword } from './password';
 import { rotateSession } from './session';
 import { needsSetup } from './setup';
+import { assertUserUnchanged } from './stepup';
 import { checkSecondFactor, consumeRecoveryCode } from './totp';
 
 type UserRow = { id: string; role: 'admin' | 'member'; status: string; password_hash: string | null; totp_enabled: boolean; totp_secret_enc: Buffer | null };
@@ -43,6 +44,9 @@ export async function login(
   }
   await clearFailures(subject, ctx.ipPrefix);
   return tx(async (c) => {
+    // A reset, password change, suspension or TOTP enable that landed during the hash wins.
+    await assertUserUnchanged({ id: live.id, password_hash: live.password_hash!, totp_enabled: live.totp_enabled }, c, invalid);
+    await rememberPrefix(live.id, ctx.ipPrefix, c);
     const s = await rotateSession(req, live.id, { ipPrefix: ctx.ipPrefix, totpPending: live.role === 'admin' && !live.totp_enabled }, c);
     await audit({ action: recovery ? 'auth.login_recovery' : 'auth.login', actorId: live.id, ipPrefix: ctx.ipPrefix, target: live.id }, c);
     return s.cookie;

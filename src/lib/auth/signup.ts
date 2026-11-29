@@ -30,7 +30,7 @@ async function assertPendingRoom(inviter: string | null, db?: Db): Promise<void>
   if (r!.total >= PENDING_CAP || (inviter && r!.mine >= PENDING_PER_INVITER)) throw full();
 }
 
-type Plan = { status: 'active' | 'pending'; inviter: string | null; open: boolean };
+type Plan = { status: 'active' | 'pending' };
 
 /** Cheap, non-consuming checks that decide the outcome (P8-3: all before scrypt). */
 async function plan(b: { email: string; inviteToken?: string }, db?: Db): Promise<Plan> {
@@ -42,22 +42,24 @@ async function plan(b: { email: string; inviteToken?: string }, db?: Db): Promis
       db,
     );
     if (!inv || (inv.email && inv.email.toLowerCase() !== b.email.toLowerCase())) throw new HttpError('invalid_invite');
-    if (inv.kind === 'account') return { status: 'active', inviter: null, open: false };
+    if (inv.kind === 'account') return { status: 'active' };
     await assertPendingRoom(inv.created_by, db);
-    return { status: 'pending', inviter: inv.created_by, open: false };
+    return { status: 'pending' };
   }
   const [m] = await query<{ value: string }>("select value from app_settings where key = 'registration_mode'", [], db);
   if (m?.value !== 'approval') throw new HttpError('invalid_invite');
   await assertPendingRoom(null, db);
-  return { status: 'pending', inviter: null, open: true };
+  return { status: 'pending' };
 }
 
 /**
  * POST /api/auth/signup. Account invite → active + session; group invite → pending with
  * `invited_via`; no invite → `approval` mode only (pending) else `invalid_invite`. Pending caps:
- * 50 overall, 10 per inviter. Pending users never get a session. Deleted emails can't come back.
- * Every cheap reject runs before hashing; the invite use is consumed atomically in the transaction,
- * where the caps are re-checked under an advisory lock.
+ * 50 overall, 10 per inviter. Pending users never get a session.
+ * No enumeration: a taken or deleted email answers `{status:'pending'}` like a fresh pending signup,
+ * costs the same single hash, and still spends the invite use (review #4, P11-2).
+ * Cheap rejects run before hashing (P8-3); the use is consumed in the transaction, where the caps are
+ * re-checked under an advisory lock.
  * @returns `status` plus, for active accounts, the session cookie.
  */
 export async function signup(
@@ -66,17 +68,7 @@ export async function signup(
   ctx: { ipPrefix: string },
 ): Promise<{ status: 'active' | 'pending'; cookie?: string }> {
   if (await needsSetup()) throw new HttpError('not_found');
-  const pre = await plan(b);
-  const [deleted] = await query(
-    "select 1 from audit_log where action = 'user.delete' and meta->>'emailFp' = any($1) limit 1",
-    [emailFingerprint(b.email)],
-  );
-  // Open signups answer the same for taken emails (no enumeration); invite signups say so.
-  const taken = (): { status: 'pending' } => {
-    if (pre.open) return { status: 'pending' };
-    throw new HttpError('conflict', 409, 'email unavailable');
-  };
-  if (deleted) return taken();
+  await plan(b);
   const hash = await hashPassword(b.password);
   const res = await tx(async (c) => {
     await query("select pg_advisory_xact_lock(hashtext('pricekin:signup-pending'))", [], c);
@@ -87,16 +79,24 @@ export async function signup(
       if (!inv) throw new HttpError('invalid_invite');
       if (inv.kind === 'group') via = inv.token_hash;
     }
-    const [u] = await query<{ id: string }>(
-      `insert into users (email, display_name, password_hash, status, invited_via) values ($1, $2, $3, $4, $5)
-       on conflict (email) do nothing returning id`,
-      [b.email, b.displayName, hash, p.status, via],
+    const [deleted] = await query(
+      "select 1 from audit_log where action = 'user.delete' and meta->>'emailFp' = any($1) limit 1",
+      [emailFingerprint(b.email)],
       c,
     );
-    if (!u) return { ...taken(), id: null, cookie: undefined };
+    const [u] = deleted
+      ? []
+      : await query<{ id: string }>(
+          `insert into users (email, display_name, password_hash, status, invited_via) values ($1, $2, $3, $4, $5)
+           on conflict (email) do nothing returning id`,
+          [b.email, b.displayName, hash, p.status, via],
+          c,
+        );
+    // Taken or deleted: commit (the use stays spent), create nothing, answer like a pending signup.
+    if (!u) return { status: 'pending' as const };
     await audit({ action: 'user.signup', actorId: u.id, ipPrefix: ctx.ipPrefix, target: u.id, meta: { status: p.status, viaInvite: b.inviteToken !== undefined } }, c);
     const cookie = p.status === 'active' ? (await rotateSession(req, u.id, { ipPrefix: ctx.ipPrefix }, c)).cookie : undefined;
-    return { status: p.status, id: u.id, cookie };
+    return { status: p.status, cookie };
   });
   return { status: res.status, ...(res.cookie ? { cookie: res.cookie } : {}) };
 }

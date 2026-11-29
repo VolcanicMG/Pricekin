@@ -10,7 +10,7 @@ import { clearFailures, reserveAttempt, unlockUser } from './lockout';
 import { hashPassword } from './password';
 import { createSession, revokeAllSessions } from './session';
 import { emailFingerprint } from './signup';
-import { verifyCredentials } from './stepup';
+import { assertUserUnchanged, verifyCredentials } from './stepup';
 import { confirmEnrollment, newRecoveryCodes, startEnrollment } from './totp';
 import { deleteSavedSearchesForUser, leaveAllGroups, removeAllItemsForUser } from './seams';
 
@@ -45,8 +45,11 @@ export async function updateMe(userId: string, p: { displayName?: string; tz?: s
  */
 export async function deleteAccount(userId: string, ipPrefix: string): Promise<void> {
   await tx(async (c) => {
+    // Lock the active admins first (same order as admin role/status changes) so two can't both leave.
+    const admins = await query<{ id: string }>("select id from users where role = 'admin' and status = 'active' order by id for update", [], c);
     const [u] = await query<{ email: string }>("select email from users where id = $1 and status <> 'deleted' for update", [userId], c);
     if (!u) throw new HttpError('unauthenticated');
+    if (admins.length === 1 && admins[0]!.id === userId) throw new HttpError('conflict', 409, 'the last admin cannot delete their account');
     await query(
       `update users set status = 'deleted', email = 'deleted+' || id || '@invalid', display_name = 'Former member',
          password_hash = null, totp_secret_enc = null, totp_enabled = false, totp_last_step = null, recovery_codes_hash = null
@@ -80,9 +83,10 @@ export async function changePassword(
   b: { currentPassword: string; newPassword: string; code?: string },
   ctx: { ipPrefix: string; ua: string | null },
 ): Promise<string> {
-  await verifyCredentials(userId, ctx.ipPrefix, { password: b.currentPassword, code: b.code });
+  const u = await verifyCredentials(userId, ctx.ipPrefix, { password: b.currentPassword, code: b.code });
   const hash = await hashPassword(b.newPassword);
   const cookie = await tx(async (c) => {
+    await assertUserUnchanged(u, c, () => new HttpError('step_up_required', 403, 'invalid credentials'));
     await setPassword(userId, hash, c);
     await audit({ action: 'auth.password_change', actorId: userId, ipPrefix: ctx.ipPrefix, target: userId }, c);
     return (await createSession(userId, { ipPrefix: ctx.ipPrefix, ua: ctx.ua }, c)).cookie;
@@ -113,7 +117,7 @@ export const resetUrl = (token: string): string => `${process.env.APP_ORIGIN}/re
  */
 export async function consumeResetToken(token: string, newPassword: string, ipPrefix: string): Promise<void> {
   const bad = () => new HttpError('bad_request', 400, 'invalid or expired reset link');
-  const m = /^([0-9a-f-]{36})\.(\d{10})\.([\w-]{43})$/.exec(token);
+  const m = /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.(\d{10})\.([\w-]{43})$/.exec(token);
   if (!m || Number(m[2]) < Date.now() / 1000) throw bad();
   const [userId, exp, mac] = [m[1]!, Number(m[2]), Buffer.from(m[3]!, 'base64url')];
   const valid = (pwHash: string) => hmacAll(resetMac(userId, exp, pwHash)).some((k) => timingSafeEqual(k, mac));
@@ -191,8 +195,10 @@ export async function disableTotp(s: Session, ctx: { ipPrefix: string; ua: strin
 /** POST /api/auth/recovery-codes (step-up): replaces all 10 codes. */
 export async function regenerateRecoveryCodes(userId: string, ipPrefix: string): Promise<string[]> {
   const { codes, hashes } = newRecoveryCodes();
-  const r = await query('update users set recovery_codes_hash = $2 where id = $1 and totp_enabled returning id', [userId, hashes]);
-  if (!r.length) throw new HttpError('bad_request', 400, 'TOTP is not enabled');
-  await audit({ action: 'auth.recovery_codes', actorId: userId, ipPrefix, target: userId });
+  await tx(async (c) => {
+    const r = await query('update users set recovery_codes_hash = $2 where id = $1 and totp_enabled returning id', [userId, hashes], c);
+    if (!r.length) throw new HttpError('bad_request', 400, 'TOTP is not enabled');
+    await audit({ action: 'auth.recovery_codes', actorId: userId, ipPrefix, target: userId }, c);
+  });
   return codes;
 }

@@ -29,7 +29,8 @@ const keys = (subject: string, ipPrefix: string) => [`ai:${subject}|${ipPrefix}`
  * the (account, IP prefix) counter is incremented unless hard-locked (→ 423 `locked`; the 5th reservation
  * sets the lock), then the account-wide counter unless it is inside its delay window (→ 429 `rate_limited`).
  * A rejected attempt counts nothing and never reaches scrypt. Every reservation is a failure until
- * `clearFailures` runs on success. The hard lock is audited with the IP prefix.
+ * `clearFailures` runs on success. The hard lock is audited with the IP prefix. A prefix in
+ * `known_prefixes` for this account skips the account-wide window (P11-1); the hard lock still applies.
  * @param ctx.userId Known account id for the audit target (null for unknown emails).
  */
 export async function reserveAttempt(subject: string, ipPrefix: string, ctx: { userId: string | null }): Promise<void> {
@@ -53,7 +54,12 @@ export async function reserveAttempt(subject: string, ipPrefix: string, ctx: { u
     if (!h) {
       throw new HttpError('locked', 423, 'too many failed attempts, try again later', { 'Retry-After': await waitOf(hard, 'locked_until', c) });
     }
-    const [a] = await query(
+    // P11-1: a prefix this account logged in from (last 90 d) skips the account-wide window, so the owner still gets in.
+    const known =
+      ctx.userId !== null &&
+      (await query(`select 1 from known_prefixes where user_id = $1 and ip_prefix = $2 and last_ok_at > now() - interval '90 days'`, [ctx.userId, ipPrefix], c))
+        .length > 0;
+    const [a] = known ? [{}] : await query(
       `insert into login_throttle (key, fails, updated_at) values ($1, 1, now())
        on conflict (key) do update set fails = login_throttle.fails + 1, updated_at = now()
          where login_throttle.fails < ${THRESHOLD} or now() >= login_throttle.updated_at + ${delaySql('login_throttle.fails')}
@@ -79,6 +85,16 @@ export async function clearFailures(subject: string, ipPrefix: string): Promise<
     await query('delete from login_throttle where key = $1', [hard], c);
     await query('delete from login_throttle where key = $1', [acct], c);
   });
+}
+
+/** Records a successful login from `ipPrefix` (P11-1), inside the login transaction. */
+export async function rememberPrefix(userId: string, ipPrefix: string, db: Db): Promise<void> {
+  await query(
+    `insert into known_prefixes (user_id, ip_prefix) values ($1, $2)
+     on conflict (user_id, ip_prefix) do update set last_ok_at = now()`,
+    [userId, ipPrefix.slice(0, 64)],
+    db,
+  );
 }
 
 /**
