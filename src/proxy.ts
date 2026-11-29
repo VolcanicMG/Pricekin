@@ -1,7 +1,7 @@
 import { NextResponse, type NextRequest } from 'next/server';
 
 /** H8 placeholder: headers + per-request nonce only (never auth). platform finishes the header set. */
-export function middleware(req: NextRequest) {
+export function proxy(req: NextRequest) {
   const nonce = btoa(crypto.getRandomValues(new Uint8Array(16)).reduce((s, b) => s + String.fromCharCode(b), ''));
   const csp = [
     `script-src 'self' 'nonce-${nonce}' 'strict-dynamic'`,

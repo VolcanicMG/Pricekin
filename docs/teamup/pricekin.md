@@ -1,4 +1,4 @@
-# Pricekin — team contract (v0.2)
+# Pricekin — team contract (v0.4)
 
 Owner: `pricekin-lead`. Roles never edit this file; ask the lead. Changes are committed on `main` and announced to every role. Rule IDs (A/C/H/S/N/R) are what reviewers cite.
 
@@ -19,7 +19,7 @@ Pricekin tracks prices and says, with visible math, whether a price is good. Sea
 | Role | Owns |
 |---|---|
 | lead | `docs/**`, `db/**`, `scripts/migrate.ts`, `src/lib/db.ts`, `src/lib/types.ts`, `worker/registry.ts`, root config (`package.json`, lockfile, `tsconfig.json`, `next.config.*`, `eslint.config.*`, `Dockerfile`, `docker-compose.yml`, `.env.example`), `README.md`, `CLAUDE.md` |
-| platform | `src/lib/auth/**`, `src/lib/crypto/**`, `src/lib/http/**` (route envelope, rate limits, CSRF, client IP, validation, errors, safeHref), `src/lib/net/**` (safeFetch), `src/lib/admin/**`, `src/lib/ai/**`, `src/lib/audit/**`, `src/middleware.ts`, `src/app/api/{auth,admin,setup,invites,me}/**`, `scripts/{unlock,reset-totp,rekey,reset-password}.ts`, `deploy/**` |
+| platform | `src/lib/auth/**`, `src/lib/crypto/**`, `src/lib/http/**` (route envelope, rate limits, CSRF, client IP, validation, errors, safeHref), `src/lib/net/**` (safeFetch), `src/lib/admin/**`, `src/lib/ai/**`, `src/lib/audit/**`, `src/proxy.ts` (Next 16's renamed middleware), `src/app/api/{auth,admin,setup,invites,me}/**`, `scripts/{unlock,reset-totp,rekey,reset-password}.ts`, `deploy/**` |
 | catalog | `worker/**` (except `registry.ts`), `src/lib/{ingest,search,deals,embed,images}/**`, `src/app/api/{track,listings,products,search,images}/**`, `docs/deal-score.md` (content; lead commits) |
 | wishlist | `src/lib/{wishlist,alerts,notify}/**`, `src/app/api/{groups,items,grabs,reveals,occasions,notifications,watches}/**` |
 | web | `src/app/**` except `src/app/api/**` (all pages incl. setup, admin, account), `src/components/**`, `src/styles/**`, `public/**` |
@@ -126,7 +126,7 @@ push_subscriptions(id uuid pk, user_id fk, endpoint text unique, keys jsonb, cre
 - **H5 CSRF.** Mutations require `Origin` == `APP_ORIGIN` (env; never the request Host) **and** header `x-pricekin: 1`.
 - **H6 Client IP.** nginx overwrites `X-Real-IP $remote_addr` and never forwards client XFF; optional documented toggle for an upstream CDN (`set_real_ip_from <CDN ranges>` + `real_ip_header CF-Connecting-IP`). The app reads only `X-Real-IP`, which is safe because the Next port is reachable only from nginx (tested).
 - **H7 Edge (nginx).** `limit_req` + `limit_conn` per IP prefix; `client_max_body_size 64k`; header/body/send timeouts 10 s; `keepalive_timeout 15s`; `server_tokens off`; strips inbound `x-middleware-*`, `x-nextjs-*`, `x-invoke-*`, `X-Forwarded-Host`; sets `Host` from `APP_ORIGIN`; unknown `server_name` → `default_server` returning 444; access-log format excludes query strings. **Honest limit:** no self-hosted box stops a volumetric network DDoS; docs recommend an upstream proxy (e.g. Cloudflare free tier) using the H6 toggle.
-- **H8 Headers.** Middleware sets only headers + per-request nonce (pages are dynamic; no SSG/ISR). CSP: `script-src 'self' 'nonce-…' 'strict-dynamic'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'`. HSTS, `nosniff`, `Referrer-Policy: same-origin`, minimal `Permissions-Policy`. No CORS headers ever. All `/api/**` and authed responses: `Cache-Control: private, no-store`, no ETag/Last-Modified.
+- **H8 Headers.** `src/proxy.ts` (Next 16 middleware) sets only headers + per-request nonce (pages are dynamic; no SSG/ISR). CSP: `script-src 'self' 'nonce-…' 'strict-dynamic'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'`. HSTS, `nosniff`, `Referrer-Policy: same-origin`, minimal `Permissions-Policy`. No CORS headers ever. All `/api/**` and authed responses: `Cache-Control: private, no-store`, no ETag/Last-Modified.
 - **H9 Errors.** Typed codes (below); unexpected → log + generic `internal`. Authz failures on items/groups/occasions/reveals are always **404**, never 403.
 - **H10 Input.** Every route validates at the boundary (`src/lib/http/validate.ts`, no schema dep), caps every string, rejects unknown fields. Every stored URL is http(s)-validated at write, cleaned per R1, and rendered via `safeHref()` with `rel="noopener noreferrer nofollow ugc"`. User/scraped text is NFC-normalized, control/bidi chars stripped, length-capped (title 300, notes 2000).
 - **H11 Audit.** Admin actions, secret changes, logins, lockouts, suspensions, setup. **Never** grabs, reveal answers or item views (A8). DB role can't UPDATE/DELETE/TRUNCATE it.
@@ -186,7 +186,7 @@ onPriceChange(e: PriceChange): Promise<void>
 runOccasionLifecycle(now: Date): Promise<void>
 ```
 ```ts
-type Session = { userId: string; role: 'admin'|'member'; totpPending: boolean; stepUpAt: Date | null };
+type Session = { userId: string; role: 'admin'|'member'; totpPending: boolean; totpEnabled: boolean; stepUpAt: Date | null };
 type ErrorCode = 'bad_request'|'unauthenticated'|'not_found'|'rate_limited'|'busy'|'locked'|'csrf'
   |'step_up_required'|'totp_required'|'totp_enroll_required'|'pending_approval'|'invalid_invite'
   |'conflict'|'ai_unavailable'|'internal';
@@ -236,6 +236,20 @@ interface SearchResult { parsed: ParsedQuery; usedAi: boolean;
 
 ## Push (N1 — in v1)
 Subscription endpoints must be `https:`, port 443, host in an allowlist (`fcm.googleapis.com`, `updates.push.services.mozilla.com`, `*.push.apple.com`, `*.notify.windows.com`); delivery through the `safeFetch` dispatcher, no redirects; `p256dh` 65-byte point, `auth` 16 bytes; ≤10 per user; a conflict with another user's endpoint returns generic success and changes nothing; 404/410 deletes. Push text is plain, length-capped, never contains grab info for owners. VAPID private key lives in `app_secrets`.
+
+## v0.3 amendments (post-scaffold)
+- **Route auth levels:** `auth: 'none'|'setup'|'user'|'admin'`. `'none'` is only for health, setup status, `/api/auth/{signup,login,recovery}`, and `/api/invites/redeem`. `allowTotpPending: true` marks the TOTP-enrollment routes. Admin routes return **404** to non-admins (the admin surface stays hidden). `route()` returns 403 `totp_required` on admin routes when `role='admin' && !totpEnabled` (except `allowTotpPending` routes).
+- **Account deletion = anonymize, never hard delete.** `DELETE /api/me` (platform, step-up) sets `users.status='deleted'`, replaces the email with `deleted+<id>@invalid` and the display name with "Former member", nulls the password hash and TOTP, and deletes the user's sessions and push subscriptions. Every owned item goes to `status='removed'` through wishlist's normal removal path (`removeAllItemsForUser(userId)`, wishlist), memberships are removed, and grabs are kept (fellow contributors see "Former member"). The response is identical regardless of grab state (A3). `users.status` gains `'deleted'`; deleted users can never log in or be re-registered under the old email.
+- **Approval provenance:** `users.invited_via bytea null` (the invite's `token_hash`), so the approval UI can show the group and who minted the invite (`AdminUserRow.viaInvite`).
+- **Enums:** `listings.retailer` = the store's lowercase registrable domain (e.g. `bestbuy.com`, `ebay.com`, `shop.example.com`), the same for API- and page-sourced listings. `products.unit_kind` ∈ `count|g|kg|ml|l|oz|floz|lb|gb|tb|in|ft|m`. `ParsedQuery.category` comes from catalog's `src/lib/search/categories.ts` (`CATEGORIES` const), which platform's AI validator imports.
+- **Worker runtime:** scripts run with `tsx --conditions=react-server` so `server-only` imports resolve outside Next.
+
+## v0.4 amendments (Ethan: no local models)
+**These override anything above that conflicts.**
+- **No local ML.** Embeddings, transformers.js, onnxruntime and pgvector are **removed**. The image becomes `postgres:17` (pinned by digest). `products.embedding`, `embedText` and the embedding pool are gone, along with every mention of them in H12/H13 and the catalog brief.
+- **Search without AI** (catalog, `search()`, same signature): the rule parser (price caps, specs, category) plus Postgres full-text (`tsvector` generated column on title/brand/model/category, `websearch_to_tsquery`), plus `pg_trgm` similarity for typos and partial words, plus a small hand-curated synonym map (`src/lib/search/synonyms.ts`, e.g. "tv"→"television", "earbuds"→"in-ear headphones"). Ranking = text relevance, then deal stats (R1). The search response's `matchReason` says which of these matched.
+- **AI providers = podstead's pattern, cloud only.** `anthropic` (Messages API, fixed `https://api.anthropic.com`) and `openai` (Responses API, fixed `https://api.openai.com`). There's no custom base URL, no openai-compatible provider, and no local servers, so **the private-address exception is deleted**: AI calls go through `safeFetch`'s dispatcher like everything else (with `redirect:'error'`, 10 s, 256 KB). The admin picks a model from the provider's own model list (`GET /v1/models`, fetched server-side) and stores it in `app_settings.ai`. The `ai_key` AAD = `ai_key|<provider>`.
+- **Install scripts:** onnxruntime-node and protobufjs leave with transformers. The `esbuild` install script may be approved if a build or test genuinely needs it (Ethan OK'd it; we've used it before).
 
 ## Definition of done (every role)
 Own colocated tests green, `npm run typecheck` + `npm run lint` clean, gitreach_finish verdict in the `done` message. UI: no text overflow at the longest real string at 320 px wide; axe clean; signature-ui style.
