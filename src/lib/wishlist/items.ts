@@ -1,0 +1,368 @@
+import 'server-only';
+import { pool, query, tx, type Db } from '@/lib/db';
+import { HttpError } from '@/lib/http/errors';
+import { arr, int, nullable, obj, oneOf, opt, str, url, type Infer } from '@/lib/http/validate';
+import { enqueue, enqueueItemJob } from '@/lib/notify/notify';
+import type { Contributor, FundedState, GrabState, ItemMode, ItemStatus, MemberItem, OwnGrab, OwnerItem } from '@/lib/types';
+import { notFound, uuid } from './common';
+import { ITEM_UNSHARED_JOB } from './groups';
+import { cleanUrl } from './seams';
+
+/** Job: tell grabbers an item they grabbed was removed (A3). Payload `{ itemIds }`. */
+export const ITEM_REMOVED_JOB = 'wishlist.item_removed';
+/** Job: link an item's URL to a catalog product via `trackUrl`. Payload `{ itemId }`. */
+export const TRACK_ITEM_JOB = 'wishlist.track_item';
+
+const MAX_GROUPS = 50;
+
+/** POST /api/items body. `mode` is fixed at create (immutable afterwards, A3). */
+export const createItemBody = obj({
+  title: str({ min: 1, max: 300 }),
+  url: opt(nullable(url())),
+  notes: opt(str({ max: 2000 })),
+  priority: opt(int({ min: 0, max: 5 })),
+  occasionId: opt(nullable(uuid())),
+  mode: oneOf(['solo', 'group'] as const),
+  targetCents: opt(nullable(int({ min: 1, max: 1_000_000_000 }))),
+  groupIds: opt(arr(uuid(), { max: MAX_GROUPS })),
+});
+
+/** PATCH /api/items/:id body. No `mode` (unknown field → 400). `groupIds` replaces the share set. */
+export const updateItemBody = obj({
+  title: opt(str({ min: 1, max: 300 })),
+  url: opt(nullable(url())),
+  notes: opt(str({ max: 2000 })),
+  priority: opt(int({ min: 0, max: 5 })),
+  occasionId: opt(nullable(uuid())),
+  targetCents: opt(nullable(int({ min: 1, max: 1_000_000_000 }))),
+  groupIds: opt(arr(uuid(), { max: MAX_GROUPS })),
+});
+
+/** POST /api/items/:id/relist body (optional). Default occasion: kept if yearly, else none. */
+export const relistBody = obj({ occasionId: opt(nullable(uuid())) });
+
+type ItemRow = {
+  id: string;
+  title: string;
+  url: string | null;
+  notes: string;
+  priority: number;
+  product_id: string | null;
+  occasion_id: string | null;
+  mode: ItemMode;
+  target_cents: number | null;
+  status: ItemStatus;
+  created_at: Date;
+  past_at: Date | null;
+  group_ids: string[];
+};
+
+const ITEM_COLS = `i.id, i.title, i.url, i.notes, i.priority, i.product_id, i.occasion_id, i.mode, i.target_cents,
+  i.status, i.created_at, i.past_at`;
+
+/** Item fields in a fixed key order (A1: owner JSON must be byte-stable). */
+const fields = (r: ItemRow) => ({
+  id: r.id,
+  title: r.title,
+  url: r.url,
+  notes: r.notes,
+  priority: r.priority,
+  productId: r.product_id,
+  occasionId: r.occasion_id,
+  mode: r.mode,
+  targetCents: r.target_cents,
+  status: r.status,
+  createdAt: r.created_at.toISOString(),
+  pastAt: r.past_at?.toISOString() ?? null,
+});
+
+// ───────────── owner reads (A1: never touch grabs) ─────────────
+
+const OWNER_SQL = `
+  select ${ITEM_COLS},
+         array(select ig.group_id::text from item_groups ig where ig.item_id = i.id order by 1) as group_ids
+    from items i
+   where i.owner_id = $1 and i.status <> 'removed'`;
+
+const toOwnerItem = (r: ItemRow): OwnerItem => ({ ...fields(r), groupIds: r.group_ids });
+
+/**
+ * The owner's own items (active + past), A1/A10: reads `items` and `item_groups` only — never
+ * `grabs` — with an explicit `ORDER BY created_at, id`.
+ */
+export async function ownerItems(ownerId: string, db: Db = pool): Promise<OwnerItem[]> {
+  return (await query<ItemRow>(`${OWNER_SQL} order by i.created_at, i.id`, [ownerId], db)).map(toOwnerItem);
+}
+
+/** One of the owner's items, or null if it isn't theirs / is removed. Never touches `grabs` (A1). */
+export async function ownerItem(ownerId: string, itemId: string, db: Db = pool): Promise<OwnerItem | null> {
+  const [r] = await query<ItemRow>(`${OWNER_SQL} and i.id = $2`, [ownerId, itemId], db);
+  return r ? toOwnerItem(r) : null;
+}
+
+// ───────────── member reads (view matrix) ─────────────
+
+/** SQL: item `i` is shared to a group viewer `$1` is in (A4). */
+export const VISIBLE_TO_VIEWER = `exists (select 1 from item_groups ig join group_members gm on gm.group_id = ig.group_id
+                                  where ig.item_id = i.id and gm.user_id = $1)`;
+
+type MemberRow = ItemRow & { owner_id: string; owner_name: string };
+type GrabRow = {
+  item_id: string;
+  id: string;
+  user_id: string;
+  state: GrabState;
+  amount_cents: number | null;
+  note: string;
+  created_at: Date;
+  updated_at: Date;
+  display_name: string;
+  named: boolean;
+};
+
+/** The viewer's own grab as a DTO. */
+export const toOwnGrab = (g: Pick<GrabRow, 'id' | 'state' | 'amount_cents' | 'note' | 'created_at' | 'updated_at'>): OwnGrab => ({
+  id: g.id,
+  state: g.state,
+  amountCents: g.amount_cents,
+  note: g.note,
+  createdAt: g.created_at.toISOString(),
+  updatedAt: g.updated_at.toISOString(),
+});
+
+/** Builds the view-matrix shape for one item from all of its grabs. */
+function toMemberItem(viewerId: string, r: MemberRow, grabs: GrabRow[]): MemberItem {
+  const f = fields(r);
+  const base = {
+    id: f.id,
+    title: f.title,
+    url: f.url,
+    notes: f.notes,
+    priority: f.priority,
+    productId: f.productId,
+    occasionId: f.occasionId,
+    status: f.status,
+    createdAt: f.createdAt,
+    pastAt: f.pastAt,
+    owner: { id: r.owner_id, displayName: r.owner_name },
+    groupIds: r.group_ids,
+  };
+  const mine = grabs.find((g) => g.user_id === viewerId);
+  if (r.mode === 'solo') {
+    if (mine) return { ...base, mode: 'solo', targetCents: null, viewer: 'grabber', claim: mine.state, myGrab: toOwnGrab(mine) };
+    return { ...base, mode: 'solo', targetCents: null, viewer: 'member', claim: grabs[0]?.state ?? 'none' };
+  }
+  const total = grabs.reduce((s, g) => s + (g.amount_cents ?? 0), 0);
+  const funded: FundedState = grabs.some((g) => g.state === 'bought')
+    ? 'bought'
+    : r.target_cents !== null && total >= r.target_cents
+      ? 'funded'
+      : 'open';
+  if (!mine) return { ...base, mode: 'group', targetCents: r.target_cents, funded, viewer: 'member', contributors: grabs.length };
+  const contributors = grabs.map(
+    (g): Contributor => ({
+      displayName: g.named ? g.display_name : null,
+      state: g.state,
+      amountCents: g.amount_cents,
+      note: g.note,
+      isMe: g.user_id === viewerId,
+    }),
+  );
+  return { ...base, mode: 'group', targetCents: r.target_cents, funded, viewer: 'contributor', contributors, myGrab: toOwnGrab(mine) };
+}
+
+/**
+ * Items visible to `viewerId` (A4) matching `where` (SQL over alias `i`, params from `$2`),
+ * shaped per the view matrix. Never the viewer's own items (A1).
+ */
+async function memberItemsWhere(viewerId: string, where: string, params: unknown[], db: Db): Promise<MemberItem[]> {
+  const rows = await query<MemberRow>(
+    `select ${ITEM_COLS}, i.owner_id, ou.display_name as owner_name,
+            array(select ig.group_id::text from item_groups ig join group_members gm on gm.group_id = ig.group_id and gm.user_id = $1
+                   where ig.item_id = i.id order by 1) as group_ids
+       from items i join users ou on ou.id = i.owner_id
+      where i.owner_id <> $1 and ${VISIBLE_TO_VIEWER} and (${where})
+      order by i.created_at, i.id`,
+    [viewerId, ...params],
+    db,
+  );
+  if (!rows.length) return [];
+  // A contributor is named only to people who already share a group with them.
+  const grabs = await query<GrabRow>(
+    `select g.item_id, g.id, g.user_id, g.state, g.amount_cents, g.note, g.created_at, g.updated_at, u.display_name,
+            (g.user_id = $1 or exists (select 1 from group_members a join group_members b on b.group_id = a.group_id
+                                        where a.user_id = $1 and b.user_id = g.user_id)) as named
+       from grabs g join users u on u.id = g.user_id
+      where g.item_id = any($2::uuid[])
+      order by g.created_at, g.id`,
+    [viewerId, rows.map((r) => r.id)],
+    db,
+  );
+  const byItem = new Map<string, GrabRow[]>();
+  for (const g of grabs) byItem.set(g.item_id, [...(byItem.get(g.item_id) ?? []), g]);
+  return rows.map((r) => toMemberItem(viewerId, r, byItem.get(r.id) ?? []));
+}
+
+/** Active items shared to a group, as member `viewerId` sees them. 404 unless they're in the group. */
+export async function memberItems(viewerId: string, groupId: string): Promise<MemberItem[]> {
+  const [m] = await query('select 1 from group_members where group_id = $1 and user_id = $2', [groupId, viewerId]);
+  if (!m) throw notFound();
+  return memberItemsWhere(
+    viewerId,
+    `i.status = 'active' and exists (select 1 from item_groups x where x.item_id = i.id and x.group_id = $2)`,
+    [groupId],
+    pool,
+  );
+}
+
+/** One item (active or past) as a member sees it, or null if not visible to them. */
+export async function memberItem(viewerId: string, itemId: string, db: Db = pool): Promise<MemberItem | null> {
+  return (await memberItemsWhere(viewerId, `i.id = $2 and i.status in ('active', 'past')`, [itemId], db))[0] ?? null;
+}
+
+// ───────────── owner writes (A3: never read or lock grabs) ─────────────
+
+/** 404 unless every group is one the owner belongs to. */
+async function assertMyGroups(ownerId: string, groupIds: string[], db: Db): Promise<void> {
+  if (!groupIds.length) return;
+  const [r] = await query<{ n: number }>(
+    'select count(*)::int as n from group_members where user_id = $1 and group_id = any($2::uuid[])',
+    [ownerId, groupIds],
+    db,
+  );
+  if (r!.n !== groupIds.length) throw notFound();
+}
+
+/** 404 unless the occasion is the owner's. */
+async function assertMyOccasion(ownerId: string, occasionId: string | null | undefined, db: Db): Promise<void> {
+  if (!occasionId) return;
+  const [r] = await query('select 1 from occasions where id = $1 and owner_id = $2', [occasionId, ownerId], db);
+  if (!r) throw notFound();
+}
+
+/** R1: http(s)-validated upstream, then stripped of affiliate/tracking params. */
+function clean(u: string | null | undefined): { url: string | null | undefined; stripped: boolean } {
+  if (u == null) return { url: u, stripped: false };
+  return cleanUrl(u);
+}
+
+const withFlag = (item: OwnerItem, stripped: boolean): OwnerItem => (stripped ? { ...item, cleanedAffiliateTag: true } : item);
+
+/**
+ * Creates an item. Zero groups = private draft (A4). A URL is cleaned (R1) and linked to a product
+ * by a worker job that calls `trackUrl`.
+ */
+export async function createItem(ownerId: string, input: Infer<typeof createItemBody>): Promise<OwnerItem> {
+  const groupIds = [...new Set(input.groupIds ?? [])];
+  if (input.mode === 'solo' && input.targetCents != null) throw new HttpError('bad_request', 400, 'targetCents: group items only');
+  const u = clean(input.url);
+  const item = await tx(async (c) => {
+    await assertMyOccasion(ownerId, input.occasionId, c);
+    await assertMyGroups(ownerId, groupIds, c);
+    const [row] = await query<{ id: string }>(
+      `insert into items (owner_id, title, url, notes, priority, occasion_id, mode, target_cents)
+       values ($1, $2, $3, $4, $5, $6, $7, $8) returning id`,
+      [ownerId, input.title, u.url ?? null, input.notes ?? '', input.priority ?? 0, input.occasionId ?? null, input.mode, input.targetCents ?? null],
+      c,
+    );
+    const id = row!.id;
+    if (groupIds.length) await query('insert into item_groups (item_id, group_id) select $1, unnest($2::uuid[])', [id, groupIds], c);
+    if (u.url) await enqueue(c, TRACK_ITEM_JOB, { itemId: id });
+    return (await ownerItem(ownerId, id, c))!;
+  });
+  return withFlag(item, u.stripped);
+}
+
+/**
+ * Edits an active item. `groupIds` replaces the share set; dropped groups queue an `item_unshared`
+ * job (A3). Past items are read-only (409; relist instead).
+ */
+export async function updateItem(ownerId: string, itemId: string, p: Infer<typeof updateItemBody>): Promise<OwnerItem> {
+  const u = clean(p.url);
+  const item = await tx(async (c) => {
+    const [cur] = await query<{ mode: ItemMode; status: ItemStatus; url: string | null }>(
+      `select mode, status, url from items where id = $1 and owner_id = $2 and status <> 'removed' for no key update`,
+      [itemId, ownerId],
+      c,
+    );
+    if (!cur) throw notFound();
+    if (cur.status !== 'active') throw new HttpError('conflict', 409, 'past items are read-only; relist instead');
+    if (cur.mode === 'solo' && p.targetCents != null) throw new HttpError('bad_request', 400, 'targetCents: group items only');
+    await assertMyOccasion(ownerId, p.occasionId, c);
+
+    const set: [string, unknown][] = [];
+    if (p.title !== undefined) set.push(['title', p.title]);
+    if (p.notes !== undefined) set.push(['notes', p.notes]);
+    if (p.priority !== undefined) set.push(['priority', p.priority]);
+    if (p.occasionId !== undefined) set.push(['occasion_id', p.occasionId]);
+    if (p.targetCents !== undefined) set.push(['target_cents', p.targetCents]);
+    const urlChanged = u.url !== undefined && u.url !== cur.url;
+    if (urlChanged) set.push(['url', u.url], ['product_id', null]);
+    if (set.length) {
+      await query(`update items set ${set.map(([col], i) => `${col} = $${i + 2}`).join(', ')} where id = $1`, [itemId, ...set.map(([, v]) => v)], c);
+    }
+    if (urlChanged && u.url) await enqueue(c, TRACK_ITEM_JOB, { itemId });
+
+    if (p.groupIds) {
+      const next = [...new Set(p.groupIds)];
+      await assertMyGroups(ownerId, next, c);
+      const dropped = await query('delete from item_groups where item_id = $1 and not (group_id = any($2::uuid[])) returning group_id', [itemId, next], c);
+      await query('insert into item_groups (item_id, group_id) select $1, unnest($2::uuid[]) on conflict do nothing', [itemId, next], c);
+      if (dropped.length) await enqueueItemJob(c, ITEM_UNSHARED_JOB, [itemId]);
+    }
+    return (await ownerItem(ownerId, itemId, c))!;
+  });
+  return withFlag(item, u.stripped);
+}
+
+/** Soft-deletes items (A3) and queues the grabber notification job in the same transaction. */
+async function removeWhere(db: Db, where: string, params: unknown[]): Promise<void> {
+  const rows = await query<{ id: string }>(`update items set status = 'removed' where status <> 'removed' and ${where} returning id`, params, db);
+  await enqueueItemJob(db, ITEM_REMOVED_JOB, rows.map((r) => r.id));
+}
+
+/** DELETE /api/items/:id: soft delete; idempotent; identical regardless of grabs (A3). */
+export async function removeItem(ownerId: string, itemId: string): Promise<void> {
+  await tx(async (c) => {
+    const [own] = await query('select 1 from items where id = $1 and owner_id = $2 for no key update', [itemId, ownerId], c);
+    if (!own) throw notFound();
+    await removeWhere(c, 'id = $1', [itemId]);
+  });
+}
+
+/** Account deletion (v0.3): removes every item the user owns through the normal path, in the caller's tx. */
+export async function removeAllItemsForUser(userId: string, db: Db): Promise<void> {
+  await removeWhere(db, 'owner_id = $1', [userId]);
+}
+
+/**
+ * Re-lists a past item (A6): a fresh row with no grabs, shared to the groups the owner is still in.
+ * @param occasionId Override; default keeps a yearly occasion and drops a one-off one.
+ */
+export async function relistItem(ownerId: string, itemId: string, b: Infer<typeof relistBody>): Promise<OwnerItem> {
+  return tx(async (c) => {
+    const [cur] = await query<{ status: ItemStatus }>('select status from items where id = $1 and owner_id = $2 and status <> $3', [itemId, ownerId, 'removed'], c);
+    if (!cur) throw notFound();
+    if (cur.status !== 'past') throw new HttpError('conflict', 409, 'only past items can be re-listed');
+    await assertMyOccasion(ownerId, b.occasionId, c);
+    const [row] = await query<{ id: string }>(
+      `insert into items (owner_id, product_id, title, url, notes, priority, occasion_id, mode, target_cents)
+       select i.owner_id, i.product_id, i.title, i.url, i.notes, i.priority,
+              case when $3::boolean then $4::uuid
+                   else (select o.id from occasions o where o.id = i.occasion_id and o.recurs = 'yearly') end,
+              i.mode, i.target_cents
+         from items i where i.id = $1 and i.owner_id = $2
+       returning id`,
+      [itemId, ownerId, b.occasionId !== undefined, b.occasionId ?? null],
+      c,
+    );
+    await query(
+      `insert into item_groups (item_id, group_id)
+       select $1, ig.group_id from item_groups ig join group_members gm on gm.group_id = ig.group_id and gm.user_id = $3
+        where ig.item_id = $2`,
+      [row!.id, itemId, ownerId],
+      c,
+    );
+    return (await ownerItem(ownerId, row!.id, c))!;
+  });
+}
