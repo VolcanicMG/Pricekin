@@ -16,12 +16,15 @@ function checkCsrf(req: Request): void {
   }
 }
 
-/** Auth gate per H1/H4d. Returns the session the handler sees. */
+/** Auth gate per H1/H4d and v0.3 (admin 404 for non-admins, `totp_required` until enrolled). */
 function authorize(opts: RouteOpts, session: Session | null): Session | null {
   if (opts.auth === 'none' || opts.auth === 'setup') return session;
   if (!session) throw new HttpError('unauthenticated');
   if (session.totpPending && !opts.allowTotpPending) throw new HttpError('totp_enroll_required');
-  if (opts.auth === 'admin' && session.role !== 'admin') throw new HttpError('not_found');
+  if (opts.auth === 'admin') {
+    if (session.role !== 'admin') throw new HttpError('not_found');
+    if (!session.totpEnabled && !opts.allowTotpPending) throw new HttpError('totp_required');
+  }
   if (opts.stepUp && !(session.stepUpAt && Date.now() - session.stepUpAt.getTime() < STEP_UP_MS)) {
     throw new HttpError('step_up_required');
   }
@@ -30,9 +33,10 @@ function authorize(opts: RouteOpts, session: Session | null): Session | null {
 
 /**
  * H1 route envelope; every exported handler under `src/app/api/**` goes through it.
- * Order: CSRF (non-GET) → session → auth → rate limit → handler. JSON-able return values are
- * serialized; a returned `Response` passes through. Every response gets `Cache-Control: private, no-store`.
- * @param opts Auth level, rate tier, CSRF flag, step-up, TOTP-enrollment allowance.
+ * Order: CSRF (every non-GET/HEAD/OPTIONS) → IP-prefix bucket → session → auth → tier bucket → handler.
+ * JSON-able return values are serialized; a returned `Response` is copied so headers stay mutable.
+ * Every response gets `Cache-Control: private, no-store` and no ETag/Last-Modified.
+ * @param opts Auth level, rate tier, step-up, TOTP-enrollment allowance.
  * @param handler Receives the request and `{ session, params, ip, ipPrefix }`.
  * @returns A Next.js route handler.
  */
@@ -43,16 +47,22 @@ export function route<A extends AuthLevel>(
   return async (req, nextCtx) => {
     let res: Response;
     try {
-      if (opts.csrf && !SAFE_METHODS.has(req.method)) checkCsrf(req);
-      const session = authorize(opts, await getSession(req));
+      if (!SAFE_METHODS.has(req.method)) checkCsrf(req);
       const ip = clientIp(req);
       const prefix = ipPrefix(ip);
+      take('ip', prefix);
+      const session = authorize(opts, await getSession(req));
       take(opts.rate, session?.userId ?? prefix);
       const raw = (await nextCtx?.params) ?? {};
       const params = Object.fromEntries(Object.entries(raw).map(([k, v]) => [k, Array.isArray(v) ? v.join('/') : v]));
       const ctx = { session, params, ip, ipPrefix: prefix } as RouteCtx<A>;
       const out = await handler(req, ctx);
-      res = out instanceof Response ? out : out === undefined ? new Response(null, { status: 204 }) : Response.json(out);
+      res =
+        out instanceof Response
+          ? new Response(out.body, out)
+          : out === undefined
+            ? new Response(null, { status: 204 })
+            : Response.json(out);
     } catch (err) {
       res = toErrorResponse(err);
     }

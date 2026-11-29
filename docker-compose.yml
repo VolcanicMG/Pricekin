@@ -3,13 +3,18 @@ name: pricekin
 
 services:
   db:
-    image: pgvector/pgvector:pg17@sha256:b513c48566e4777cd3370451400000c78eda6a08131d68f4c31d4a76f27bd8fd
+    image: postgres:17@sha256:97fb53376be3e4fb1a8a61421daa69dcc3bf2fa39bda3259f5245f9a455af1a9
     environment:
       POSTGRES_DB: pricekin
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}  # set in .env; empty refuses to start
+      PRICEKIN_MIGRATE_DB_PASSWORD: ${PRICEKIN_MIGRATE_DB_PASSWORD:-}
+      PRICEKIN_APP_DB_PASSWORD: ${PRICEKIN_APP_DB_PASSWORD:-}
     volumes:
       - pgdata:/var/lib/postgresql/data
+      # First boot only: db/bootstrap.sql + role passwords. Then `npm run migrate` as pricekin_migrate.
+      - ./db/bootstrap.sql:/pricekin/bootstrap.sql:ro
+      - ./db/init-roles.sh:/docker-entrypoint-initdb.d/10_pricekin_roles.sh:ro
     # Ops: no host port. Dev-only override:
     # ports: ["127.0.0.1:5432:5432"]
     healthcheck:
@@ -21,7 +26,7 @@ services:
 
   # vitest only: throwaway, in-memory.
   db-test:
-    image: pgvector/pgvector:pg17@sha256:b513c48566e4777cd3370451400000c78eda6a08131d68f4c31d4a76f27bd8fd
+    image: postgres:17@sha256:97fb53376be3e4fb1a8a61421daa69dcc3bf2fa39bda3259f5245f9a455af1a9
     environment:
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: test

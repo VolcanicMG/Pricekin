@@ -1,35 +1,5 @@
--- 001_init: full v1 schema (contract docs/teamup/pricekin.md, "Schema").
--- Bootstrap migration: the first run must connect as a superuser (extensions, roles,
--- grants). Tables are created as pricekin_migrate so later migrations can run as it.
-
-create extension if not exists vector;
-create extension if not exists citext;
-create extension if not exists pg_trgm;
-
-do $$
-begin
-  if not exists (select 1 from pg_roles where rolname = 'pricekin_migrate') then
-    create role pricekin_migrate login;
-  end if;
-  if not exists (select 1 from pg_roles where rolname = 'pricekin_app') then
-    create role pricekin_app login;
-  end if;
-end
-$$;
-
-revoke create on schema public from public;
-grant usage, create on schema public to pricekin_migrate;
-grant usage on schema public to pricekin_app;
-
--- App role: DML only, never DDL or TRUNCATE.
-alter default privileges for role pricekin_migrate in schema public
-  grant select, insert, update, delete on tables to pricekin_app;
-alter default privileges for role pricekin_migrate in schema public
-  grant usage, select on sequences to pricekin_app;
-alter default privileges for role pricekin_migrate in schema public
-  grant execute on functions to pricekin_app;
-
-set local role pricekin_migrate;
+-- 001_init: full v1 schema (contract docs/teamup/pricekin.md, "Schema" + v0.3 amendments).
+-- Runs as pricekin_migrate after db/bootstrap.sql (extensions citext + pg_trgm, roles, default privileges).
 
 -- ───────────── platform ─────────────
 
@@ -37,21 +7,24 @@ create table users (
   id                  uuid primary key default gen_random_uuid(),
   email               citext not null unique check (char_length(email) <= 254),
   display_name        text not null check (char_length(display_name) between 1 and 80),
-  password_hash       text not null,
+  password_hash       text,  -- null once deleted (v0.3: anonymize, never hard delete)
   role                text not null default 'member' check (role in ('admin', 'member')),
-  status              text not null default 'pending' check (status in ('active', 'pending', 'suspended')),
+  status              text not null default 'pending' check (status in ('active', 'pending', 'suspended', 'deleted')),
   tz                  text not null default 'UTC',
   totp_secret_enc     bytea,
   totp_enabled        boolean not null default false,
   totp_last_step      bigint,
   recovery_codes_hash bytea[],
   created_at          timestamptz not null default now(),
-  password_changed_at timestamptz not null default now()
+  password_changed_at timestamptz not null default now(),
+  invited_via         bytea,  -- invites.token_hash (FK added after invites exists)
+  check (status = 'deleted' or password_hash is not null)
 );
 create index users_status_idx on users (status, created_at);
 
 create table sessions (
   token_hash   bytea primary key check (octet_length(token_hash) = 32),
+  id           uuid not null default gen_random_uuid() unique,  -- public handle (MySession.id)
   user_id      uuid not null references users on delete cascade,
   created_at   timestamptz not null default clock_timestamp(),
   last_seen_at timestamptz not null default clock_timestamp(),
@@ -143,19 +116,21 @@ create table products (
   gtin       text check (gtin ~ '^[0-9]{8,14}$'),
   model      text,
   unit_qty   numeric check (unit_qty > 0),
-  unit_kind  text,
+  unit_kind  text check (unit_kind in ('count', 'g', 'kg', 'ml', 'l', 'oz', 'floz', 'lb', 'gb', 'tb', 'in', 'ft', 'm')),
   image_id   uuid references product_images on delete set null,
-  embedding  vector(384),
-  created_at timestamptz not null default now()
+  created_at timestamptz not null default now(),
+  -- v0.4 search: full-text over title/brand/model/category (websearch_to_tsquery) + pg_trgm on title.
+  search     tsvector generated always as (to_tsvector('english',
+               coalesce(title, '') || ' ' || coalesce(brand, '') || ' ' || coalesce(model, '') || ' ' || coalesce(category, ''))) stored
 );
 create unique index products_gtin_uq on products (gtin) where gtin is not null;
 create index products_title_trgm_idx on products using gin (title gin_trgm_ops);
-create index products_embedding_idx on products using hnsw (embedding vector_cosine_ops);
+create index products_search_idx on products using gin (search);
 
 create table listings (
   id                uuid primary key default gen_random_uuid(),
   product_id        uuid not null references products on delete cascade,
-  retailer          text not null,
+  retailer          text not null check (retailer = lower(retailer)),  -- registrable domain (v0.3)
   url               text not null check (url ~ '^https?://'),
   external_id       text,
   had_affiliate_tag boolean not null default false,
@@ -196,9 +171,11 @@ create table watches (
   target_price_cents int check (target_price_cents >= 0),
   last_alert_at      timestamptz,
   last_alert_cents   int,
+  armed              boolean not null default true,  -- hysteresis: re-arms once price is back above target
   created_at         timestamptz not null default now(),
   primary key (user_id, product_id)
 );
+-- Implicit grabber watches are not stored here: wishlist derives them from grabs at alert time.
 create index watches_product_idx on watches (product_id);
 
 create table groups (
@@ -235,6 +212,9 @@ create table invites (
 create index invites_created_by_idx on invites (created_by);
 create index invites_group_idx on invites (group_id) where group_id is not null;
 
+alter table users add constraint users_invited_via_fk
+  foreign key (invited_via) references invites (token_hash) on delete set null;
+
 create table occasions (
   id         uuid primary key default gen_random_uuid(),
   owner_id   uuid not null references users on delete cascade,
@@ -258,11 +238,12 @@ create table items (
   priority     smallint not null default 0 check (priority between 0 and 5),
   occasion_id  uuid references occasions on delete set null,
   mode         text not null check (mode in ('solo', 'group')),
-  target_cents int check (target_cents >= 0 and mode = 'group'),
+  target_cents int check (target_cents is null or (target_cents >= 0 and mode = 'group')),
   status       text not null default 'active' check (status in ('active', 'past', 'removed')),
   created_at   timestamptz not null default now(),
   past_at      timestamptz,
-  check (status <> 'past' or past_at is not null)
+  check (status <> 'past' or past_at is not null),
+  unique (id, mode)  -- target of grabs (item_id, mode) FK
 );
 create index items_owner_idx on items (owner_id, created_at, id);
 create index items_occasion_idx on items (occasion_id) where status = 'active';
@@ -286,19 +267,23 @@ create table item_groups (
 );
 create index item_groups_group_idx on item_groups (group_id);
 
--- Solo items allow at most one grab per item. Not a constraint here: the app enforces it in the
--- grab transaction while holding the item row lock (SELECT ... FOR SHARE on items, A3).
+-- Solo items allow at most one grab, enforced by grabs_solo_one: a concurrent second solo grab
+-- gets a unique violation, which wishlist maps to 409 `conflict`. `mode` is copied from the item
+-- and pinned to it by the composite FK.
 create table grabs (
   id           uuid primary key default gen_random_uuid(),
-  item_id      uuid not null references items on delete restrict,
+  item_id      uuid not null,
+  mode         text not null,
   user_id      uuid not null references users on delete cascade,
   state        text not null default 'reserved' check (state in ('reserved', 'bought')),
   amount_cents int check (amount_cents >= 0),
   note         text not null default '' check (char_length(note) <= 2000),
   created_at   timestamptz not null default now(),
   updated_at   timestamptz not null default now(),
-  unique (item_id, user_id)
+  unique (item_id, user_id),
+  foreign key (item_id, mode) references items (id, mode) on delete restrict
 );
+create unique index grabs_solo_one on grabs (item_id) where mode = 'solo';
 create index grabs_user_idx on grabs (user_id, created_at);
 
 create table reveal_requests (

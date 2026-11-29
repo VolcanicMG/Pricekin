@@ -130,3 +130,4 @@ no-container-fallback: warn-approve
 #   default:   []  (gate off)
 #   false positive? waive one path: guard ignore secret:<path> --reason "..."
 # secret-paths: [".env", ".env.*", "secrets/", "*.pem", "*.key", "id_rsa"]
+allow: [@playwright/test]

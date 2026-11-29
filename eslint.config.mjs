@@ -6,6 +6,8 @@ const banned = [
   { selector: "ExpressionStatement[directive='use server']", message: "Server actions are banned (H1). Use route() handlers." },
   { selector: "JSXAttribute[name.name='dangerouslySetInnerHTML']", message: 'dangerouslySetInnerHTML is banned (S3/H10).' },
   { selector: "Property[key.name='dangerouslySetInnerHTML']", message: 'dangerouslySetInnerHTML is banned (S3/H10).' },
+  { selector: "Property[key.value='dangerouslySetInnerHTML']", message: 'dangerouslySetInnerHTML is banned (S3/H10).' },
+  { selector: "AssignmentExpression[left.property.name=/^(inner|outer)HTML$/]", message: 'innerHTML/outerHTML assignment is banned (S3/H10).' },
 ];
 
 // C2: APP_KEY* is read only inside src/lib/crypto.

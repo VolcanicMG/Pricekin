@@ -1,10 +1,14 @@
 // Cross-domain contracts (docs/teamup/pricekin.md). Frozen: changes go through the lead.
 // DTO timestamps are ISO-8601 strings (JSON); money is integer cents.
+import type { Dispatcher } from 'undici';
 
 // ───────────── core ─────────────
 
-/** Resolved session (H4). `totpPending` sessions may only reach TOTP-enrollment routes. */
-export type Session = { userId: string; role: 'admin' | 'member'; totpPending: boolean; stepUpAt: Date | null };
+/**
+ * Resolved session (H4). `totpPending` sessions may only reach TOTP-enrollment routes;
+ * admins without `totpEnabled` get 403 `totp_required` on admin routes (v0.3).
+ */
+export type Session = { userId: string; role: 'admin' | 'member'; totpPending: boolean; totpEnabled: boolean; stepUpAt: Date | null };
 
 /** Every error code the API can return (H9). Body shape: `{ error: { code, message } }`. */
 export type ErrorCode =
@@ -16,24 +20,29 @@ export type ErrorCode =
 export type ApiError = { error: { code: ErrorCode; message: string } };
 
 export type Role = 'admin' | 'member';
-export type UserStatus = 'active' | 'pending' | 'suspended';
+/** `deleted` = anonymized account (v0.3); never logs in again. */
+export type UserStatus = 'active' | 'pending' | 'suspended' | 'deleted';
 
 // ───────────── route envelope (H1/H2) ─────────────
 
 /** H2 rate tiers. */
 export type RateTier = 'auth' | 'read' | 'write' | 'expensive';
+/** `route()`'s cheap per-IP-prefix bucket, taken before the session lookup. */
+export type PreTier = 'ip';
 
 /**
- * H1 auth levels. `'none'` is for routes with no session by design: health, setup status,
- * and the pre-session auth routes (signup/login/recovery/invite redeem).
+ * H1 auth levels (v0.3). `'none'` only for health, setup status, `/api/auth/{signup,login,recovery}`
+ * and `/api/invites/redeem`. Admin routes 404 for non-admins.
  */
 export type AuthLevel = 'user' | 'admin' | 'setup' | 'none';
 
-/** H1 route options. `allowTotpPending` marks the TOTP-enrollment routes a `totpPending` session may reach. */
+/**
+ * H1 route options. CSRF (H5) is always enforced on non-GET/HEAD/OPTIONS, so there is no flag.
+ * `allowTotpPending` marks the TOTP-enrollment routes a `totpPending` (or not-yet-enrolled admin) session may reach.
+ */
 export type RouteOpts<A extends AuthLevel = AuthLevel> = {
   auth: A;
   rate: RateTier;
-  csrf: boolean;
   stepUp?: boolean;
   allowTotpPending?: boolean;
 };
@@ -53,7 +62,7 @@ export type RouteHandler<A extends AuthLevel = AuthLevel> = (req: Request, ctx: 
 
 // ───────────── platform ─────────────
 
-/** Names in `app_secrets` (C1–C6). `ai_key`'s AAD also binds provider + base-URL origin (C1). */
+/** Names in `app_secrets` (C1-C6). `ai_key`'s AAD is `ai_key|<provider>` (v0.4). */
 export type SecretName = 'bestbuy_api_key' | 'ebay_client_id' | 'ebay_client_secret' | 'ai_key' | 'vapid_private_key';
 
 /**
@@ -121,18 +130,14 @@ export type AuditRow = {
 /** C4: the only thing a secret read ever returns. */
 export type SecretStatus = { name: SecretName; configured: boolean; source: 'db' | 'env' | null; updatedAt: string | null };
 
-export type AiProvider = 'anthropic' | 'openai-compatible';
+/** v0.4: cloud providers only, fixed base URLs (api.anthropic.com, api.openai.com). */
+export type AiProvider = 'anthropic' | 'openai';
 
-/** GET/PUT /api/admin/ai. Model is admin-set (no hardcoded ID); `baseUrl` only for openai-compatible. */
-export type AiConfig = {
-  enabled: boolean;
-  provider: AiProvider;
-  baseUrl: string | null;
-  model: string;
-  userDailyCap: number;
-  globalDailyCap: number;
-  key: SecretStatus;
-};
+/**
+ * GET/PUT /api/admin/ai, stored in `app_settings.ai`. `provider: null` = AI off. `model` is picked
+ * from the provider's own `GET /v1/models` list (no hardcoded ID). Key status comes from SecretStatus.
+ */
+export type AiConfig = { provider: AiProvider | null; model: string | null; dailyPerUser: number; dailyGlobal: number };
 
 export type InviteKind = 'account' | 'group';
 
@@ -191,7 +196,41 @@ export type PriceChange = {
   observedAt: Date;
 };
 
+/** GET /api/products/:id. */
+export type ProductPage = {
+  id: string;
+  title: string;
+  brand: string | null;
+  category: string | null;
+  gtin: string | null;
+  model: string | null;
+  unitQty: number | null;
+  unitKind: string | null;
+  imageId: string | null;
+  listings: { id: string; retailer: string; url: string; status: 'ok' | 'blocked' | 'gone' | 'error'; hadAffiliateTag: boolean; currentCents: number | null; inStock: boolean | null; lastCheckedAt: string | null }[];
+  deal: DealStats;
+};
+
+/** GET /api/products/:id/history?days=. */
+export type PriceHistory = { points: { listingId: string; at: string; cents: number }[] };
+
+/** GET /api/listings?mine: listings the viewer tracks. */
+export type MyListingRow = {
+  listingId: string;
+  productId: string;
+  title: string;
+  retailer: string;
+  url: string;
+  status: 'ok' | 'blocked' | 'gone' | 'error';
+  currentCents: number | null;
+  trackedAt: string;
+  lastCheckedAt: string | null;
+};
+
 // ───────────── wishlist ─────────────
+
+/** GET /api/watches row. Explicit watches only; implicit grabber watches are never shown (price alerts). */
+export type Watch = { productId: string; title: string; imageId: string | null; targetPriceCents: number | null; armed: boolean; createdAt: string };
 
 export type ItemMode = 'solo' | 'group';
 export type ItemStatus = 'active' | 'past' | 'removed';
@@ -204,6 +243,8 @@ export type FundedState = 'open' | 'funded' | 'bought';
 export type Group = { id: string; name: string; myRole: Role; memberCount: number; createdAt: string };
 /** Group member list entry; always visible to members with join date (access model). */
 export type Member = { userId: string; displayName: string; role: Role; joinedAt: string };
+/** GET /api/groups/:id. */
+export type GroupDetail = Group & { members: Member[] };
 export type Occasion = { id: string; name: string; onDate: string; recurs: 'yearly' | null; createdAt: string };
 
 /** Fields of an item everyone allowed to see it gets. */
@@ -232,8 +273,11 @@ export type OwnerItem = ItemFields & { groupIds: string[]; cleanedAffiliateTag?:
 /** The viewer's own grab on an item (view matrix row "grabber / contributor"). */
 export type OwnGrab = { id: string; state: GrabState; amountCents: number | null; note: string; createdAt: string; updatedAt: string };
 
-/** A named contributor on a group item, shown only to fellow contributors (A5, view matrix). */
-export type Contributor = { displayName: string; state: GrabState; amountCents: number | null; note: string; isMe: boolean };
+/**
+ * A contributor on a group item, shown only to fellow contributors (A5, view matrix).
+ * `displayName` is null when this contributor shares no group with the viewer (named only to people who already share one).
+ */
+export type Contributor = { displayName: string | null; state: GrabState; amountCents: number | null; note: string; isMe: boolean };
 
 type MemberItemBase = Omit<ItemFields, 'mode' | 'targetCents'> & {
   owner: UserRef;
@@ -269,6 +313,13 @@ export type RevealRequestForGrabber = {
   myAnswer: 'accepted' | 'declined' | 'withdrawn' | null;
 };
 
+/**
+ * Owner's view of a reveal request: A2's only exception to A1. Lists the display-name snapshots
+ * of grabbers who answered `accepted` and nothing else. Declines, withdrawals, non-answers and
+ * the grabber count never show, so the shape is identical for 0, 1 or N grabbers.
+ */
+export type OwnerRevealView = { requestId: string; createdAt: string; accepted: { displayName: string }[] };
+
 /** Payload per notification kind. Owner-bound kinds never carry grab info (A7). */
 export type NotificationPayloads = {
   price_drop: { productId: string; title: string; listingId: string; retailer: string; cents: number; previousCents: number | null; targetCents: number | null };
@@ -294,18 +345,30 @@ export type Notification = {
   [K in NotificationKind]: { id: string; kind: K; payload: NotificationPayloads[K]; createdAt: string; readAt: string | null };
 }[NotificationKind];
 
+/** GET /api/setup/status. */
+export type SetupStatus = { needsSetup: boolean };
+/** GET /api/notifications/vapid-key. */
+export type VapidKey = { publicKey: string };
+
 // ───────────── worker ─────────────
 
-/** A job handler; validates its own `payload` (jobs rows are data). */
-export type JobHandler = (payload: unknown) => Promise<void>;
+/** A job handler; validates its own `payload` (jobs rows are data). `signal` aborts on worker SIGTERM. */
+export type JobHandler = (payload: unknown, signal: AbortSignal) => Promise<void>;
 /** What each `src/lib/<domain>/jobs.ts` exports as `jobs`, keyed by `jobs.kind`. */
 export type JobHandlers = Record<string, JobHandler>;
 
 // ───────────── frozen cross-domain signatures ─────────────
 
 export type GetSession = (req: Request) => Promise<Session | null>;
-export type RequireSession = () => Promise<Session>;
-export type SafeFetch = (url: string, opts?: { method?: 'GET' | 'HEAD'; headers?: Record<string, string>; maxBytes?: number; signal?: AbortSignal }) => Promise<Response>;
+/** Pages: `totpPending` → /setup/totp unless allowed; admin pages 404 non-admins and send un-enrolled admins to /account/totp. */
+export type RequireSession = (opts?: { admin?: boolean; allowTotpPending?: boolean }) => Promise<Session>;
+/** S1. `headers` never carry cookies/auth (platform enforces). */
+export type SafeFetch = (
+  url: string,
+  opts?: { method?: 'GET' | 'HEAD' | 'POST'; body?: Uint8Array | string; headers?: Record<string, string>; maxBytes?: number; signal?: AbortSignal },
+) => Promise<Response>;
+/** S1's vetted-address undici dispatcher, for clients that need one directly (web-push delivery, N1). */
+export type GetVettedDispatcher = () => Dispatcher;
 export type SafeHref = (url: string) => string | null;
 export type GetSecret = (name: SecretName) => Promise<string | null>;
 export type RewriteQuery = (q: string, userId: string) => Promise<ParsedQuery | null>;
@@ -313,7 +376,6 @@ export type Audit = (e: AuditEvent) => Promise<void>;
 export type TrackUrl = (url: string, userId: string) => Promise<{ productId: string; listingId: string }>;
 export type GetDealStats = (productId: string) => Promise<DealStats>;
 export type Search = (q: SearchQuery, userId: string) => Promise<SearchResult>;
-export type EmbedText = (text: string) => Promise<number[]>;
 export type OnPriceChange = (e: PriceChange) => Promise<void>;
 export type RunOccasionLifecycle = (now: Date) => Promise<void>;
 

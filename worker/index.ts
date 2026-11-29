@@ -17,8 +17,12 @@ for (const sig of ['SIGTERM', 'SIGINT'] as const) {
   });
 }
 
-/** Claims one due job (or one whose lock went stale), marking it locked. */
-async function claim(): Promise<Job | null> {
+/**
+ * Claims one due job (or one whose lock went stale), marking it locked. A job already at
+ * MAX_ATTEMPTS (its runner died mid-job) is parked as dead instead of run again.
+ * @returns The job to run, `'parked'` if one was parked, or null when the queue is idle.
+ */
+async function claim(): Promise<Job | 'parked' | null> {
   return tx(async (c) => {
     const { rows } = await c.query<Job>(
       `select id, kind, payload, attempts from jobs
@@ -29,8 +33,17 @@ async function claim(): Promise<Job | null> {
       [STALE_LOCK],
     );
     const job = rows[0];
-    if (job) await c.query('update jobs set locked_at = now(), attempts = attempts + 1 where id = $1', [job.id]);
-    return job ?? null;
+    if (!job) return null;
+    if (job.attempts >= MAX_ATTEMPTS) {
+      await c.query(
+        `update jobs set locked_at = null, run_at = 'infinity',
+                last_error = coalesce(last_error, 'max attempts reached (stale lock)') where id = $1`,
+        [job.id],
+      );
+      return 'parked';
+    }
+    await c.query('update jobs set locked_at = now(), attempts = attempts + 1 where id = $1', [job.id]);
+    return job;
   });
 }
 
@@ -39,7 +52,7 @@ async function runOne(job: Job): Promise<void> {
   const handler = registry[job.kind];
   try {
     if (!handler) throw new Error(`no handler for job kind "${job.kind}"`);
-    await handler(job.payload);
+    await handler(job.payload, ac.signal);
     await pool.query('delete from jobs where id = $1', [job.id]);
   } catch (err) {
     const attempts = job.attempts + 1;
@@ -61,6 +74,7 @@ while (!stopping) {
     console.error('claim failed', err);
     return null;
   });
+  if (job === 'parked') continue;
   if (job) await runOne(job);
   else await sleep(IDLE_MS, undefined, { signal: ac.signal }).catch(() => {});
 }
