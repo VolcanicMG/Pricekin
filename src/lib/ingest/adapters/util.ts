@@ -16,19 +16,22 @@ export function parseJson(text: string): unknown {
   }
 }
 
-/** "19.99", "$1,299.00", 19.99, "1.299,00" -> integer cents; null if not a sane non-negative price. */
+/** "19.99", "$1,299.00", 19.99, "1.299,00" -> integer cents; null if not a sane positive price (no negatives, no 0). */
 export function toCents(v: unknown): number | null {
   let s: string;
   if (typeof v === 'number') s = String(v);
-  else if (typeof v === 'string') s = v.replace(/[^\d.,]/g, '');
-  else return null;
+  else if (typeof v === 'string') {
+    if (v.includes('-')) return null;
+    s = v.replace(/[^\d.,]/g, '');
+  } else return null;
   if (!s) return null;
   const lastComma = s.lastIndexOf(',');
   const lastDot = s.lastIndexOf('.');
   if (lastComma > lastDot) s = /,\d{1,2}$/.test(s) ? s.replace(/\./g, '').replace(',', '.') : s.replace(/,/g, '');
   else s = s.replace(/,/g, '');
   const n = Number(s);
-  if (!Number.isFinite(n) || n < 0 || n > 20_000_000) return null;
+  // 0 means "unavailable" on many sites: not a price
+  if (!Number.isFinite(n) || n <= 0 || n > 20_000_000) return null;
   return Math.round(n * 100);
 }
 

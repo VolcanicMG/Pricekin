@@ -11,14 +11,15 @@ export async function pickAdapter(u: URL): Promise<Adapter> {
 
 /**
  * Extracts via the picked adapter; a Shopify guess that fails (not blocked) falls back to JSON-LD.
+ * @param currency Instance currency (`app_settings.currency`); offers in another currency are rejected.
  * @throws BlockedError, GoneError or Error from the adapter.
  */
-export async function extract(u: URL, f: PoliteFetch, signal: AbortSignal): Promise<Extracted> {
+export async function extract(u: URL, f: PoliteFetch, signal: AbortSignal, currency = 'USD'): Promise<Extracted> {
   const a = await pickAdapter(u);
   try {
-    return await a.extract(u, f, signal);
+    return await a.extract(u, f, signal, currency);
   } catch (err) {
     if (a.name !== 'shopify' || err instanceof BlockedError || signal.aborted) throw err;
-    return jsonld.extract(u, f, signal);
+    return jsonld.extract(u, f, signal, currency);
   }
 }

@@ -11,7 +11,7 @@ export const shopify: Adapter = {
   name: 'shopify',
   enabled: async () => true,
   matches: (u) => HANDLE.test(u.pathname),
-  async extract(u, f, signal) {
+  async extract(u, f, signal, currency) {
     const handle = HANDLE.exec(u.pathname)![1]!.replace(/\.json$/i, '');
     const json = new URL(`${u.origin}/products/${handle}.json`);
     const data = parseJson(await readText(await f(json.href, { signal }), 1024 * 1024));
@@ -20,6 +20,9 @@ export const shopify: Adapter = {
     if (!p || !variants.length) throw new Error('not a Shopify product');
     const want = u.searchParams.get('variant');
     const v = variants.find((x) => String(x.id) === want) ?? variants[0]!;
+    // currency is usually absent from the .json; reject only when it is present and different
+    const cur = [v.currency, v.price_currency, p.currency].find((c) => typeof c === 'string');
+    if (typeof cur === 'string' && cur.trim().toUpperCase() !== currency) throw new Error('Shopify product has no usable price in the instance currency');
     const price = toCents(v.price);
     const title = cleanText(p.title, 300);
     if (price === null || !title) throw new Error('Shopify product missing title/price');

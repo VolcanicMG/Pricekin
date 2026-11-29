@@ -62,12 +62,15 @@ function nodes(html: string): J[] {
 const IN_STOCK = /(InStock|LimitedAvailability|OnlineOnly|InStoreOnly)$/;
 
 /** Picks the lowest-priced offer of a Product node. */
-function bestOffer(p: J): { price: number; list: number | null; inStock: boolean } | null {
+function bestOffer(p: J, currency: string): { price: number; list: number | null; inStock: boolean } | null {
   const offers: J[] = [];
   for (const o of arr(p.offers)) if (isObj(o)) offers.push(o, ...arr(o.offers).filter(isObj));
   let best: { price: number; list: number | null; inStock: boolean } | null = null;
   for (const o of offers) {
     const spec = arr(o.priceSpecification).filter(isObj);
+    // missing currency is accepted (most pages omit it); a different one is not a price we can store
+    const cur = [o.priceCurrency, ...spec.map((x) => x.priceCurrency)].find((c) => typeof c === 'string');
+    if (typeof cur === 'string' && cur.trim().toUpperCase() !== currency) continue;
     const price = toCents(o.price ?? o.lowPrice ?? spec.find((s) => !/list|strike/i.test(String(s.priceType ?? '')))?.price);
     if (price === null) continue;
     const listSpec = toCents(spec.find((s) => /list|strike/i.test(String(s.priceType ?? '')))?.price);
@@ -83,11 +86,11 @@ export const jsonld: Adapter = {
   name: 'jsonld',
   enabled: async () => true,
   matches: () => true,
-  async extract(u, f, signal) {
+  async extract(u, f, signal, currency) {
     const html = await readText(await f(u.href, { signal }));
     const p = nodes(html).find((n) => typeOf(n).includes('Product'));
     if (!p) throw new Error('no schema.org Product found');
-    const offer = bestOffer(p);
+    const offer = bestOffer(p, currency);
     const title = cleanText(p.name, 300);
     if (!offer || !title) throw new Error('Product has no usable name/price');
     const brand = isObj(p.brand) ? p.brand.name : p.brand;

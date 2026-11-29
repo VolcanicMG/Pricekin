@@ -4,6 +4,7 @@ import type { SafeFetch } from '@/lib/types';
 import { BlockedError, GoneError } from '../errors';
 import { createPoliteFetch } from '../politeFetch';
 import { extract, pickAdapter } from './index';
+import { toCents } from './util';
 
 const fx = (n: string) => readFileSync(new URL(`./fixtures/${n}`, import.meta.url), 'utf8');
 const sig = () => new AbortController().signal;
@@ -70,5 +71,44 @@ describe('shopify', () => {
     const u = new URL('https://shop.example.com/products/trail-runner-2');
     const { f } = net({ [u.href]: { body: fx('product-jsonld.html') } });
     expect((await extract(u, f, sig())).title).toBe('Acme Trail Runner 2');
+  });
+});
+
+describe('R-4: foreign-currency prices are never stored as instance cents', () => {
+  const page = (offer: string) =>
+    `<script type="application/ld+json">{"@type":"Product","name":"Thing","offers":${offer}}</script>`;
+  const run = async (html: string, currency = 'USD') => {
+    const u = new URL('https://shop.example.com/p/thing');
+    return extract(u, net({ [u.href]: { body: html } }).f, sig(), currency);
+  };
+
+  it('R-4: rejects a JPY offer on a USD instance', async () => {
+    await expect(run(page('{"@type":"Offer","price":"15000","priceCurrency":"JPY"}'))).rejects.toThrow(/no usable/);
+    await expect(run(page('{"@type":"Offer","priceSpecification":{"price":"15000","priceCurrency":"JPY"}}'))).rejects.toThrow(/no usable/);
+  });
+  it('R-4: accepts matching (case-insensitive) or missing currency, picks the matching offer of several', async () => {
+    expect((await run(page('{"@type":"Offer","price":"19.99","priceCurrency":"usd"}'))).priceCents).toBe(1999);
+    expect((await run(page('{"@type":"Offer","price":"19.99"}'))).priceCents).toBe(1999);
+    expect((await run(page('[{"@type":"Offer","price":"100","priceCurrency":"JPY"},{"@type":"Offer","price":"20.00","priceCurrency":"USD"}]'))).priceCents).toBe(2000);
+    expect((await run(page('{"@type":"Offer","price":"15000","priceCurrency":"JPY"}'), 'JPY')).priceCents).toBe(1500000);
+  });
+  it('R-4: shopify rejects an exposed foreign currency', async () => {
+    const u = new URL('https://store.example.com/products/cold-brew-kit');
+    const body = JSON.stringify({ product: { id: 1, title: 'x', variants: [{ id: 2, price: '24.00', currency: 'EUR' }] } });
+    const f = net({ 'https://store.example.com/products/cold-brew-kit.json': { body }, [u.href]: { body: '<html></html>' } }).f;
+    await expect(extract(u, f, sig(), 'USD')).rejects.toThrow();
+  });
+});
+
+describe('R-7: non-positive prices are not prices', () => {
+  it('R-7: toCents rejects negatives and zero', () => {
+    expect(toCents('-5')).toBeNull();
+    expect(toCents('$-5.00')).toBeNull();
+    expect(toCents(-5)).toBeNull();
+    expect(toCents('0')).toBeNull();
+    expect(toCents('0.00')).toBeNull();
+    expect(toCents(0)).toBeNull();
+    expect(toCents('19.99')).toBe(1999);
+    expect(toCents('$1,299.00')).toBe(129900);
   });
 });

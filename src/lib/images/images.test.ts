@@ -69,6 +69,18 @@ describe('I4-1: AVIF dimension decoys', () => {
   });
 });
 
+describe('I4-2: AVIF max width/height are taken separately', () => {
+  it('I4-2: tall decoy plus wide decoy cannot hide a >4096 side behind a small area', () => {
+    const a = avif(5000, 10);
+    const bb = avif(10, 5000);
+    const b = new Uint8Array(a.length + bb.length);
+    b.set(a);
+    b.set(bb, a.length);
+    expect(sniff(b)).toMatchObject({ width: 5000, height: 5000 });
+    expect(acceptImage(b)).toBeNull();
+  });
+});
+
 describe('acceptImage caps', () => {
   it('rejects > 4096 px, zero dimension and > 2 MB', () => {
     expect(acceptImage(png(4096, 4096))).not.toBeNull();

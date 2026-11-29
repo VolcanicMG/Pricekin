@@ -1,6 +1,7 @@
 import { safeFetch } from '@/lib/net/safeFetch';
 import { extract } from './adapters';
 import type { Extracted } from './adapters/types';
+import { instanceCurrency } from './currency';
 import { createPoliteFetch } from './politeFetch';
 
 const polite = createPoliteFetch(safeFetch);
@@ -12,5 +13,5 @@ export const politeImageFetch = polite;
 export const ingestDeps: {
   extract: (url: URL, signal: AbortSignal) => Promise<Extracted>;
 } = {
-  extract: (url, signal) => extract(url, polite, signal),
+  extract: async (url, signal) => extract(url, polite, signal, await instanceCurrency()),
 };

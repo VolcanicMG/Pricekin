@@ -21,5 +21,5 @@ export type Adapter = {
   name: 'jsonld' | 'shopify';
   enabled(): Promise<boolean>;
   matches(u: URL): boolean;
-  extract(u: URL, f: PoliteFetch, signal: AbortSignal): Promise<Extracted>;
+  extract(u: URL, f: PoliteFetch, signal: AbortSignal, currency: string): Promise<Extracted>;
 };

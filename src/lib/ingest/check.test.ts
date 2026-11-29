@@ -125,6 +125,22 @@ describe('checkListing', () => {
     expect((await query<{ product_id: string }>('select product_id from items where id = $1', [item!.id]))[0]!.product_id).toBe(b.productId);
   });
 
+  it('R-5: a price change on a merge target also alerts every placeholder merged into it', async () => {
+    const gtin = `4${String(++n).padStart(12, '0')}`;
+    const [real] = await query<{ id: string }>("insert into products (title, gtin) values ('Real', $1) returning id", [gtin]);
+    const b = await listing();
+    await query(`insert into app_settings (key, value) values ('trusted_retailers', '["shop.test"]') on conflict (key) do update set value = excluded.value`);
+    const seen: PriceChange[] = [];
+    try {
+      ingestDeps.extract = async () => ex({ gtin, externalId: `R5-${n}` });
+      await checkListing(b.id, sig, { notify: async (e) => void seen.push(e) });
+    } finally {
+      await query("delete from app_settings where key = 'trusted_retailers'");
+    }
+    expect(seen.map((e) => e.productId).sort()).toEqual([real!.id, b.productId].sort());
+    expect(new Set(seen.map((e) => e.listingId)).size).toBe(1);
+  });
+
   it('C1-3: an attacker page claiming a popular GTIN gets its own product', async () => {
     const gtin = `7${String(++n).padStart(12, '0')}`;
     const [real] = await query<{ id: string }>("insert into products (title, gtin) values ('Popular', $1) returning id", [gtin]);

@@ -110,6 +110,14 @@ describe('C2-2: JSON-LD block scan is linear', () => {
 });
 
 describe('C2-4: credentials never leak', () => {
+  it('C2-4: redacts access_token / client_secret style params', () => {
+    const m = safeMessage(new Error('bad https://x.test/cb?access_token=AAA&client_secret=BBB&state=ok; refresh_token=CCC api-key=DDD'));
+    expect(m).not.toMatch(/AAA|BBB|CCC|DDD/);
+    const m2 = safeMessage(new Error('failed access_token=EEE client_secret=FFF password=GGG'));
+    expect(m2).not.toMatch(/EEE|FFF|GGG/);
+    expect(m2).toContain('failed');
+  });
+
   it('C2-4: safeMessage strips query strings and redacts credentials', () => {
     const m = safeMessage(new Error('HTTP 500 from https://api.example.com/v1/p.json?show=a&apiKey=SECRET and apikey=SECRET2 Bearer abc.def-1 token=xyz'));
     expect(m).not.toMatch(/SECRET|abc\.def|xyz|show=a/);

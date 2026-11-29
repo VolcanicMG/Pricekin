@@ -51,17 +51,19 @@ function avif(b: Uint8Array): ImageInfo | null {
   const brands = [ascii(b, 8, 4)];
   for (let i = 16; i + 4 <= end; i += 4) brands.push(ascii(b, i, 4));
   if (!brands.some((x) => x === 'avif' || x === 'avis')) return null;
-  // largest ispe (image spatial extents) anywhere in the buffer (<= 2 MB, linear): a decoy early can't hide a big one
-  let best: { w: number; h: number } | null = null;
+  // largest ispe (image spatial extents) anywhere in the buffer (<= 2 MB, linear); max width and max height separately, so a decoy can't hide a big one
+  let w = 0;
+  let h = 0;
+  let found = false;
   const lim = b.length - 15;
   for (let i = 0; i < lim; i++) {
     if (b[i] === 0x69 && b[i + 1] === 0x73 && b[i + 2] === 0x70 && b[i + 3] === 0x65) {
-      const w = u32be(b, i + 8);
-      const h = u32be(b, i + 12);
-      if (!best || w * h > best.w * best.h) best = { w, h };
+      found = true;
+      w = Math.max(w, u32be(b, i + 8));
+      h = Math.max(h, u32be(b, i + 12));
     }
   }
-  return best ? { contentType: 'image/avif', width: best.w, height: best.h } : null;
+  return found ? { contentType: 'image/avif', width: w, height: h } : null;
 }
 
 /**

@@ -70,10 +70,14 @@ export async function checkListing(listingId: string, signal: AbortSignal, deps:
     } satisfies PriceChange;
   });
   if (change) {
-    try {
-      await (deps.notify ?? notifyPriceChange)(change);
-    } catch (err) {
-      console.error(JSON.stringify({ msg: 'onPriceChange failed', listingId: l.id, error: safeMessage(err, 300) }));
+    // wishlist items/watches may still hold ids of placeholders merged into this product: alert them too
+    const merged = await query<{ id: string }>('select id from products where merged_into = $1', [change.productId]);
+    for (const e of [change, ...merged.map((m) => ({ ...change, productId: m.id }))]) {
+      try {
+        await (deps.notify ?? notifyPriceChange)(e);
+      } catch (err) {
+        console.error(JSON.stringify({ msg: 'onPriceChange failed', listingId: l.id, error: safeMessage(err, 300) }));
+      }
     }
   }
 }

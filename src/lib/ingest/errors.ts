@@ -22,7 +22,7 @@ export function safeMessage(err: unknown, max = 500): string {
   const raw = String((err as Error)?.message ?? err).slice(0, 4000);
   return raw
     .replace(/(https?:\/\/[^\s?"'<>]*)\?[^\s"'<>]*/gi, '$1')
-    .replace(/\b(api[_-]?key|apikey|token|secret|authorization|password|key)=[^\s&"'<>]+/gi, '$1=[redacted]')
+    .replace(/(^|[^a-z0-9])([a-z_-]*(?:token|secret|key)|password|authorization)=[^\s&"'<>]+/gi, '$1$2=[redacted]')
     .replace(/\bbearer\s+[\w.~+/=^#-]+/gi, 'bearer [redacted]')
     .slice(0, max);
 }
