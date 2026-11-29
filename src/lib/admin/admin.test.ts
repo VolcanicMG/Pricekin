@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs';
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { GET as auditGET } from '@/app/api/admin/audit/route';
 import { DELETE as inviteDELETE } from '@/app/api/admin/invites/[id]/route';
@@ -42,6 +43,16 @@ async function mkUser(o: { role?: 'admin' | 'member'; status?: string; totp?: bo
   );
   return u!.id;
 }
+/** A group 'G' whose owner is its admin member, plus a fresh group invite for it. */
+async function groupInvite() {
+  const owner = await mkUser();
+  const [g] = await query<{ id: string }>("insert into groups (name, created_by) values ('G', $1) returning id", [owner]);
+  await query("insert into group_members (group_id, user_id, role) values ($1, $2, 'admin')", [g!.id, owner]);
+  const { row } = await mintInvite({ kind: 'group', groupId: g!.id, createdBy: owner });
+  return { g: g!.id, row, owner };
+}
+// Wishlist's real joinGroup exists only once the branches are integrated.
+const WISHLIST = existsSync(new URL('../wishlist/groups.ts', import.meta.url));
 /** A session cookie; `stepUp` stamps a fresh step-up. */
 async function cookieFor(id: string, stepUp = true) {
   const s = await createSession(id);
@@ -122,18 +133,28 @@ describe('users', () => {
     const old = await mkUser({ status: 'pending' });
     await query("update users set created_at = now() - interval '8 days' where id = $1", [old]);
     expect((await call(userPATCH, a.cookie, { method: 'PATCH', params: { id: old }, body: { status: 'active' } })).status).toBe(409);
-    // TODO(v0.5 merge): joinGroup is a fail-closed shim, so a group-invite approval is refused and nothing changes.
-    const owner = await mkUser();
-    const [g] = await query<{ id: string }>("insert into groups (name, created_by) values ('G', $1) returning id", [owner]);
-    const { row } = await mintInvite({ kind: 'group', groupId: g!.id, createdBy: owner });
-    const gp = await mkUser({ status: 'pending', invitedVia: Buffer.from(row.id, 'hex') });
-    expect((await call(userPATCH, a.cookie, { method: 'PATCH', params: { id: gp }, body: { status: 'active' } })).status).toBe(400);
-    expect((await query<{ status: string }>('select status from users where id = $1', [gp]))[0]!.status).toBe('pending');
-    // N3: a revoked invite still approves the account but no longer grants the group (no joinGroup call).
+    // N3: a revoked group invite still approves the account but no longer grants the group (no joinGroup call).
+    const { g, row, owner } = await groupInvite();
     await query("update invites set revoked_at = now() where token_hash = decode($1, 'hex')", [row.id]);
+    const gp = await mkUser({ status: 'pending', invitedVia: Buffer.from(row.id, 'hex') });
     expect(await json(await call(userPATCH, a.cookie, { method: 'PATCH', params: { id: gp }, body: { status: 'active' } }))).toMatchObject({ status: 'active' });
+    expect(await query('select 1 from group_members where group_id = $1 and user_id = $2', [g, gp])).toHaveLength(0);
+    expect(await query("select 1 from notifications where user_id = $1 and kind = 'member_joined'", [owner])).toHaveLength(0);
     const [log] = await query<{ meta: Record<string, unknown> }>("select meta from audit_log where action = 'admin.user_approve' and target = $1", [gp]);
     expect(log!.meta).toEqual({ viaGroupInvite: true, joinedGroup: false });
+  });
+
+  // joinGroup is wishlist's: real on integration, a fail-closed shim on this branch.
+  it.skipIf(!WISHLIST)('group-invite approval joins the group via the real joinGroup (membership + member_joined)', async () => {
+    const a = await admin();
+    const { g, row, owner } = await groupInvite();
+    const gp = await mkUser({ status: 'pending', invitedVia: Buffer.from(row.id, 'hex') });
+    expect(await json(await call(userPATCH, a.cookie, { method: 'PATCH', params: { id: gp }, body: { status: 'active' } }))).toMatchObject({ status: 'active' });
+    expect(await query('select 1 from group_members where group_id = $1 and user_id = $2', [g, gp])).toHaveLength(1);
+    const [n] = await query<{ payload: Record<string, unknown> }>("select payload from notifications where user_id = $1 and kind = 'member_joined'", [owner]);
+    expect(n!.payload).toMatchObject({ groupId: g, groupName: 'G', member: { id: gp } });
+    const [log] = await query<{ meta: Record<string, unknown> }>("select meta from audit_log where action = 'admin.user_approve' and target = $1", [gp]);
+    expect(log!.meta).toEqual({ viaGroupInvite: true, joinedGroup: true });
   });
 
   it('suspend kills sessions and revokes the user invites in one tx with its audit row', async () => {

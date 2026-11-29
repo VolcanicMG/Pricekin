@@ -60,6 +60,8 @@ async function signIn(email: string, extra: Record<string, string> = {}) {
   expect(res.status).toBe(200);
   return cookieOf(res);
 }
+// Wishlist's real joinGroup exists only once the branches are integrated.
+const WISHLIST = existsSync(new URL('../wishlist/groups.ts', import.meta.url));
 const setMode = (m: string) => query("update app_settings set value = $1 where key = 'registration_mode'", [JSON.stringify(m)]);
 
 beforeAll(() => __setScryptCostForTests(10));
@@ -252,9 +254,19 @@ describe('signup + invites (Access model)', () => {
     expect(u!.status).toBe('pending');
     expect(u!.invited_via.toString('hex')).toBe(row.id);
     expect((await loginPOST(rq({ email, password: PW }))).status).toBe(401);
-    // TODO(v0.5 merge): joinGroup is a fail-closed shim until wishlist lands; the use must not be consumed.
-    const member = await signIn((await mkUser()).email);
-    expect(await code(await redeemPOST(rq({ token }, member)))).toBe('invalid_invite');
+  });
+
+  // joinGroup is wishlist's: real on integration, a fail-closed shim on this branch.
+  it.skipIf(!WISHLIST)('signed-in redeem of a group invite joins via the real joinGroup (membership + member_joined)', async () => {
+    const owner = await mkUser();
+    const [g] = await query<{ id: string }>("insert into groups (name, created_by) values ('Family', $1) returning id", [owner.id]);
+    await query("insert into group_members (group_id, user_id, role) values ($1, $2, 'admin')", [g!.id, owner.id]);
+    const { token, row } = await mintInvite({ kind: 'group', groupId: g!.id, createdBy: owner.id, maxUses: 3 });
+    const member = await mkUser();
+    expect(await (await redeemPOST(rq({ token }, await signIn(member.email)))).json()).toEqual({ kind: 'group', groupName: 'Family', needsAccount: false });
+    expect(await query('select 1 from group_members where group_id = $1 and user_id = $2', [g!.id, member.id])).toHaveLength(1);
+    const [n] = await query<{ payload: Record<string, unknown> }>("select payload from notifications where user_id = $1 and kind = 'member_joined'", [owner.id]);
+    expect(n!.payload).toMatchObject({ groupId: g!.id, groupName: 'Family', member: { id: member.id } });
     const [inv] = await query<{ uses: number }>('select uses from invites where token_hash = decode($1, $2)', [row.id, 'hex']);
     expect(inv!.uses).toBe(1);
   });
