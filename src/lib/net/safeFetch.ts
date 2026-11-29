@@ -1,7 +1,7 @@
 import 'server-only';
 import { lookup as dnsLookup, type LookupAddress } from 'node:dns';
 import { BlockList, isIP, type LookupFunction } from 'node:net';
-import { Agent, fetch as undiciFetch, type Dispatcher } from 'undici';
+import { Agent, buildConnector, fetch as undiciFetch, type Dispatcher } from 'undici';
 import type { GetVettedDispatcher, SafeFetch } from '@/lib/types';
 
 /**
@@ -30,9 +30,11 @@ const TIMEOUT_MS = 5_000;
 const MAX_TIMEOUT_MS = 10_000;
 const MAX_BYTES = 2 * 1024 * 1024;
 const NEVER_HEADERS = new Set(['cookie', 'proxy-authorization', 'host', 'user-agent']);
-const CRED_HEADERS = new Set(['authorization', 'x-api-key']);
-// S1b: the only hosts that may receive caller credentials (https, exact match).
-const CRED_HOSTS = new Set(['api.anthropic.com', 'api.openai.com']);
+const CRED_HEADERS = new Set(['authorization', 'x-api-key', 'crypto-key']);
+// S1b: the only hosts that may receive caller credentials (https, default port).
+const AI_HOSTS = new Set(['api.anthropic.com', 'api.openai.com']);
+const PUSH_HOSTS = new Set(['fcm.googleapis.com', 'updates.push.services.mozilla.com']);
+const PUSH_SUFFIXES = ['.push.apple.com', '.notify.windows.com'];
 const REDIRECTS = new Set([301, 302, 303, 307, 308]);
 const NULL_BODY = new Set([101, 103, 204, 205, 304]);
 
@@ -167,13 +169,41 @@ export async function readCapped(
 }
 
 /**
- * S1b: may caller `authorization`/`x-api-key` go to this hop? Only to an allowlisted host over https,
- * and only while still on the original origin (dropped on any cross-origin hop).
+ * N1 push-service allowlist: https on 443 to `fcm.googleapis.com`, `updates.push.services.mozilla.com`,
+ * `*.push.apple.com` or `*.notify.windows.com`. Wishlist validates subscription endpoints with it.
+ * @param url endpoint URL
+ */
+export function isPushHost(url: string | URL): boolean {
+  let u: URL;
+  try {
+    u = new URL(url);
+  } catch {
+    return false;
+  }
+  const h = u.hostname;
+  return u.protocol === 'https:' && u.port === '' && !u.username && !u.password &&
+    (PUSH_HOSTS.has(h) || PUSH_SUFFIXES.some((s) => h.endsWith(s) && h.length > s.length));
+}
+
+/**
+ * S1b: which caller credential headers may go to this hop. AI hosts get `authorization`/`x-api-key`;
+ * N1 push hosts get only `authorization: vapid …` and `crypto-key`; anything else, or any
+ * cross-origin hop, gets none.
  * @param hop the URL about to be requested
  * @param first the caller's original URL
+ * @param creds lower-cased credential headers the caller supplied
  */
-export function credentialsAllowed(hop: URL, first: URL): boolean {
-  return hop.protocol === 'https:' && hop.port === '' && CRED_HOSTS.has(hop.hostname) && hop.origin === first.origin;
+export function credentialsFor(hop: URL, first: URL, creds: Record<string, string>): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (hop.origin !== first.origin || hop.protocol !== 'https:' || hop.port !== '') return out;
+  if (AI_HOSTS.has(hop.hostname)) {
+    if (creds.authorization !== undefined) out.authorization = creds.authorization;
+    if (creds['x-api-key'] !== undefined) out['x-api-key'] = creds['x-api-key'];
+  } else if (isPushHost(hop)) {
+    if (creds.authorization !== undefined && /^vapid /i.test(creds.authorization)) out.authorization = creds.authorization;
+    if (creds['crypto-key'] !== undefined) out['crypto-key'] = creds['crypto-key'];
+  }
+  return out;
 }
 
 const safeUrl = (u: URL) => u.origin + u.pathname;
@@ -196,7 +226,7 @@ function build(dispatcher: Dispatcher, policy: Policy, defaultTimeoutMs: number)
       throw new SafeFetchError('bad_option', "credential headers require redirect:'error'");
     }
     const first = vetUrl(url, undefined, policy);
-    const headersFor = (u: URL) => (credentialsAllowed(u, first) ? { ...base, ...creds } : base);
+    const headersFor = (u: URL) => ({ ...base, ...credentialsFor(u, first, creds) });
 
     const ac = new AbortController();
     const signal = AbortSignal.any([ac.signal, AbortSignal.timeout(timeoutMs), ...(opts.signal ? [opts.signal] : [])]);
@@ -248,23 +278,39 @@ function build(dispatcher: Dispatcher, policy: Policy, defaultTimeoutMs: number)
   };
 }
 
-const agent = new Agent({ connect: { lookup: createLookup(isGlobalUnicast) } });
+/**
+ * The vetted connector: DNS names go through `createLookup`; IP literals (which `net.connect`
+ * never passes to a lookup) are vetted here, so the raw dispatcher is safe on its own.
+ */
+function vettedAgent(vet: (ip: string) => boolean, resolve?: Resolve): Agent {
+  const connect = buildConnector({ lookup: createLookup(vet, resolve) });
+  return new Agent({
+    connect: (opts, cb) => {
+      const host = opts.hostname.replace(/^\[(.*)\]$/, '$1');
+      if (isIP(host) && !vet(host)) return cb(new UnsafeTargetError('address', 'blocked address'), null);
+      connect(opts, cb);
+    },
+  });
+}
+
+const agent = vettedAgent(isGlobalUnicast);
 
 /**
  * The only outbound HTTP for user-influenced URLs and API calls (S1/S1b): vetted-address undici Agent,
  * http(s) on the scheme-default port, manual redirects (≤3, each re-vetted, never https→http) or
  * `redirect:'error'` (any 3xx rejects), one budget across all hops (`timeoutMs`, default 5 s, cap 10 s,
  * merged with `opts.signal`), fixed UA, no proxy env. Cookie/proxy-auth/host headers are always dropped;
- * `authorization`/`x-api-key` require `redirect:'error'` (else rejected) and are sent only to the fixed
- * AI hosts (`api.anthropic.com`, `api.openai.com`) over https (silently dropped for any other host). The returned Response is fully buffered: at most
+ * credential headers (`authorization`, `x-api-key`, `crypto-key`) require `redirect:'error'` (else
+ * rejected) and are sent only per `credentialsFor`: AI hosts, or VAPID auth to N1 push hosts (S1b/v0.8);
+ * silently dropped for any other host. Web push can therefore deliver through safeFetch directly. The returned Response is fully buffered: at most
  * `opts.maxBytes` (default 2 MB) of decoded body, `content-encoding`/`content-length` removed.
  * @throws UnsafeTargetError for a refused target; SafeFetchError for every other failure
  */
 export const safeFetch: SafeFetch = build(agent, REAL, TIMEOUT_MS);
 
 /**
- * The S1 vetted Agent itself, for clients that can't use safeFetch (web push). It vets DNS only:
- * callers must use fixed https URLs, `redirect: 'error'`, their own timeout and byte cap.
+ * The S1 vetted Agent itself (DNS answers and IP literals both vetted). Prefer safeFetch: raw callers
+ * must add their own scheme/port checks, `redirect: 'error'`, timeout and byte cap.
  */
 export const getVettedDispatcher: GetVettedDispatcher = () => agent;
 
@@ -274,5 +320,5 @@ export const getVettedDispatcher: GetVettedDispatcher = () => agent;
  */
 export function _createSafeFetch(policy: Policy, timeoutMs = TIMEOUT_MS): SafeFetch {
   if (process.env.VITEST !== 'true' || process.env.NODE_ENV === 'production') throw new Error('_createSafeFetch is test-only');
-  return build(new Agent({ connect: { lookup: createLookup(policy.vet, policy.resolve) } }), policy, timeoutMs);
+  return build(vettedAgent(policy.vet, policy.resolve), policy, timeoutMs);
 }

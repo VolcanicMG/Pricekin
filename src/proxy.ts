@@ -41,6 +41,7 @@ export function proxy(req: NextRequest) {
   return res;
 }
 
+// Exact skips only: `/_next/staticX`, `/faviconXico` etc. still get headers (nginx covers the skipped ones).
 export const config = {
-  matcher: [{ source: '/((?!_next/static|_next/image|favicon.ico).*)' }],
+  matcher: [{ source: '/((?!_next/static/|_next/image$|favicon\\.ico$).*)' }],
 };

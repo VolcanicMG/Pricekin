@@ -4,6 +4,11 @@
 # APP_HOST = APP_ORIGIN's hostname, no scheme/port (e.g. prices.example.com).
 # TLS terminates HERE (certs in /etc/nginx/certs, ACME webroot /var/www/acme); see deploy/README.md.
 worker_processes auto;
+# njs: pattern-reject of Next-internal header names (H7), see deploy/nginx.js.
+load_module modules/ngx_http_js_module.so;
+# The error log is never query-free (it records the full request line and Referer), so it stays
+# at crit: no per-request lines, ever.
+error_log /dev/stderr crit;
 
 events {
   worker_connections 1024;
@@ -67,12 +72,16 @@ http {
   limit_conn_zone $ip_prefix zone=connip:10m;
   limit_req_status 429;
   limit_conn_status 429;
+  # Rejections would log the request line (query included) at error level.
+  limit_req_log_level info;
+  limit_conn_log_level info;
 
-  # The Next middleware-bypass vector (CVE-2025-29927): refuse outright.
-  map $http_x_middleware_subrequest $bad_next_header {
-    ""      0;
-    default 1;
-  }
+  # Any inbound x-middleware-*, x-nextjs-* or x-invoke-* name → 400 (nginx can't match header-name
+  # prefixes itself). Covers x-middleware-subrequest (CVE-2025-29927) and x-middleware-request-<name>
+  # / x-middleware-override-headers (request-header override).
+  js_path /etc/nginx/njs/;
+  js_import pricekin from pricekin.js;
+  js_set $bad_next_internal pricekin.badNextInternal;
 
   limit_req zone=perip burst=50 nodelay;
   limit_conn connip 20;
@@ -87,6 +96,8 @@ http {
     listen 443 ssl default_server;
     server_name _;
     ssl_reject_handshake on;
+    # SNI matched APP_HOST but Host didn't: drop rather than nginx's 404/421.
+    return 444;
   }
 
   # :80 only answers ACME http-01 challenges; everything else goes to https.
@@ -108,7 +119,7 @@ http {
     http2 on;
     server_name ${APP_HOST};
 
-    if ($bad_next_header) {
+    if ($bad_next_internal) {
       return 400;
     }
 
@@ -126,7 +137,8 @@ http {
     proxy_set_header X-Forwarded-Proto "";
     proxy_set_header X-Forwarded-Port "";
     proxy_set_header Forwarded "";
-    # Next-internal headers (nginx can't wildcard-strip; these are the known names).
+    # Defence in depth behind the njs 400: blank every known exact name (qa's H7 test diffs these
+    # against node_modules/next/dist, so a Next upgrade adding one fails CI).
     proxy_set_header X-Middleware-Subrequest "";
     proxy_set_header X-Middleware-Invoke "";
     proxy_set_header X-Middleware-Next "";
@@ -135,6 +147,9 @@ http {
     proxy_set_header X-Middleware-Override-Headers "";
     proxy_set_header X-Middleware-Set-Cookie "";
     proxy_set_header X-Middleware-Skip "";
+    proxy_set_header X-Middleware-Cache "";
+    proxy_set_header X-Middleware-Redirect "";
+    proxy_set_header X-Middleware-Refresh "";
     proxy_set_header X-Nextjs-Data "";
     proxy_set_header X-Nextjs-Matched-Path "";
     proxy_set_header X-Nextjs-Rewrite "";
@@ -142,6 +157,13 @@ http {
     proxy_set_header X-Nextjs-Cache "";
     proxy_set_header X-Nextjs-Prerender "";
     proxy_set_header X-Nextjs-Stale-Time "";
+    proxy_set_header X-Nextjs-Action-Not-Found "";
+    proxy_set_header X-Nextjs-Deployment-Id "";
+    proxy_set_header X-Nextjs-Html-Request-Id "";
+    proxy_set_header X-Nextjs-Postponed "";
+    proxy_set_header X-Nextjs-Request-Id "";
+    proxy_set_header X-Nextjs-Rewritten-Path "";
+    proxy_set_header X-Nextjs-Rewritten-Query "";
     proxy_set_header X-Invoke-Path "";
     proxy_set_header X-Invoke-Query "";
     proxy_set_header X-Invoke-Status "";
@@ -160,7 +182,7 @@ http {
     }
 
     # proxy.ts's matcher skips these, so the edge adds the two headers that still matter.
-    location ~ ^/(_next/static/|_next/image|favicon\.ico$) {
+    location ~ ^/(_next/static/|_next/image$|favicon\.ico$) {
       proxy_pass http://app:3000;
       add_header Strict-Transport-Security "max-age=63072000; includeSubDomains" always;
       add_header X-Content-Type-Options "nosniff" always;

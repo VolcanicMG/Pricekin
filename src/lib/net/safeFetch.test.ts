@@ -4,7 +4,7 @@ import { gzipSync } from 'node:zlib';
 import { fetch as undiciFetch } from 'undici';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
-  _createSafeFetch, assertSafeTarget, createLookup, credentialsAllowed, getVettedDispatcher, isGlobalUnicast, safeFetch,
+  _createSafeFetch, assertSafeTarget, createLookup, credentialsFor, getVettedDispatcher, isGlobalUnicast, isPushHost, safeFetch,
   SafeFetchError, UnsafeTargetError, vetUrl,
 } from './safeFetch';
 
@@ -110,19 +110,53 @@ describe('assertSafeTarget', () => {
     'accepts %s', (u) => expect(() => assertSafeTarget(u)).not.toThrow());
 });
 
-describe('credentialsAllowed (S1b)', () => {
+describe('credentialsFor / isPushHost (S1b, v0.8 N1)', () => {
   const u = (s: string) => new URL(s);
-  it.each(['https://api.anthropic.com/v1/messages', 'https://api.openai.com/v1/responses'])('allows %s', (s) => expect(credentialsAllowed(u(s), u(s))).toBe(true));
+  const all = { authorization: 'Bearer k', 'x-api-key': 'k', 'crypto-key': 'p256ecdsa=x' };
+  const vapid = { authorization: 'vapid t=jwt, k=pub', 'crypto-key': 'p256ecdsa=x', 'x-api-key': 'k' };
+  const for1 = (s: string, c: Record<string, string>) => credentialsFor(u(s), u(s), c);
+
+  it.each(['https://api.anthropic.com/v1/messages', 'https://api.openai.com/v1/responses'])(
+    'AI host %s gets authorization + x-api-key, never crypto-key', (s) => {
+      expect(for1(s, all)).toEqual({ authorization: 'Bearer k', 'x-api-key': 'k' });
+    });
+
+  it.each(['https://fcm.googleapis.com/fcm/send/abc', 'https://updates.push.services.mozilla.com/wpush/v2/x',
+    'https://web.push.apple.com/QK', 'https://wns2-by3p.notify.windows.com/w/?token=x'])(
+    'push host %s gets vapid auth + crypto-key only', (s) => {
+      expect(for1(s, vapid)).toEqual({ authorization: 'vapid t=jwt, k=pub', 'crypto-key': 'p256ecdsa=x' });
+      expect(for1(s, { authorization: 'VAPID t=a, k=b' })).toEqual({ authorization: 'VAPID t=a, k=b' });
+    });
+
+  it('drops a non-vapid authorization to a push host', () => {
+    expect(for1('https://fcm.googleapis.com/fcm/send/abc', { authorization: 'Bearer k' })).toEqual({});
+    expect(for1('https://fcm.googleapis.com/fcm/send/abc', { authorization: 'WebPush jwt' })).toEqual({});
+    expect(for1('https://fcm.googleapis.com/fcm/send/abc', { authorization: 'vapidt=x' })).toEqual({});
+  });
 
   it.each(['http://api.anthropic.com/', 'https://api.anthropic.com.evil.test/', 'https://evil.api.openai.com/',
     'https://anthropic.com/', 'https://example.com/', 'https://api.openai.com:8443/', 'https://api.bestbuy.com/v1/x',
-    'https://api.ebay.com/buy'])('refuses %s', (s) => expect(credentialsAllowed(u(s), u(s))).toBe(false));
+    'https://api.ebay.com/buy', 'http://fcm.googleapis.com/', 'https://fcm.googleapis.com:8443/',
+    'https://evilpush.apple.com.attacker.tld/', 'https://evilpush.apple.com/', 'https://push.apple.com/',
+    'https://x.notify.windows.com.attacker.tld/', 'https://notify.windows.com/'])('%s gets no credentials', (s) => {
+    expect(for1(s, all)).toEqual({});
+    expect(for1(s, vapid)).toEqual({});
+  });
 
   it('drops credentials on a cross-origin hop, even to another allowlisted host', () => {
     const first = u('https://api.openai.com/v1/responses');
-    expect(credentialsAllowed(u('https://api.openai.com/v1/models'), first)).toBe(true);
-    expect(credentialsAllowed(u('https://api.anthropic.com/v1/messages'), first)).toBe(false);
+    expect(credentialsFor(u('https://api.openai.com/v1/models'), first, all)).toEqual({ authorization: 'Bearer k', 'x-api-key': 'k' });
+    expect(credentialsFor(u('https://api.anthropic.com/v1/messages'), first, all)).toEqual({});
+    expect(credentialsFor(u('https://web.push.apple.com/x'), u('https://fcm.googleapis.com/x'), vapid)).toEqual({});
   });
+
+  it.each([
+    ['https://fcm.googleapis.com/fcm/send/abc', true], ['https://a.b.push.apple.com/x', true],
+    ['https://db5p.notify.windows.com/w/', true], ['https://updates.push.services.mozilla.com/', true],
+    ['http://fcm.googleapis.com/', false], ['https://fcm.googleapis.com:444/', false], ['https://u:p@fcm.googleapis.com/', false],
+    ['https://evilpush.apple.com.attacker.tld/', false], ['https://push.apple.com/', false], ['https://apple.com/', false],
+    ['https://fcm.googleapis.com.evil/', false], ['not a url', false],
+  ])('isPushHost(%s) = %s', (s, ok) => expect(isPushHost(s)).toBe(ok));
 });
 
 describe('createLookup', () => {
@@ -218,6 +252,29 @@ describe('safeFetch against local servers (test seam: loopback allowed, any port
     base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   });
   afterAll(() => new Promise<void>((r) => { server.closeAllConnections(); server.close(() => r()); }));
+
+  it('the raw vetted dispatcher refuses non-global IP literals without connecting', async () => {
+    hits = 0;
+    for (const target of [`${base}/hit`, 'https://10.0.0.1/', 'http://[::1]/', 'http://169.254.169.254/']) {
+      const e = await failure(undiciFetch(target, { dispatcher: getVettedDispatcher() }));
+      expect((e as { cause?: unknown }).cause).toBeInstanceOf(UnsafeTargetError);
+    }
+    expect(hits).toBe(0);
+  });
+
+  it('push credentials are dropped on a non-https push URL (live path; positive cases are unit-tested)', async () => {
+    seen.length = 0;
+    const port = Number(new URL(base).port);
+    const push = _createSafeFetch({
+      vet: loopbackOnly,
+      anyPort: true,
+      resolve: (_h, _o, cb) => cb(null, [{ address: '127.0.0.1', family: 4 }]),
+    }, 300);
+    // http + test port, so credentialsFor (https, default port) must refuse: proves the live path drops them.
+    await push(`http://fcm.googleapis.com:${port}/echo`, { headers: { authorization: 'vapid t=a, k=b', 'crypto-key': 'c' }, redirect: 'error' });
+    expect(seen[0]!.authorization).toBeUndefined();
+    expect(seen[0]!['crypto-key']).toBeUndefined();
+  });
 
   it('fetches a plain body', async () => {
     const res = await sf(`${base}/ok`);

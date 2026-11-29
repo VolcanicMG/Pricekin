@@ -1,6 +1,7 @@
+import { unstable_doesMiddlewareMatch } from 'next/experimental/testing/server.js';
 import { NextRequest } from 'next/server';
 import { describe, expect, it } from 'vitest';
-import { proxy } from './proxy';
+import { config, proxy } from './proxy';
 
 const run = () => proxy(new NextRequest('https://pricekin.test/items', { headers: { origin: 'https://evil.test' } }));
 
@@ -28,6 +29,14 @@ describe('proxy (H8)', () => {
         "font-src 'self'; connect-src 'self'; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'none'; " +
         "form-action 'self'; frame-ancestors 'none'",
     );
+  });
+
+  it.each([
+    ['/_next/static/chunks/a.js', false], ['/_next/image', false], ['/favicon.ico', false],
+    ['/', true], ['/items', true], ['/api/me', true], ['/_next/staticX', true], ['/_next/static', true],
+    ['/_next/imageX', true], ['/_next/image/x', true], ['/faviconXico', true], ['/favicon.ico/x', true],
+  ])('matcher: %s → runs=%s', (url, runs) => {
+    expect(unstable_doesMiddlewareMatch({ config, url })).toBe(runs);
   });
 
   it('uses a fresh nonce per request', () => {

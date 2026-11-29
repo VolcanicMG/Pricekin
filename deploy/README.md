@@ -5,6 +5,7 @@
 | Mount / env | Purpose |
 |---|---|
 | `./deploy/nginx.conf.template` → `/etc/nginx/templates/nginx.conf.template:ro` | the config |
+| `./deploy/nginx.js` → `/etc/nginx/njs/pricekin.js:ro` | njs rule: any `x-middleware-*`/`x-nextjs-*`/`x-invoke-*` request header → 400 (nginx refuses to start without it) |
 | `NGINX_ENVSUBST_OUTPUT_DIR=/etc/nginx`, `NGINX_ENVSUBST_FILTER=^APP_HOST$` | render it as the main config, substitute nothing else |
 | `APP_HOST` | `APP_ORIGIN`'s hostname (no scheme or port), e.g. `prices.example.com` |
 | `./deploy/certs` → `/etc/nginx/certs:ro` | `fullchain.pem` + `privkey.pem` |
