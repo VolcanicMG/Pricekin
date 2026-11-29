@@ -5,11 +5,10 @@ import type { Extracted } from './adapters/types';
 const UNIT_KINDS = new Set(['count', 'g', 'kg', 'ml', 'l', 'oz', 'floz', 'lb', 'gb', 'tb', 'in', 'ft', 'm']);
 
 /**
- * v0.6 GTIN trust: a cross-retailer GTIN is believed only from an API adapter or an admin-allowlisted
+ * v0.6 GTIN trust: a cross-retailer GTIN is believed only from an admin-allowlisted
  * retailer (`app_settings.trusted_retailers`, jsonb array of registrable domains; missing = []).
  */
-export async function gtinTrusted(db: Db, retailer: string, ex: Extracted): Promise<boolean> {
-  if (ex.source === 'bestbuy' || ex.source === 'ebay') return true;
+export async function gtinTrusted(db: Db, retailer: string): Promise<boolean> {
   const [r] = await query<{ ok: boolean }>(
     "select coalesce(value ? $1, false) as ok from app_settings where key = 'trusted_retailers' and jsonb_typeof(value) = 'array'",
     [retailer],
@@ -88,7 +87,7 @@ export async function attachProduct(db: Db, listingId: string, currentProductId:
       db,
     );
   }
-  const trusted = await gtinTrusted(db, retailer, ex);
+  const trusted = await gtinTrusted(db, retailer);
   const match = await findProduct(db, retailer, ex, trusted);
   if (match && match !== currentProductId) {
     await query('update listings set product_id = $2 where product_id = $1', [currentProductId, match], db);

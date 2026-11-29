@@ -1,9 +1,9 @@
 import { setTimeout as sleep } from 'node:timers/promises';
 import { pool, tx } from '@/lib/db';
 import {
-  JOB_TIMEOUT_MS, LISTING_LEASE_MS, SHUTDOWN_GRACE_MS, SWEEP_EVERY_MS, WORKER_CONCURRENCY, WORKER_IDLE_MS,
+  JOB_TIMEOUT_MS, LISTING_LEASE_MS, SHUTDOWN_GRACE_MS, WORKER_CONCURRENCY, WORKER_IDLE_MS,
 } from '@/lib/ingest/caps';
-import { checkListing, sweepRetention } from '@/lib/ingest/check';
+import { checkListing } from '@/lib/ingest/check';
 import { safeMessage } from '@/lib/ingest/errors';
 import type { JobHandlers } from '@/lib/types';
 import { RECURRING, registry as defaultRegistry } from './registry';
@@ -145,7 +145,6 @@ export async function runWorker(signal: AbortSignal, o: WorkerOpts = {}): Promis
   const inflight = new Set<Promise<void>>();
   const held = new Map<Promise<void>, () => Promise<unknown>>(); // lock-release per task
   const busy = new Map<string, number>(); // retailer -> in-flight listing checks
-  let lastSweep = 0;
   let lastEnsure = 0;
 
   const start = (p: Promise<void>, release: () => Promise<unknown>) => {
@@ -163,10 +162,6 @@ export async function runWorker(signal: AbortSignal, o: WorkerOpts = {}): Promis
       if (Date.now() - lastEnsure > 30_000) {
         lastEnsure = Date.now();
         await ensureRecurring(recurring);
-      }
-      if (Date.now() - lastSweep > SWEEP_EVERY_MS) {
-        lastSweep = Date.now();
-        await sweepRetention();
       }
       while (inflight.size < concurrency && !signal.aborted) {
         const job = await claimJob();

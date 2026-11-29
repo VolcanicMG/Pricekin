@@ -2,8 +2,7 @@ import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { pool, query } from '@/lib/db';
 import type { PriceChange } from '@/lib/types';
 import type { Extracted } from './adapters/types';
-import { RETENTION_HOURS } from './caps';
-import { checkListing, nextInterval, sweepRetention } from './check';
+import { checkListing } from './check';
 import { ingestDeps } from './deps';
 import { BlockedError, GoneError } from './errors';
 
@@ -14,7 +13,7 @@ beforeEach(() => {
 });
 
 const ex = (o: Partial<Extracted> = {}): Extracted => ({
-  source: 'jsonld', title: 'Real Title', brand: 'Acme', category: null, gtin: null, model: null, externalId: null,
+  title: 'Real Title', brand: 'Acme', category: null, gtin: null, model: null, externalId: null,
   priceCents: 1000, listPriceCents: null, inStock: true, imageUrl: null, unitQty: null, unitKind: null, ...o,
 });
 const sig = new AbortController().signal;
@@ -112,8 +111,13 @@ describe('checkListing', () => {
     const [u] = await query<{ id: string }>("insert into users (email, display_name, password_hash, status, role) values ($1, 'T', 'x', 'active', 'member') returning id", [`w${n}@t`]);
     await query('insert into watches (user_id, product_id) values ($1, $2)', [u!.id, b.productId]);
     const [item] = await query<{ id: string }>("insert into items (owner_id, product_id, title, mode) values ($1, $2, 'i', 'solo') returning id", [u!.id, b.productId]);
-    ingestDeps.extract = async () => ex({ source: 'ebay', gtin, externalId: `EB-${n}` });
-    await checkListing(b.id, sig);
+    await query(`insert into app_settings (key, value) values ('trusted_retailers', '["shop.test"]') on conflict (key) do update set value = excluded.value`);
+    ingestDeps.extract = async () => ex({ gtin, externalId: `EB-${n}` });
+    try {
+      await checkListing(b.id, sig);
+    } finally {
+      await query("delete from app_settings where key = 'trusted_retailers'");
+    }
     expect((await row(b.id)).product_id).toBe(real!.id);
     const [old] = await query<{ merged_into: string }>('select merged_into from products where id = $1', [b.productId]);
     expect(old!.merged_into).toBe(real!.id);
@@ -125,7 +129,7 @@ describe('checkListing', () => {
     const gtin = `7${String(++n).padStart(12, '0')}`;
     const [real] = await query<{ id: string }>("insert into products (title, gtin) values ('Popular', $1) returning id", [gtin]);
     const atk = await listing('evil.test');
-    ingestDeps.extract = async () => ex({ source: 'jsonld', title: 'Popular (cheap!)', gtin, externalId: `ATK-${n}`, priceCents: 1 });
+    ingestDeps.extract = async () => ex({ title: 'Popular (cheap!)', gtin, externalId: `ATK-${n}`, priceCents: 1 });
     await checkListing(atk.id, sig);
     const r = await row(atk.id);
     expect(r.product_id).not.toBe(real!.id);
@@ -183,37 +187,15 @@ describe('checkListing', () => {
     const gtin = `5${String(++n).padStart(12, '0')}`;
     const [real] = await query<{ id: string }>("insert into products (title, gtin) values ('Owner product', $1) returning id", [gtin]);
     const l = await listing();
-    ingestDeps.extract = async () => ex({ source: 'bestbuy', gtin, externalId: `IMG-${n}`, imageUrl: 'https://evil.test/x.jpg' });
-    await checkListing(l.id, sig);
-    expect((await row(l.id)).product_id).toBe(real!.id);
-    await checkListing(l.id, sig);
-    expect(await query("select 1 from jobs where kind = 'catalog.image'")).toHaveLength(0);
-  });
-});
-
-describe('licence retention', () => {
-  it('licensed retailers are rechecked within their window', () => {
-    for (let i = 0; i < 50; i++) expect(nextInterval('ebay.com')).toBeLessThanOrEqual(RETENTION_HOURS['ebay.com']! * 3600_000);
-    for (let i = 0; i < 50; i++) expect(nextInterval('bestbuy.com')).toBeLessThanOrEqual(72 * 3600_000);
-  });
-
-  it('sweep deletes only expired price points of licensed retailers', async () => {
-    const eb = await listing('ebay.com', { ext: `E${++n}` });
-    const other = await listing('shop.test');
-    for (const l of [eb, other]) {
-      await query("insert into price_points (listing_id, observed_at, price_cents, in_stock) values ($1, now() - interval '10 hours', 1, true), ($1, now() - interval '1 hour', 2, true)", [l.id]);
+    await query(`insert into app_settings (key, value) values ('trusted_retailers', '["shop.test"]') on conflict (key) do update set value = excluded.value`);
+    ingestDeps.extract = async () => ex({ gtin, externalId: `IMG-${n}`, imageUrl: 'https://evil.test/x.jpg' });
+    try {
+      await checkListing(l.id, sig);
+      expect((await row(l.id)).product_id).toBe(real!.id);
+      await checkListing(l.id, sig);
+    } finally {
+      await query("delete from app_settings where key = 'trusted_retailers'");
     }
-    await sweepRetention();
-    expect(await query('select 1 from price_points where listing_id = $1', [eb.id])).toHaveLength(1);
-    expect(await query('select 1 from price_points where listing_id = $1', [other.id])).toHaveLength(2);
-  });
-
-  it('an ended eBay listing goes gone and its price points are deleted', async () => {
-    const eb = await listing('ebay.com', { ext: `E${++n}` });
-    await query("insert into price_points (listing_id, observed_at, price_cents, in_stock) values ($1, now(), 5, true)", [eb.id]);
-    ingestDeps.extract = async () => { throw new GoneError(); };
-    await checkListing(eb.id, sig);
-    expect((await row(eb.id)).status).toBe('gone');
-    expect(await query('select 1 from price_points where listing_id = $1', [eb.id])).toHaveLength(0);
+    expect(await query("select 1 from jobs where kind = 'catalog.image'")).toHaveLength(0);
   });
 });

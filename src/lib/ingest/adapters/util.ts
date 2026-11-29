@@ -52,8 +52,3 @@ export function imageUrl(v: unknown, base: URL): string | null {
     return null;
   }
 }
-
-/** Cheap double-check on top of `redirect:'error'`: the response must come from the expected API host. */
-export function assertDirect(res: Response, host: string): void {
-  if (res.redirected || (res.status >= 300 && res.status < 400) || (res.url && new URL(res.url).host !== host)) throw new Error('unexpected redirect');
-}

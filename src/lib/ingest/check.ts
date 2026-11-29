@@ -2,7 +2,7 @@ import 'server-only';
 import { pool, query, tx } from '@/lib/db';
 import type { OnPriceChange, PriceChange } from '@/lib/types';
 import {
-  BLOCKED_AFTER, CHECK_INTERVAL_MS, DELETE_ON_GONE, ERROR_BACKOFF_BASE_MS, ERROR_BACKOFF_MAX_MS, EXTRACT_TIMEOUT_MS, RETENTION_HOURS,
+  BLOCKED_AFTER, CHECK_INTERVAL_MS, ERROR_BACKOFF_BASE_MS, ERROR_BACKOFF_MAX_MS, EXTRACT_TIMEOUT_MS,
 } from './caps';
 import { ingestDeps } from './deps';
 import { BlockedError, GoneError, safeMessage } from './errors';
@@ -11,10 +11,9 @@ import { notifyPriceChange } from './priceChange';
 
 type Row = { id: string; product_id: string; retailer: string; url: string; external_id: string | null; status: string; fail_count: number };
 
-/** Next healthy check; licensed-API retailers are rechecked within their retention window. */
-export function nextInterval(retailer: string): number {
-  const cap = RETENTION_HOURS[retailer] !== undefined ? RETENTION_HOURS[retailer]! * 3600_000 : CHECK_INTERVAL_MS;
-  return Math.round(Math.min(cap, CHECK_INTERVAL_MS) * (retailer in RETENTION_HOURS ? 0.7 + Math.random() * 0.25 : 0.8 + Math.random() * 0.4));
+/** Next healthy check: the base interval, jittered +-20 %. */
+export function nextInterval(): number {
+  return Math.round(CHECK_INTERVAL_MS * (0.8 + Math.random() * 0.4));
 }
 
 /** Exponential error backoff with jitter. */
@@ -60,7 +59,7 @@ export async function checkListing(listingId: string, signal: AbortSignal, deps:
     await db.query(
       `update listings set status = 'ok', fail_count = 0, last_checked_at = now(),
               next_check_at = now() + make_interval(secs => $2::float8) where id = $1`,
-      [l.id, nextInterval(l.retailer) / 1000],
+      [l.id, nextInterval() / 1000],
     );
     // C2-5: only a freshly enriched placeholder may set the image, never an existing shared product
     if (enriched) await enqueueImage(db, productId, ex.imageUrl);
@@ -84,10 +83,7 @@ async function recordFailure(l: Row, err: unknown): Promise<void> {
   const fails = l.fail_count + 1;
   // ponytail: match by name until platform exports UnsafeTargetError; then use instanceof
   if (err instanceof GoneError || (err as Error)?.name === 'UnsafeTargetError') {
-    await tx(async (db) => {
-      await db.query("update listings set status = 'gone', fail_count = $2, last_checked_at = now(), next_check_at = 'infinity' where id = $1", [l.id, fails]);
-      if (DELETE_ON_GONE.has(l.retailer)) await db.query('delete from price_points where listing_id = $1', [l.id]);
-    });
+    await pool.query("update listings set status = 'gone', fail_count = $2, last_checked_at = now(), next_check_at = 'infinity' where id = $1", [l.id, fails]);
     return;
   }
   const blocked = err instanceof BlockedError && fails >= BLOCKED_AFTER;
@@ -98,15 +94,4 @@ async function recordFailure(l: Row, err: unknown): Promise<void> {
     [l.id, blocked ? 'blocked' : 'error', fails, backoff(fails) / 1000],
   );
   console.error(JSON.stringify({ msg: 'listing check failed', listingId: l.id, retailer: l.retailer, kind: (err as Error)?.name, error: safeMessage(err, 200) }));
-}
-
-/** Deletes licence-limited price points older than their retention window (set-based, one statement). */
-export async function sweepRetention(): Promise<number> {
-  const names = Object.keys(RETENTION_HOURS);
-  const res = await pool.query(
-    `delete from price_points pp using listings l, unnest($1::text[], $2::float8[]) r(retailer, hours)
-      where l.id = pp.listing_id and l.retailer = r.retailer and pp.observed_at < now() - make_interval(secs => r.hours * 3600)`,
-    [names, names.map((n) => RETENTION_HOURS[n])],
-  );
-  return res.rowCount ?? 0;
 }

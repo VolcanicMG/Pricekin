@@ -1,10 +1,9 @@
 import { readFileSync } from 'node:fs';
-import { afterEach, describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import type { SafeFetch } from '@/lib/types';
 import { BlockedError, GoneError } from '../errors';
 import { createPoliteFetch } from '../politeFetch';
 import { extract, pickAdapter } from './index';
-import { resetEbayToken } from './ebay';
 
 const fx = (n: string) => readFileSync(new URL(`./fixtures/${n}`, import.meta.url), 'utf8');
 const sig = () => new AbortController().signal;
@@ -20,11 +19,6 @@ function net(routes: Record<string, { status?: number; body: string }>) {
   return { f: createPoliteFetch(safe, { hostIntervalMs: 0 }), calls };
 }
 
-const ENV = ['BESTBUY_API_KEY', 'EBAY_CLIENT_ID', 'EBAY_CLIENT_SECRET'] as const;
-afterEach(() => {
-  for (const k of ENV) delete process.env[k];
-  resetEbayToken();
-});
 
 describe('jsonld', () => {
   it('extracts a Product from @graph, cleans text, picks the cheapest offer', async () => {
@@ -32,7 +26,6 @@ describe('jsonld', () => {
     const { f } = net({ [u.href]: { body: fx('product-jsonld.html') } });
     expect((await pickAdapter(u)).name).toBe('jsonld');
     expect(await extract(u, f, sig())).toEqual({
-      source: 'jsonld',
       title: 'Acme Trail Runner 2',
       brand: 'Acme',
       category: 'Shoes',
@@ -77,60 +70,5 @@ describe('shopify', () => {
     const u = new URL('https://shop.example.com/products/trail-runner-2');
     const { f } = net({ [u.href]: { body: fx('product-jsonld.html') } });
     expect((await extract(u, f, sig())).title).toBe('Acme Trail Runner 2');
-  });
-});
-
-describe('bestbuy', () => {
-  const page = new URL('https://www.bestbuy.com/site/sony-wh1000xm5/6535447.p?skuId=6535447&irclickid=x');
-  const api = (k: string) => `https://api.bestbuy.com/v1/products/6535447.json?show=sku,name,manufacturer,regularPrice,salePrice,onlineAvailability,upc,modelNumber,image,categoryPath.name&apiKey=${k}`;
-
-  it('is disabled without a key (falls to jsonld)', async () => {
-    expect((await pickAdapter(page)).name).toBe('jsonld');
-  });
-
-  it('uses the official API by SKU when the key is set', async () => {
-    process.env.BESTBUY_API_KEY = 'k3y';
-    const { f } = net({ [api('k3y')]: { body: fx('bestbuy-product.json') } });
-    expect((await pickAdapter(page)).name).toBe('bestbuy');
-    expect(await extract(page, f, sig())).toMatchObject({
-      title: expect.stringContaining('WH-1000XM5'), brand: 'Sony', category: 'Headphones', gtin: '027242923782', model: 'WH1000XM5/B',
-      externalId: '6535447', priceCents: 32999, listPriceCents: 39999, inStock: true,
-    });
-  });
-
-  it('never puts the key in an error message', async () => {
-    process.env.BESTBUY_API_KEY = 'k3y';
-    const { f } = net({ [api('k3y')]: { status: 500, body: '' } });
-    const err = await extract(page, f, sig()).catch((e: Error) => e);
-    expect(String((err as Error).message)).not.toContain('k3y');
-  });
-});
-
-describe('ebay', () => {
-  const item = new URL('https://www.ebay.com/itm/123456789012?hash=item1&mkcid=1');
-  const tokenUrl = 'https://api.ebay.com/identity/v1/oauth2/token';
-  const itemUrl = 'https://api.ebay.com/buy/browse/v1/item/get_item_by_legacy_id?legacy_item_id=123456789012';
-  const env = () => {
-    process.env.EBAY_CLIENT_ID = 'id';
-    process.env.EBAY_CLIENT_SECRET = 'sec';
-  };
-
-  it('is disabled without credentials', async () => {
-    expect((await pickAdapter(item)).name).toBe('jsonld');
-  });
-
-  it('fetches a new fixed-price item with a bearer token', async () => {
-    env();
-    const n = net({ [tokenUrl]: { body: fx('ebay-token.json') }, [itemUrl]: { body: fx('ebay-item.json') } });
-    expect((await pickAdapter(item)).name).toBe('ebay');
-    expect(await extract(item, n.f, sig())).toMatchObject({ title: 'Brand New Widget 3000 Sealed', priceCents: 4999, listPriceCents: 7999, inStock: true, externalId: '123456789012', gtin: '0123456789012', category: 'Gadgets' });
-    expect(n.calls.find((c) => c.url === itemUrl)?.headers?.authorization).toBe('Bearer v^1.1#fixture-token');
-    expect(n.calls.some((c) => /campid|mkcid/.test(c.url))).toBe(false);
-  });
-
-  it.each(['ebay-item-used.json', 'ebay-item-auction.json'])('rejects %s as unsupported (gone)', async (file) => {
-    env();
-    const n = net({ [tokenUrl]: { body: fx('ebay-token.json') }, [itemUrl]: { body: fx(file) } });
-    await expect(extract(item, n.f, sig())).rejects.toBeInstanceOf(GoneError);
   });
 });

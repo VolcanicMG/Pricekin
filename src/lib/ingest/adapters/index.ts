@@ -1,14 +1,11 @@
 import { BlockedError } from '../errors';
 import type { PoliteFetch } from '../politeFetch';
-import { bestbuy } from './bestbuy';
-import { ebay } from './ebay';
 import { jsonld } from './jsonld';
 import { shopify } from './shopify';
 import type { Adapter, Extracted } from './types';
 
-/** API adapters first (when their key is set), then Shopify by URL shape, then generic JSON-LD. */
+/** Shopify by URL shape, else generic JSON-LD. */
 export async function pickAdapter(u: URL): Promise<Adapter> {
-  for (const a of [bestbuy, ebay]) if (a.matches(u) && (await a.enabled())) return a;
   return shopify.matches(u) ? shopify : jsonld;
 }
 

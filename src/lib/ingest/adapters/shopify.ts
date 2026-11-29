@@ -27,7 +27,6 @@ export const shopify: Adapter = {
     const avail = typeof v.available === 'boolean' ? v.available : typeof v.inventory_quantity === 'number' ? v.inventory_quantity > 0 : true;
     const img = isObj(p.image) ? p.image.src : Array.isArray(p.images) && isObj(p.images[0]) ? p.images[0].src : null;
     return {
-      source: 'shopify',
       title,
       brand: cleanText(p.vendor, 120),
       category: cleanText(p.product_type, 120),

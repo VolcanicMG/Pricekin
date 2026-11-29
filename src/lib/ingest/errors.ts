@@ -6,7 +6,7 @@ export class BlockedError extends Error {
   }
 }
 
-/** 404/410, or a page we deliberately don't support (e.g. non-new eBay condition). */
+/** 404/410, or a page we deliberately don't support. */
 export class GoneError extends Error {
   constructor(message = 'gone') {
     super(message);
