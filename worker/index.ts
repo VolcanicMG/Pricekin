@@ -68,6 +68,7 @@ async function runOne(job: Job): Promise<void> {
   }
 }
 
+// catalog: keep one pending row per RECURRING kind via dedupe_key
 // ponytail: one job at a time; catalog adds concurrency + listing checks.
 while (!stopping) {
   const job = await claim().catch((err: unknown) => {

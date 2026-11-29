@@ -1,4 +1,4 @@
-# Pricekin — team contract (v0.4)
+# Pricekin — team contract (v0.11)
 
 Owner: `pricekin-lead`. Roles never edit this file; ask the lead. Changes are committed on `main` and announced to every role. Rule IDs (A/C/H/S/N/R) are what reviewers cite.
 
@@ -19,8 +19,8 @@ Pricekin tracks prices and says, with visible math, whether a price is good. Sea
 | Role | Owns |
 |---|---|
 | lead | `docs/**`, `db/**`, `scripts/migrate.ts`, `src/lib/db.ts`, `src/lib/types.ts`, `worker/registry.ts`, root config (`package.json`, lockfile, `tsconfig.json`, `next.config.*`, `eslint.config.*`, `Dockerfile`, `docker-compose.yml`, `.env.example`), `README.md`, `CLAUDE.md` |
-| platform | `src/lib/auth/**`, `src/lib/crypto/**`, `src/lib/http/**` (route envelope, rate limits, CSRF, client IP, validation, errors, safeHref), `src/lib/net/**` (safeFetch), `src/lib/admin/**`, `src/lib/ai/**`, `src/lib/audit/**`, `src/proxy.ts` (Next 16's renamed middleware), `src/app/api/{auth,admin,setup,invites,me}/**`, `scripts/{unlock,reset-totp,rekey,reset-password}.ts`, `deploy/**` |
-| catalog | `worker/**` (except `registry.ts`), `src/lib/{ingest,search,deals,embed,images}/**`, `src/app/api/{track,listings,products,search,images}/**`, `docs/deal-score.md` (content; lead commits) |
+| platform | `src/instrumentation.ts` (boot hook), `src/lib/auth/**`, `src/lib/crypto/**`, `src/lib/http/**` (route envelope, rate limits, CSRF, client IP, validation, errors, safeHref), `src/lib/net/**` (safeFetch), `src/lib/admin/**`, `src/lib/ai/**`, `src/lib/audit/**`, `src/proxy.ts` (Next 16's renamed middleware), `src/app/api/{auth,admin,setup,invites,me}/**`, `scripts/{unlock,reset-totp,rekey,reset-password}.ts`, `deploy/**` |
+| catalog | `worker/**` (except `registry.ts`), `src/lib/{ingest,search,deals,embed,images,savedSearch}/**`, `src/app/api/{track,listings,products,search,images,saved-searches}/**`, `docs/deal-score.md` (content; lead commits) |
 | wishlist | `src/lib/{wishlist,alerts,notify}/**`, `src/app/api/{groups,items,grabs,reveals,occasions,notifications,watches}/**` |
 | web | `src/app/**` except `src/app/api/**` (all pages incl. setup, admin, account), `src/components/**`, `src/styles/**`, `public/**` |
 | qa | `tests/**`, `e2e/**`, `load/**`, `vitest.config.ts`, `playwright.config.ts` |
@@ -153,7 +153,7 @@ Grabbers are anonymous to everyone except fellow contributors on group items. A 
 
 - **A1.** Owner-facing reads contain **no** grab data: no rows, counts, states, booleans, timestamps, notes or identities, and identical JSON for 0, 1 or N grabs. Two separate query functions: `ownerItems()` never touches `grabs`; `memberItems()` excludes the viewer's own items. Never UI hiding.
 - **A2.** Only exception: `display_name_snapshot` of grabbers who answered `accepted`. Declines are never shown ("no answer"). An accepter can withdraw consent. One open reveal request per item, ≤1 per 30 d, identical response regardless of grabber count.
-- **A3.** Owner actions behave identically regardless of grab state (same responses, same timing class; test |Δp50| < 5 ms across 0/1/N). Items are soft-deleted only. `mode` is immutable. Unsharing or leaving a group always succeeds the same way; existing grabs persist. Grabber notifications (item removed, unshared, owner left) go into `jobs` in the same transaction and are sent by the worker. Owner transactions never lock on grab rows; grab transactions only `SELECT … FOR SHARE` the item.
+- **A3.** Owner actions behave identically regardless of grab state (same responses, same timing class; test |Δp50| < 5 ms across 0/1/N). Items are soft-deleted only. `mode` is immutable. Unsharing or leaving a group always succeeds the same way; existing grabs persist. Grabber notifications (item removed, unshared, owner left) go into `jobs` in the same transaction and are sent by the worker. Owner transactions never lock on grab rows; grab transactions take only `FOR KEY SHARE` on the item (never `FOR SHARE`, which would block owner updates and leak timing) and re-check `status='active'` + visibility in the insert statement itself.
 - **A4.** Grab state is visible only per the view matrix. Items shared to zero groups are private drafts (not grabbable).
 - **A5.** Group items: contributors see each other to coordinate; any contributor can mark the gift bought (sets all rows `bought`); `target_cents` is optional.
 - **A6.** Occasion lifecycle (`runOccasionLifecycle`, a wishlist job): at `on_date + 1 day` in the owner's `tz`, **every** item on that occasion moves to `past` identically, in one set-based statement that never reads `grabs`. The owner gets one "re-list any of these?" prompt; re-listing clones the item into a fresh row with no grabs. Yearly occasions roll `on_date` forward. Items without an occasion stay until removed.
@@ -250,6 +250,117 @@ Subscription endpoints must be `https:`, port 443, host in an allowlist (`fcm.go
 - **Search without AI** (catalog, `search()`, same signature): the rule parser (price caps, specs, category) plus Postgres full-text (`tsvector` generated column on title/brand/model/category, `websearch_to_tsquery`), plus `pg_trgm` similarity for typos and partial words, plus a small hand-curated synonym map (`src/lib/search/synonyms.ts`, e.g. "tv"→"television", "earbuds"→"in-ear headphones"). Ranking = text relevance, then deal stats (R1). The search response's `matchReason` says which of these matched.
 - **AI providers = podstead's pattern, cloud only.** `anthropic` (Messages API, fixed `https://api.anthropic.com`) and `openai` (Responses API, fixed `https://api.openai.com`). There's no custom base URL, no openai-compatible provider, and no local servers, so **the private-address exception is deleted**: AI calls go through `safeFetch`'s dispatcher like everything else (with `redirect:'error'`, 10 s, 256 KB). The admin picks a model from the provider's own model list (`GET /v1/models`, fetched server-side) and stores it in `app_settings.ai`. The `ai_key` AAD = `ai_key|<provider>`.
 - **Install scripts:** onnxruntime-node and protobufjs leave with transformers. The `esbuild` install script may be approved if a build or test genuinely needs it (Ethan OK'd it; we've used it before).
+
+## v0.5 amendments (seams, ops hardening, request shapes)
+**Module paths for cross-domain functions** (owner builds the real module at this path; until it lands, callers keep a tiny local shim typed from `src/lib/types.ts` and swap the import when the owner's branch merges):
+| Function (type in types.ts) | Path | Owner |
+|---|---|---|
+| `route` | `@/lib/http/route` | platform |
+| `getSession`, `requireSession`, `hashToken`, `createSession`, `destroySession` | `@/lib/auth/session` | platform |
+| `mintInvite` (MintInvite), `revokeInvitesBy` (RevokeInvitesBy) | `@/lib/auth/invites` | platform |
+| `safeFetch`, `getVettedDispatcher` | `@/lib/net/safeFetch` | platform |
+| `safeHref` | `@/lib/http/safeHref` | platform |
+| `getSecret`, `assertAppKey` (AssertAppKey) | `@/lib/crypto/secrets` | platform |
+| `rewriteQuery` | `@/lib/ai/rewrite` | platform |
+| `audit` | `@/lib/audit/audit` | platform |
+| `cleanUrl` (CleanUrl) | `@/lib/ingest/cleanUrl` | catalog |
+| `trackUrl` | `@/lib/ingest/track` | catalog |
+| `getDealStats` | `@/lib/deals/stats` | catalog |
+| `search` | `@/lib/search/search` | catalog |
+| `CATEGORIES` | `@/lib/search/categories` | catalog |
+| `onPriceChange` | `@/lib/alerts/onPriceChange` | wishlist |
+| `joinGroup(userId, groupId, db?)`, `leaveAllGroups` | `@/lib/wishlist/groups` | wishlist |
+| `removeAllItemsForUser` | `@/lib/wishlist/items` | wishlist |
+- **Invites:** wishlist's `POST /api/groups/:id/invites` checks group-admin then calls platform's `mintInvite`. Platform's redeem calls wishlist's `joinGroup` for active users; admin approval of a group-invite signup also calls it. Wishlist's leave/remove calls `revokeInvitesBy({createdBy, groupId}, client)` inside its transaction (platform owns the `invites` table).
+- **Recurring jobs:** `worker/registry.ts` (lead) exports `RECURRING = [{ kind:'platform.sweep', everyMs: 3600000 }, { kind:'wishlist.occasion_lifecycle', everyMs: 3600000 }]`. catalog's worker loop keeps exactly one pending row per recurring kind (`jobs.dedupe_key` unique, migration 002) and re-enqueues after each run. wishlist exposes `runOccasionLifecycle` as the `wishlist.occasion_lifecycle` handler in its `jobs.ts`; platform exports `jobs` from `src/lib/auth/jobs.ts` (registered by the lead).
+- **Boot:** platform owns `src/instrumentation.ts` (calls `assertAppKey()` and `ensureSetupToken()`, nodejs runtime only). catalog's `worker/index.ts` calls `assertAppKey()` at startup.
+- **VAPID:** platform's Admin → integrations "Enable push" generates the keypair (`web-push.generateVAPIDKeys`): private key → `app_secrets.vapid_private_key`, public → `app_settings.push = { vapidPublicKey }`. wishlist reads both; `GET /api/notifications/vapid-key` returns 404 until set. VAPID subject = `APP_ORIGIN`.
+- **Catalog limits:** global listing cap 5000 (const in `src/lib/ingest/caps.ts`), worker fetch concurrency 4, per-host 1 req/5 s in-process.
+- **Request/response shapes** (web's defaults confirmed):
+  - `POST /api/setup {token,email,displayName,password}` → sets a `totp_pending` session cookie.
+  - `POST /api/auth/login {email,password,code?}`: a TOTP-enabled user with no or bad code gets **401 `totp_code_required`** (new ErrorCode), so the form shows the code field. Locked → 423 `locked`.
+  - `POST /api/auth/totp` (no body) → `{otpauthUri, secret}`; `POST /api/auth/totp {code}` → `{recoveryCodes}`; `DELETE /api/auth/totp` (members only, step-up); `POST /api/auth/recovery-codes` (step-up) → `{recoveryCodes}`; `POST /api/auth/recovery {email,password,recoveryCode}`.
+  - `POST /api/auth/signup {email,displayName,password,inviteToken?}`; `POST /api/invites/redeem {token}` → `{kind, groupName?, needsAccount}`.
+  - Reset: page `/reset#<token>`, `POST /api/auth/password {token,newPassword}`; logged-in change `POST /api/auth/password {currentPassword,newPassword,code?}`.
+  - `GET /api/admin/settings` → `{registrationMode}`; `GET /api/admin/ai/models` → `{models: string[]}` (uses the stored key server-side).
+  - `GET /api/items/:id/reveal` → `OwnerRevealView | null` (owner only).
+  - Mint responses → `{ invite: InviteRow, url }` with `url = APP_ORIGIN/invite#<token>`, shown once. `PATCH /api/admin/users/:id {status?|role?}`; reset-link → `{url}`.
+- **Fonts:** vendored woff2 in `public/fonts/` via `next/font/local` (no build-time network). CSP adds `font-src 'self'`.
+- **Ops hardening** (security round 0, lead):
+  - **Env split:** `.env.app` (app + worker: `DATABASE_URL`, `APP_ORIGIN`, `APP_KEY_FILE`, C6 fallbacks) and `.env.db` (db: `POSTGRES_PASSWORD`, role passwords). `migrate` becomes a one-shot compose service (`profiles: [ops]`) with only `DATABASE_URL_MIGRATE`.
+  - **Networks:** `edge` (nginx, app), `app_db` internal (app, db), `worker_db` internal (worker, db), `app_out` (app), `worker_out` (worker). The worker can't reach app; nginx can't reach db.
+  - **Timeouts:** `pricekin_app` gets `statement_timeout 5s` and `idle_in_transaction_session_timeout 10s`; the worker may `set local` longer for known-long jobs.
+  - **Lint:** HTML-sink bans extended (insertAdjacentHTML, document.write, createContextualFragment, `srcDoc`, eval/new Function, `node:process` imports outside crypto).
+- **Tests:** per-run test DB name (`pricekin_test_<pid>`, override `TEST_DB_NAME`) so parallel roles don't collide. globalSetup generates a throwaway `APP_KEY` per run.
+
+## v0.6 amendments
+- **Best Buy / eBay = live price only (Ethan, 11-28).** These API-sourced listings never feed history, windows, percentile, fakeSale, seasonal or the verdict; they show only as a live "current price at <retailer>, checked Xh ago" in `current`/`otherRetailers`.
+  - **Retention:** their `price_points` are purged after 72 h (Best Buy) or 6 h (eBay), and eBay listings are deleted when the listing ends.
+  - **Attribution:** Best Buy's conspicuous attribution + logo wherever its data shows; eBay data older than 6 h is labelled with its age.
+  - **No eBay Partner Network links.** Opt out of eBay's Marketplace Account Deletion notifications (we store no eBay user data).
+  - The admin integrations page and `docs/deal-score.md` explain why.
+  - Product identity comes from the page's JSON-LD where robots.txt allows; the API supplies only the price.
+- **A7 is viewer-relative.** `getDealStats(productId, viewerId)` (types.ts updated), plus catalog-internal `getProductPage`/`getPriceHistory`; `search()` already has `userId`. One listing-visibility predicate everywhere a product's listings or points are read: `l.created_by = $viewer OR l.created_at <= now() - interval '30 days' OR exists(listing_trackers where listing_id = l.id and user_id = $viewer)`. `had_affiliate_tag` is set only when a listing is created.
+- **GTIN trust (anti-placement).** Cross-retailer GTIN merges are trusted only when the GTIN comes from an API adapter or from an admin-allowlisted retailer (`app_settings.trusted_retailers`). A page-scraped GTIN from any other domain matches only within the same retailer (`retailer, external_id`).
+- **trackUrl input:** reject non-global IP-literal hosts, ports other than 80/443 and single-label hosts up front (`bad_request`, no row). Platform exports a typed `UnsafeTargetError` from `@/lib/net/safeFetch`; catalog maps it to `bad_request` with no row written.
+- **e2e price tracking:** seed listings + price_points directly in the DB; there's no test-only fetch allowlist (no security knob that could leak into prod). Ingest is covered by catalog's adapter fixture tests.
+
+## v0.7 amendments
+- **S1b credentials in outbound calls.**
+  - Caller-supplied `Authorization` / `x-api-key` headers are allowed **only** to the fixed API hosts `api.bestbuy.com`, `api.ebay.com`, `api.anthropic.com` and `api.openai.com`.
+  - Those calls use `redirect:'error'`, and credentials are dropped on any cross-origin hop. Cookies are never sent.
+  - safeFetch error messages never include a URL query string or any header value.
+  - API adapters wrap their failures in generic errors (`bestbuy: request failed`), so keys never reach `jobs.last_error` or the logs.
+- **SafeFetch opts** gain `redirect?: 'manual'|'error'` and `timeoutMs?` (default 5000, cap 10000). AI calls use safeFetch directly with `redirect:'error'`, 10 s and 256 KB.
+
+## v0.8 amendments (Ethan, 11-28): no retailer APIs; saved searches + AI web lookup; camelcamelcamel link
+**These override anything above that conflicts.**
+- **Retailer APIs are dropped entirely.** There are no Best Buy or eBay adapters, keys, retention sweep or attribution. Prices come only from watched pages (`jsonld`, `shopify`) where robots.txt allows. `SecretName = 'ai_key' | 'vapid_private_key'`; the env fallback is `AI_API_KEY` only.
+  - **S1b fixed hosts:** `api.anthropic.com`, `api.openai.com`.
+  - **S1b exception (N1):** web-push delivery may send `Authorization: vapid …` / `Crypto-Key` to the N1 push-host allowlist only, with `redirect:'error'`.
+- **GTIN trust:** cross-retailer merges only for `app_settings.trusted_retailers` (admin-allowlisted). Every other GTIN matches within its own retailer.
+- **Saved searches (catalog).** A user saves `{ q, maxCents?, aiDiscovery }` (≤20 per user). The `catalog.saved_search` RECURRING job (hourly) runs each due search **once a day**:
+  1. **Match:** run `search()` over tracked products, as the owner of the saved search (A7 visibility applies).
+  2. **Discover (optional):** only if `aiDiscovery` is on and an admin connected AI, call platform's `discoverProducts(q, userId)` → ≤10 candidate product-page URLs. Each one goes through `cleanUrl` → `trackUrl` (async, as the saved search's owner, counting toward the 200-per-user and 5000-global caps), ≤5 new tracks per search per day.
+  3. **Watch:** every match not seen before becomes a **watch** for the user, via wishlist's `upsertWatch(userId, productId, targetCents = maxCents, sourceSearchId)`. Alerts then come from the existing `onPriceChange` path with no new alert code. Each new match also posts one `search_match` notification (`{ searchId, q, productId, title }`) via wishlist's `notify()`.
+  - `POST /api/saved-searches/:id/run` runs it now (`expensive` tier).
+- **`discoverProducts` (platform, `@/lib/ai/discover`).**
+  - Uses the provider's built-in web search tool (Anthropic `web_search` server tool / OpenAI Responses `web_search`) through safeFetch (S1b).
+  - **Input** is only `q` (≤200 chars) plus a fixed system prompt asking for **product detail pages** on retailer sites.
+  - **Output** is strictly validated: ≤10 http(s) URLs, no credentials, ≤2048 chars each, deduplicated. Anything else → `null`.
+  - The AI never ranks, never prices, and its prose is discarded. It counts against the AI caps (`ai_usage`). It returns `null` when AI isn't configured.
+  - **Privacy:** the saved-search query is sent to the AI provider. The UI says so on the toggle.
+- **camelcamelcamel link (catalog + web).** `ProductPage.externalHistory = { label: 'camelcamelcamel', url: 'https://camelcamelcamel.com/product/<ASIN>' } | null`, only for Amazon listings with a valid ASIN (`^[A-Z0-9]{10}$`). It's a plain outbound link (`safeHref`, `rel="noopener noreferrer nofollow"`); Pricekin never fetches camelcamelcamel (no API, and its terms forbid automated collection). Amazon/Walmart pages usually come back `blocked`, and the product page says so.
+- **New seams** (types in types.ts):
+  - `discoverProducts` (`@/lib/ai/discover`, platform);
+  - `upsertWatch` (`@/lib/wishlist/watches`, wishlist);
+  - `notify(userId, kind, payload, db?)` (`@/lib/notify/notify`, wishlist).
+- **Migration 004** (lead):
+  - `saved_searches(id, user_id, q, max_cents, ai_discovery, last_run_at, next_run_at, created_at)`;
+  - `saved_search_hits(saved_search_id, product_id, first_seen_at, pk)`;
+  - `watches.source_search_id uuid null references saved_searches on delete set null`.
+- **API (catalog):** `GET/POST /api/saved-searches`, `PATCH/DELETE /api/saved-searches/:id`, `POST /api/saved-searches/:id/run`.
+
+## v0.9 amendments (security round 9)
+- **A7, products:** a product is visible to a viewer only through listings visible to that viewer (the v0.6 predicate). `search()` candidates (plain and saved) require ≥1 visible listing, so a product tracked only by someone else <30 d ago never matches, auto-watches or notifies.
+- **Discovery:**
+  - `discoverProducts` runs `assertSafeTarget` on every URL and returns URLs only.
+  - At the AI cap, saved searches skip discovery (the search still runs) instead of failing.
+  - Run-now and discovery both count in `ai_usage`.
+  - ≤5 new discovery tracks per search per day, counted in the DB.
+- **Ordering:** wishlist's per-watcher listing visibility in `onPriceChange` (W6-1) merges before or with catalog's saved searches.
+
+## v0.10 amendments
+- **A7 scope:** the listing-visibility predicate guards what an **owner** (or any explicit watcher, including saved-search auto-watches) can observe. Implicit grabber watches are exempt: a grabber gets price drops on the owner's own item listing immediately.
+- **Retailer identity:** `listings.retailer` = the full lowercase hostname minus a leading `www.` (overrides v0.3's "registrable domain"). Stores on shared platforms (`a.square.site` vs `b.square.site`) never collapse into one retailer. `app_settings.trusted_retailers` entries are hostnames.
+- **Merged products:** catalog emits a `PriceChange` for the merge target **and** for every product with `merged_into` = target, so watches and items on a placeholder id keep working with no wishlist change.
+- **H7, header stripping:** nginx can't strip headers by wildcard. It strips the known Next-internal header names listed in `deploy/nginx.conf.template` and refuses `x-middleware-subrequest` (400); the list is reviewed on every Next upgrade. qa adds a CI check that diffs that list against `next/dist/shared/lib/constants`.
+- **Deletion list (adds to v0.3):** account deletion also deletes the user's saved searches. platform's deletion tx calls catalog's `deleteSavedSearchesForUser(userId, db)` (`@/lib/savedSearch/searches`); hits cascade and watches' `source_search_id` is set null. Saved-search runs skip users whose `status` isn't `active` (C10-1).
+- **A2, one note per request:** at most one `reveal_answered` notification per reveal request. It's inserted on the first accept and deleted when the last accept is withdrawn or declined. Known limit (README): a push already delivered can't be recalled.
+
+## v0.11 amendments
+- **Retailer identity, refined:** the lowercase hostname minus one leading `www.`, `m.` or `smile.` (mobile and alias prefixes). Shared-platform stores still never collapse.
+- **One price change = one event:** catalog calls `onPriceChange` once per change, with `productIds` = the target plus every `merged_into` placeholder. wishlist matches watches and items on `product_id = any(productIds)` and alerts each user at most once per event.
 
 ## Definition of done (every role)
 Own colocated tests green, `npm run typecheck` + `npm run lint` clean, gitreach_finish verdict in the `done` message. UI: no text overflow at the longest real string at 320 px wide; axe clean; signature-ui style.
