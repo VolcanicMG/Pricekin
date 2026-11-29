@@ -10,6 +10,7 @@ const DEFAULT_STATUS: Record<ErrorCode, number> = {
   csrf: 403,
   step_up_required: 403,
   totp_required: 403,
+  totp_code_required: 401,
   totp_enroll_required: 403,
   pending_approval: 403,
   invalid_invite: 400,
