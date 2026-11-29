@@ -1,0 +1,113 @@
+import 'server-only';
+import { audit } from '@/lib/audit/audit';
+import { issueResetToken, resetUrl } from '@/lib/auth/account';
+import { revokeInvitesBy } from '@/lib/auth/invites';
+import { joinGroup } from '@/lib/auth/seams';
+import { revokeAllSessions } from '@/lib/auth/session';
+import { query, tx } from '@/lib/db';
+import { HttpError } from '@/lib/http/errors';
+import { notFoundUnless } from '@/lib/http/notFound';
+import type { AdminUserRow, InviteKind, Role, UserStatus } from '@/lib/types';
+
+const LIST_MAX = 500;
+
+type Row = {
+  id: string; email: string; display_name: string; role: Role; status: UserStatus; totp_enabled: boolean; created_at: Date;
+  last_seen: Date | null; inv_kind: InviteKind | null; group_name: string | null; inv_by: string | null; inv_by_name: string | null;
+};
+
+const SELECT = `
+  select u.id, u.email, u.display_name, u.role, u.status, u.totp_enabled, u.created_at,
+         (select max(s.last_seen_at) from sessions s where s.user_id = u.id) as last_seen,
+         i.kind as inv_kind, g.name as group_name, i.created_by as inv_by, c.display_name as inv_by_name
+    from users u
+    left join invites i on i.token_hash = u.invited_via
+    left join groups g on g.id = i.group_id
+    left join users c on c.id = i.created_by`;
+
+const toRow = (r: Row): AdminUserRow => ({
+  id: r.id,
+  email: r.email,
+  displayName: r.display_name,
+  role: r.role,
+  status: r.status,
+  totpEnabled: r.totp_enabled,
+  createdAt: r.created_at.toISOString(),
+  lastSeenAt: r.last_seen?.toISOString() ?? null,
+  viaInvite: r.inv_kind && r.inv_by ? { kind: r.inv_kind, groupName: r.group_name, createdBy: { id: r.inv_by, displayName: r.inv_by_name ?? '' } } : null,
+});
+
+/** GET /api/admin/users: every non-deleted account, newest first (capped). */
+export async function listUsers(): Promise<AdminUserRow[]> {
+  const rows = await query<Row>(`${SELECT} where u.status <> 'deleted' order by u.created_at desc, u.id desc limit ${LIST_MAX}`);
+  return rows.map(toRow);
+}
+
+/** GET /api/admin/users/:id (404 for unknown or deleted). */
+export async function getUser(id: string): Promise<AdminUserRow> {
+  const [r] = await query<Row>(`${SELECT} where u.id = $1 and u.status <> 'deleted'`, [id]);
+  notFoundUnless(r);
+  return toRow(r);
+}
+
+/**
+ * PATCH /api/admin/users/:id (step-up on the route): exactly one of `status` / `role`, in one transaction
+ * with its audit row. Approve (pending → active) joins the invite's group via wishlist's `joinGroup`;
+ * pendings older than 7 days can't be approved. Suspend kills sessions and revokes the user's invites.
+ * Role changes revoke the user's sessions (they sign in again; new admins must enroll TOTP).
+ * Admins can't change their own status or role, and the last active admin can't be removed.
+ */
+export async function updateUser(actorId: string, id: string, p: { status?: 'active' | 'suspended'; role?: Role }, ipPrefix: string): Promise<AdminUserRow> {
+  if ((p.status === undefined) === (p.role === undefined)) throw new HttpError('bad_request', 400, 'send exactly one of status or role');
+  if (id === actorId) throw new HttpError('conflict', 409, 'you cannot change your own account here');
+  await tx(async (c) => {
+    // Same lock order as account deletion: active admins, then the target.
+    const admins = await query<{ id: string }>("select id from users where role = 'admin' and status = 'active' order by id for update", [], c);
+    const [u] = await query<{ role: Role; status: UserStatus; fresh: boolean; invited_via: Buffer | null }>(
+      "select role, status, created_at > now() - interval '7 days' as fresh, invited_via from users where id = $1 and status <> 'deleted' for update",
+      [id],
+      c,
+    );
+    notFoundUnless(u);
+    const lastAdmin = u.role === 'admin' && u.status === 'active' && admins.length <= 1;
+    const log = (action: string, meta: Record<string, unknown> = {}) => audit({ action: `admin.${action}`, actorId, ipPrefix, target: id, meta }, c);
+    if (p.status === 'active') {
+      if (u.status === 'pending') {
+        if (!u.fresh) throw new HttpError('conflict', 409, 'this sign-up expired (older than 7 days)');
+        const [inv] = u.invited_via ? await query<{ group_id: string | null }>('select group_id from invites where token_hash = $1', [u.invited_via], c) : [];
+        if (inv?.group_id) await joinGroup(id, inv.group_id, c);
+        await query("update users set status = 'active' where id = $1", [id], c);
+        await log('user_approve', { group: !!inv?.group_id });
+      } else if (u.status === 'suspended') {
+        await query("update users set status = 'active' where id = $1", [id], c);
+        await log('user_unsuspend');
+      }
+    } else if (p.status === 'suspended') {
+      if (lastAdmin) throw new HttpError('conflict', 409, 'the last admin cannot be suspended');
+      if (u.status !== 'suspended') {
+        await query("update users set status = 'suspended' where id = $1", [id], c);
+        await revokeAllSessions(id, c);
+        await revokeInvitesBy({ createdBy: id }, c);
+        await log(u.status === 'pending' ? 'user_reject' : 'user_suspend');
+      }
+    } else if (p.role && p.role !== u.role) {
+      if (u.status !== 'active') throw new HttpError('conflict', 409, 'only active accounts can change role');
+      if (lastAdmin) throw new HttpError('conflict', 409, 'the last admin cannot be demoted');
+      await query('update users set role = $2 where id = $1', [id, p.role], c);
+      await revokeAllSessions(id, c);
+      await log('user_role', { role: p.role });
+    }
+  });
+  return getUser(id);
+}
+
+/**
+ * POST /api/admin/users/:id/reset-link (step-up on the route): a single-use 24 h link, audited.
+ * @returns `{url}` to hand over out of band (no email in v1).
+ */
+export async function issueResetLink(actorId: string, id: string, ipPrefix: string): Promise<{ url: string }> {
+  const token = await issueResetToken(id);
+  notFoundUnless(token);
+  await audit({ action: 'admin.reset_link', actorId, ipPrefix, target: id });
+  return { url: resetUrl(token) };
+}

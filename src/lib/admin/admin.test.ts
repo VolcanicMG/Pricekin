@@ -1,0 +1,210 @@
+import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { GET as auditGET } from '@/app/api/admin/audit/route';
+import { DELETE as inviteDELETE } from '@/app/api/admin/invites/[id]/route';
+import { GET as invitesGET, POST as invitesPOST } from '@/app/api/admin/invites/route';
+import { DELETE as pushDELETE, GET as pushGET, POST as pushPOST } from '@/app/api/admin/push/route';
+import { DELETE as secretDELETE, PUT as secretPUT } from '@/app/api/admin/secrets/[name]/route';
+import { GET as secretsGET } from '@/app/api/admin/secrets/route';
+import { GET as settingsGET, PATCH as settingsPATCH } from '@/app/api/admin/settings/route';
+import { POST as resetLinkPOST } from '@/app/api/admin/users/[id]/reset-link/route';
+import { GET as userGET, PATCH as userPATCH } from '@/app/api/admin/users/[id]/route';
+import { GET as usersGET } from '@/app/api/admin/users/route';
+import { mintInvite } from '@/lib/auth/invites';
+import { createSession } from '@/lib/auth/session';
+import { pool, query } from '@/lib/db';
+import { __resetRateLimitsForTests } from '@/lib/http/rateLimit';
+import { normalizeRetailer } from './settings';
+
+const ORIGIN = process.env.APP_ORIGIN!;
+type Handler = (req: Request, ctx?: { params?: Promise<Record<string, string>> }) => Promise<Response>;
+const call = (h: Handler, cookie: string, o: { method?: string; body?: unknown; params?: Record<string, string>; qs?: string } = {}) =>
+  h(
+    new Request(`${ORIGIN}/api/admin/x${o.qs ?? ''}`, {
+      method: o.method ?? 'GET',
+      headers: { cookie, 'x-real-ip': '192.0.2.10', ...(o.method && o.method !== 'GET' ? { origin: ORIGIN, 'x-pricekin': '1' } : {}) },
+      body: o.body === undefined ? undefined : JSON.stringify(o.body),
+    }),
+    { params: Promise.resolve(o.params ?? {}) },
+  );
+const json = async (r: Response) => r.json() as Promise<Record<string, unknown>>;
+
+let n = 0;
+async function mkUser(o: { role?: 'admin' | 'member'; status?: string; totp?: boolean; invitedVia?: Buffer } = {}) {
+  const [u] = await query<{ id: string }>(
+    `insert into users (email, display_name, password_hash, role, status, totp_enabled, invited_via)
+     values ($1, 'User', 'x', $2, $3, $4, $5) returning id`,
+    [`a${++n}.${Date.now()}@example.test`, o.role ?? 'member', o.status ?? 'active', o.totp ?? false, o.invitedVia ?? null],
+  );
+  return u!.id;
+}
+/** A session cookie; `stepUp` stamps a fresh step-up. */
+async function cookieFor(id: string, stepUp = true) {
+  const s = await createSession(id);
+  if (stepUp) await query('update sessions set step_up_at = now() where token_hash = $1', [s.tokenHash]);
+  return `__Host-pk_session=${s.token}`;
+}
+async function admin() {
+  const id = await mkUser({ role: 'admin', totp: true });
+  return { id, cookie: await cookieFor(id) };
+}
+
+beforeEach(() => __resetRateLimitsForTests());
+afterAll(() => pool.end());
+vi.spyOn(console, 'log').mockImplementation(() => {});
+
+describe('admin gate (v0.3/H4d)', () => {
+  it('404 for members, totp_required before enrollment, step_up_required on mutations', async () => {
+    const member = await cookieFor(await mkUser());
+    for (const h of [settingsGET, usersGET, invitesGET, auditGET, secretsGET, pushGET]) expect((await call(h, member)).status).toBe(404);
+    const noTotp = await cookieFor(await mkUser({ role: 'admin' }));
+    expect((await json(await call(settingsGET, noTotp))).error).toMatchObject({ code: 'totp_required' });
+    const fresh = await cookieFor(await mkUser({ role: 'admin', totp: true }), false);
+    expect((await call(settingsGET, fresh)).status).toBe(200);
+    const r = await call(settingsPATCH, fresh, { method: 'PATCH', body: { registrationMode: 'approval' } });
+    expect((await json(r)).error).toMatchObject({ code: 'step_up_required' });
+  });
+});
+
+describe('settings', () => {
+  it('registration mode + trusted retailers (hostnames, www stripped, deduped, ≤50), audited', async () => {
+    const a = await admin();
+    const r = await call(settingsPATCH, a.cookie, {
+      method: 'PATCH',
+      body: { registrationMode: 'approval', trustedRetailers: ['WWW.Shop.Example.com', 'shop.example.com', 'store.example.co.uk'] },
+    });
+    expect(await json(r)).toEqual({ registrationMode: 'approval', trustedRetailers: ['shop.example.com', 'store.example.co.uk'] });
+    expect(await json(await call(settingsGET, a.cookie))).toMatchObject({ registrationMode: 'approval' });
+    for (const bad of ['https://shop.example.com', 'shop.example.com:443', 'shop.example.com/p', '203.0.113.5', 'localhost', 'a..b.com', '-x.example.com', '[::1]']) {
+      expect(() => normalizeRetailer(bad)).toThrow();
+      expect((await call(settingsPATCH, a.cookie, { method: 'PATCH', body: { trustedRetailers: [bad] } })).status).toBe(400);
+    }
+    const many = Array.from({ length: 51 }, (_, i) => `s${i}.example.com`);
+    expect((await call(settingsPATCH, a.cookie, { method: 'PATCH', body: { trustedRetailers: many } })).status).toBe(400);
+    expect((await call(settingsPATCH, a.cookie, { method: 'PATCH', body: { registrationMode: 'open' } })).status).toBe(400);
+    const [row] = await query<{ meta: Record<string, unknown> }>("select meta from audit_log where action = 'settings.update' and actor_id = $1", [a.id]);
+    expect(row!.meta).toMatchObject({ registrationMode: 'approval' });
+    await call(settingsPATCH, a.cookie, { method: 'PATCH', body: { registrationMode: 'invite_only' } });
+  });
+});
+
+describe('users', () => {
+  it('list shows viaInvite (group + minter) for group-invite pendings', async () => {
+    const a = await admin();
+    const owner = await mkUser();
+    const [g] = await query<{ id: string }>("insert into groups (name, created_by) values ('Fam', $1) returning id", [owner]);
+    const { row } = await mintInvite({ kind: 'group', groupId: g!.id, createdBy: owner });
+    const p = await mkUser({ status: 'pending', invitedVia: Buffer.from(row.id, 'hex') });
+    const list = (await (await call(usersGET, a.cookie)).json()) as { id: string; viaInvite: unknown }[];
+    expect(list.find((u) => u.id === p)!.viaInvite).toEqual({ kind: 'group', groupName: 'Fam', createdBy: { id: owner, displayName: 'User' } });
+    expect((await call(userGET, a.cookie, { params: { id: p } })).status).toBe(200);
+    expect((await call(userGET, a.cookie, { params: { id: 'nope' } })).status).toBe(404);
+  });
+
+  it('approve: pending → active; expired pendings refused; group-invite approval goes through joinGroup', async () => {
+    const a = await admin();
+    const p = await mkUser({ status: 'pending' });
+    expect(await json(await call(userPATCH, a.cookie, { method: 'PATCH', params: { id: p }, body: { status: 'active' } }))).toMatchObject({ status: 'active' });
+    const old = await mkUser({ status: 'pending' });
+    await query("update users set created_at = now() - interval '8 days' where id = $1", [old]);
+    expect((await call(userPATCH, a.cookie, { method: 'PATCH', params: { id: old }, body: { status: 'active' } })).status).toBe(409);
+    // TODO(v0.5 merge): joinGroup is a fail-closed shim, so a group-invite approval is refused and nothing changes.
+    const owner = await mkUser();
+    const [g] = await query<{ id: string }>("insert into groups (name, created_by) values ('G', $1) returning id", [owner]);
+    const { row } = await mintInvite({ kind: 'group', groupId: g!.id, createdBy: owner });
+    const gp = await mkUser({ status: 'pending', invitedVia: Buffer.from(row.id, 'hex') });
+    expect((await call(userPATCH, a.cookie, { method: 'PATCH', params: { id: gp }, body: { status: 'active' } })).status).toBe(400);
+    expect((await query<{ status: string }>('select status from users where id = $1', [gp]))[0]!.status).toBe('pending');
+  });
+
+  it('suspend kills sessions and revokes the user invites in one tx with its audit row', async () => {
+    const a = await admin();
+    const u = await mkUser();
+    const c = await cookieFor(u);
+    await mintInvite({ kind: 'account', groupId: null, createdBy: u });
+    const r = await call(userPATCH, a.cookie, { method: 'PATCH', params: { id: u }, body: { status: 'suspended' } });
+    expect(await json(r)).toMatchObject({ status: 'suspended' });
+    expect(await query('select 1 from sessions where user_id = $1', [u])).toHaveLength(0);
+    expect(await query('select 1 from invites where created_by = $1 and revoked_at is null', [u])).toHaveLength(0);
+    expect(await query("select 1 from audit_log where action = 'admin.user_suspend' and target = $1", [u])).toHaveLength(1);
+    expect((await call(usersGET, c)).status).toBe(401);
+    expect(await json(await call(userPATCH, a.cookie, { method: 'PATCH', params: { id: u }, body: { status: 'active' } }))).toMatchObject({ status: 'active' });
+  });
+
+  it('role change revokes sessions; no self changes; exactly one field', async () => {
+    const a = await admin();
+    const u = await mkUser();
+    await cookieFor(u);
+    expect(await json(await call(userPATCH, a.cookie, { method: 'PATCH', params: { id: u }, body: { role: 'admin' } }))).toMatchObject({ role: 'admin' });
+    expect(await query('select 1 from sessions where user_id = $1', [u])).toHaveLength(0);
+    expect((await call(userPATCH, a.cookie, { method: 'PATCH', params: { id: a.id }, body: { role: 'member' } })).status).toBe(409);
+    expect((await call(userPATCH, a.cookie, { method: 'PATCH', params: { id: a.id }, body: { status: 'suspended' } })).status).toBe(409);
+    expect((await call(userPATCH, a.cookie, { method: 'PATCH', params: { id: u }, body: { role: 'member', status: 'active' } })).status).toBe(400);
+    expect((await call(userPATCH, a.cookie, { method: 'PATCH', params: { id: u }, body: {} })).status).toBe(400);
+  });
+
+  it('reset-link returns a one-time /reset# url and is audited', async () => {
+    const a = await admin();
+    const u = await mkUser();
+    const { url } = (await json(await call(resetLinkPOST, a.cookie, { method: 'POST', params: { id: u } }))) as { url: string };
+    expect(url.startsWith(`${ORIGIN}/reset#${u}.`)).toBe(true);
+    expect((await call(resetLinkPOST, a.cookie, { method: 'POST', params: { id: await mkUser({ status: 'pending' }) } })).status).toBe(404);
+  });
+});
+
+describe('invites, audit, secrets, push', () => {
+  it('mint returns {invite, url} once; list; revoke; second revoke 404', async () => {
+    const a = await admin();
+    const r = (await json(await call(invitesPOST, a.cookie, { method: 'POST', body: { maxUses: 3, ttlDays: 2 } }))) as { invite: { id: string; maxUses: number }; url: string };
+    expect(r.invite.maxUses).toBe(3);
+    expect(r.url).toMatch(new RegExp(`^${ORIGIN}/invite#[\\w-]{43}$`));
+    const list = (await (await call(invitesGET, a.cookie)).json()) as { id: string }[];
+    expect(list.map((i) => i.id)).toContain(r.invite.id);
+    expect(JSON.stringify(list)).not.toContain(r.url.split('#')[1]);
+    expect((await call(invitesPOST, a.cookie, { method: 'POST', body: { maxUses: 26 } })).status).toBe(400);
+    expect((await call(inviteDELETE, a.cookie, { method: 'DELETE', params: { id: r.invite.id } })).status).toBe(204);
+    expect((await call(inviteDELETE, a.cookie, { method: 'DELETE', params: { id: r.invite.id } })).status).toBe(404);
+    expect((await call(inviteDELETE, a.cookie, { method: 'DELETE', params: { id: 'zz' } })).status).toBe(404);
+  });
+
+  it('audit log pages by keyset cursor; bad cursor 400', async () => {
+    const a = await admin();
+    for (let i = 0; i < 3; i++) await call(invitesPOST, a.cookie, { method: 'POST', body: {} });
+    const p1 = (await json(await call(auditGET, a.cookie, { qs: '?limit=2' }))) as { rows: { id: string }[]; nextCursor: string };
+    expect(p1.rows).toHaveLength(2);
+    const p2 = (await json(await call(auditGET, a.cookie, { qs: `?limit=2&before=${p1.nextCursor}` }))) as { rows: { id: string }[] };
+    expect(p2.rows.map((r) => r.id)).not.toContain(p1.rows[0]!.id);
+    expect(BigInt(p2.rows[0]!.id) < BigInt(p1.rows[1]!.id)).toBe(true);
+    expect((await call(auditGET, a.cookie, { qs: '?before=garbage' })).status).toBe(400);
+    expect((await call(auditGET, a.cookie, { qs: '?limit=201' })).status).toBe(400);
+  });
+
+  it('secrets: status only; PUT/DELETE ai_key with step-up, audited without the value; other names 404', async () => {
+    const a = await admin();
+    const put = await call(secretPUT, a.cookie, { method: 'PUT', params: { name: 'ai_key' }, body: { value: 'sk-admin-secret-value' } });
+    expect(put.status).toBe(204);
+    const status = await (await call(secretsGET, a.cookie)).text();
+    expect(status).not.toContain('sk-admin-secret-value');
+    expect(JSON.parse(status)).toContainEqual(expect.objectContaining({ name: 'ai_key', configured: true, source: 'db' }));
+    const rows = await query<{ ip_prefix: string }>("select ip_prefix from audit_log where action = 'secret.set' and actor_id = $1", [a.id]);
+    expect(rows).toEqual([{ ip_prefix: '192.0.2.10/32' }]);
+    expect(JSON.stringify(await query('select meta from audit_log where actor_id = $1', [a.id]))).not.toContain('sk-admin');
+    expect((await call(secretPUT, a.cookie, { method: 'PUT', params: { name: 'vapid_private_key' }, body: { value: 'x' } })).status).toBe(404);
+    expect((await call(secretDELETE, a.cookie, { method: 'DELETE', params: { name: 'ai_key' } })).status).toBe(204);
+  });
+
+  it('push: enable is idempotent, rotate makes a new pair, disable removes both halves', async () => {
+    const a = await admin();
+    expect(await json(await call(pushGET, a.cookie))).toEqual({ vapidPublicKey: null });
+    const k1 = (await json(await call(pushPOST, a.cookie, { method: 'POST' }))).vapidPublicKey as string;
+    expect(k1).toMatch(/^[\w-]{80,100}$/);
+    expect((await json(await call(pushPOST, a.cookie, { method: 'POST', body: {} }))).vapidPublicKey).toBe(k1);
+    const both = await Promise.all([call(pushPOST, a.cookie, { method: 'POST' }), call(pushPOST, a.cookie, { method: 'POST' })]);
+    for (const r of both) expect((await json(r)).vapidPublicKey).toBe(k1);
+    const k2 = (await json(await call(pushPOST, a.cookie, { method: 'POST', body: { rotate: true } }))).vapidPublicKey;
+    expect(k2).not.toBe(k1);
+    expect(await json(await call(pushGET, a.cookie))).toEqual({ vapidPublicKey: k2 });
+    expect((await call(pushDELETE, a.cookie, { method: 'DELETE' })).status).toBe(204);
+    expect(await json(await call(pushGET, a.cookie))).toEqual({ vapidPublicKey: null });
+    expect(await query("select 1 from app_secrets where name = 'vapid_private_key'")).toHaveLength(0);
+  });
+});

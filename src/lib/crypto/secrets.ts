@@ -2,6 +2,7 @@ import 'server-only';
 import { createCipheriv, createDecipheriv, createHash, createHmac, hkdfSync, randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { audit } from '@/lib/audit/audit';
+import type { PoolClient } from 'pg';
 import { query, tx, type Db } from '@/lib/db';
 import { HttpError } from '@/lib/http/errors';
 import type { AiConfig, SecretName, SecretStatus } from '@/lib/types';
@@ -171,17 +172,23 @@ export async function getSecret(name: SecretName): Promise<string | null> {
   return (await openStored(name))?.value ?? envValue(name);
 }
 
+/** Audit context and optional transaction for secret writes. */
+export type SecretWriteOpts = { ipPrefix?: string | null; db?: PoolClient };
+
+const inTx = <T>(db: PoolClient | undefined, fn: (c: PoolClient) => Promise<T>): Promise<T> => (db ? fn(db) : tx(fn));
+
 /**
  * Sets or replaces a secret (C4 write-only) and audits it without the value (C5).
  * Step-up is enforced by the admin route, not here.
  * @param name Secret to set.
  * @param value Plaintext, 1..8192 chars.
  * @param actorId Admin making the change (null for CLI).
+ * @param o.db Run inside the caller's transaction (e.g. push setup); else its own.
  */
-export async function setSecret(name: SecretName, value: string, actorId: string | null): Promise<void> {
+export async function setSecret(name: SecretName, value: string, actorId: string | null, o: SecretWriteOpts = {}): Promise<void> {
   if (!NAMES.includes(name)) throw new HttpError('bad_request', 400, 'unknown secret');
   if (typeof value !== 'string' || value.length < 1 || value.length > MAX_SECRET) throw new HttpError('bad_request', 400, 'secret value must be 1..8192 chars');
-  await tx(async (c) => {
+  await inTx(o.db, async (c) => {
     const aad = await aadFor(name, c);
     await query(
       `insert into app_secrets (name, envelope, aad_context, updated_by, updated_at) values ($1, $2, $3, $4, now())
@@ -190,7 +197,7 @@ export async function setSecret(name: SecretName, value: string, actorId: string
       [name, seal(value, aad), aad, actorId],
       c,
     );
-    await audit({ action: 'secret.set', actorId, target: name }, c);
+    await audit({ action: 'secret.set', actorId, ipPrefix: o.ipPrefix ?? null, target: name }, c);
   });
 }
 
@@ -199,10 +206,10 @@ export async function setSecret(name: SecretName, value: string, actorId: string
  * @param name Secret to delete.
  * @param actorId Admin making the change (null for CLI).
  */
-export async function deleteSecret(name: SecretName, actorId: string | null): Promise<void> {
-  await tx(async (c) => {
+export async function deleteSecret(name: SecretName, actorId: string | null, o: SecretWriteOpts = {}): Promise<void> {
+  await inTx(o.db, async (c) => {
     await query('delete from app_secrets where name = $1', [name], c);
-    await audit({ action: 'secret.delete', actorId, target: name }, c);
+    await audit({ action: 'secret.delete', actorId, ipPrefix: o.ipPrefix ?? null, target: name }, c);
   });
 }
 
