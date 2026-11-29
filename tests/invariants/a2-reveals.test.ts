@@ -20,8 +20,8 @@ async function setup(grabbers: number) {
   const gs: Actor[] = [];
   for (let i = 0; i < 3; i++) gs.push(await user({ name: `Grabber ${i} ${owner.id.slice(0, 6)}` }));
   const g = await group(owner, gs);
-  const id = await item(owner, { mode: 'group', groups: [g] });
-  for (const x of gs.slice(0, grabbers)) await grab(id, x, { amountCents: 500 });
+  const id = await item(owner, { groups: [g] });
+  for (const [n, x] of gs.slice(0, grabbers).entries()) await grab(id, x, { amountCents: 500, targetCents: n ? undefined : 10000 });
   return { owner, gs, g, id };
 }
 

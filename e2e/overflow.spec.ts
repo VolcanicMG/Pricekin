@@ -16,7 +16,7 @@ test('longest strings at 320 px: wishlist, item, group, notifications, account',
   const groupId = sql(`insert into groups (name, created_by) values ('${'Ǥ'.repeat(100)}', '${userId}') returning id`).split('\n')[0];
   sql(`insert into group_members (group_id, user_id, role) values ('${groupId}', '${userId}', 'admin')`);
   const itemId = sql(
-    `insert into items (owner_id, title, notes, url, mode) values ('${userId}', '${longTitle}', '${longNotes}', 'https://shop.example.com/${'p'.repeat(1500)}', 'solo') returning id`,
+    `insert into items (owner_id, title, notes, url) values ('${userId}', '${longTitle}', '${longNotes}', 'https://shop.example.com/${'p'.repeat(1500)}') returning id`,
   ).split('\n')[0];
   sql(`insert into item_groups (item_id, group_id) values ('${itemId}', '${groupId}')`);
   sql(`insert into occasions (owner_id, name, on_date) values ('${userId}', '${'Birthday'.repeat(12)}', current_date + 30)`);

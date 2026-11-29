@@ -21,11 +21,11 @@ const base = { notes: '', priority: 3, productId: null, occasionId: null, status
 
 // A1: owner items carry item fields only.
 const ownerItems: OwnerItem[] = [
-  { ...base, id: 'i-1', title: LONG.title, url: LONG.url, notes: 'Black, not silver. The over-ear ones, not the earbuds.', priority: 5, productId: 'p-1', occasionId: 'o-xmas', mode: 'solo', targetCents: null, groupIds: ['g-fam', 'g-work'] },
-  { ...base, id: 'i-2', title: 'Stand mixer', url: null, occasionId: 'o-long', mode: 'group', targetCents: 42999, groupIds: ['g-fam'] },
-  { ...base, id: 'i-3', title: 'Wool socks', url: null, priority: 1, mode: 'solo', targetCents: null, groupIds: [] },
-  { ...base, id: 'i-4', title: 'Plant stand', url: null, occasionId: 'o-past', status: 'past', pastAt: T, mode: 'solo', targetCents: null, groupIds: ['g-fam'] },
-  { ...base, id: 'i-5', title: LONG.title, url: null, occasionId: 'o-past', status: 'past', pastAt: T, mode: 'group', targetCents: null, groupIds: ['g-fam'] },
+  { ...base, id: 'i-1', title: LONG.title, url: LONG.url, notes: 'Black, not silver. The over-ear ones, not the earbuds.', priority: 5, productId: 'p-1', occasionId: 'o-xmas', groupIds: ['g-fam', 'g-work'] },
+  { ...base, id: 'i-2', title: 'Stand mixer', url: null, occasionId: 'o-long', groupIds: ['g-fam'] },
+  { ...base, id: 'i-3', title: 'Wool socks', url: null, priority: 1, groupIds: [] },
+  { ...base, id: 'i-4', title: 'Plant stand', url: null, occasionId: 'o-past', status: 'past', pastAt: T, groupIds: ['g-fam'] },
+  { ...base, id: 'i-5', title: LONG.title, url: null, occasionId: 'o-past', status: 'past', pastAt: T, groupIds: ['g-fam'] },
 ];
 
 const grab = (g: Partial<OwnGrab>): OwnGrab => ({ id: 'gr-1', state: 'reserved', amountCents: null, note: '', createdAt: T, updatedAt: T, ...g });

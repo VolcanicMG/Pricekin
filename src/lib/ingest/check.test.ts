@@ -110,7 +110,7 @@ describe('checkListing', () => {
     const b = await listing();
     const [u] = await query<{ id: string }>("insert into users (email, display_name, password_hash, status, role) values ($1, 'T', 'x', 'active', 'member') returning id", [`w${n}@t`]);
     await query('insert into watches (user_id, product_id) values ($1, $2)', [u!.id, b.productId]);
-    const [item] = await query<{ id: string }>("insert into items (owner_id, product_id, title, mode) values ($1, $2, 'i', 'solo') returning id", [u!.id, b.productId]);
+    const [item] = await query<{ id: string }>("insert into items (owner_id, product_id, title) values ($1, $2, 'i') returning id", [u!.id, b.productId]);
     await query(`insert into app_settings (key, value) values ('trusted_retailers', '["shop.test"]') on conflict (key) do update set value = excluded.value`);
     ingestDeps.extract = async () => ex({ gtin, externalId: `EB-${n}` });
     try {

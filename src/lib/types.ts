@@ -239,6 +239,7 @@ export type Watch = { productId: string; title: string; imageId: string | null; 
 /** v0.8 saved search (catalog). `aiDiscovery` sends `q` to the admin-connected AI provider. */
 export type SavedSearch = { id: string; q: string; maxCents: number | null; aiDiscovery: boolean; lastRunAt: string | null; nextRunAt: string; createdAt: string; matchCount: number };
 
+/** v0.12: the gift type is giver-side (`gift_claims`), chosen by the first giver; never on the owner's item. */
 export type ItemMode = 'solo' | 'group';
 export type ItemStatus = 'active' | 'past' | 'removed';
 export type GrabState = 'reserved' | 'bought';
@@ -263,8 +264,6 @@ type ItemFields = {
   priority: number;
   productId: string | null;
   occasionId: string | null;
-  mode: ItemMode;
-  targetCents: number | null;
   status: ItemStatus;
   createdAt: string;
   pastAt: string | null;
@@ -286,7 +285,7 @@ export type OwnGrab = { id: string; state: GrabState; amountCents: number | null
  */
 export type Contributor = { displayName: string | null; state: GrabState; amountCents: number | null; note: string; isMe: boolean };
 
-type MemberItemBase = Omit<ItemFields, 'mode' | 'targetCents'> & {
+type MemberItemBase = ItemFields & {
   owner: UserRef;
   /** Groups the item is shared to that the viewer is also in. */
   groupIds: string[];
@@ -295,6 +294,8 @@ type MemberItemBase = Omit<ItemFields, 'mode' | 'targetCents'> & {
 /**
  * Item as a group member sees it (view matrix). Never the viewer's own items (A1); items not
  * shared to one of the viewer's groups are absent, not redacted. Discriminate on `mode`, then `viewer`.
+ * v0.12: `mode`/`targetCents` come from the givers' claim. An unclaimed item reads as solo + `claim: 'none'`
+ * (available: a giver may reserve it or start a group gift).
  */
 export type MemberItem =
   | (MemberItemBase & { mode: 'solo'; targetCents: null } & (
@@ -425,6 +426,6 @@ export type DeleteSavedSearchesForUser = (userId: string, db: DbClient) => Promi
 export type Notify = <K extends NotificationKind>(userId: string, kind: K, payload: NotificationPayloads[K], db?: DbClient) => Promise<void>;
 
 // A1 by type: adding any grab-derived key to OwnerItem breaks the build.
-type GrabKey = 'claim' | 'contributors' | 'funded' | 'myGrab' | 'grabbed' | 'grabs' | 'grabCount' | 'viewer';
+type GrabKey = 'claim' | 'contributors' | 'funded' | 'myGrab' | 'grabbed' | 'grabs' | 'grabCount' | 'viewer' | 'mode' | 'targetCents';
 const _a1: Extract<keyof OwnerItem, GrabKey> extends never ? true : never = true;
 void _a1;

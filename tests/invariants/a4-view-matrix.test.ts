@@ -13,7 +13,7 @@ describe('A4 view matrix', () => {
   it.skipIf(missing('GET /api/items?group=x', 'GET /api/items/x', 'POST /api/items/x/grab'))('solo item: member sees claim only, grabber sees own grab', async () => {
     const [owner, member, grabber] = [await user(), await user(), await user({ name: 'Secret Santa Solo' })];
     const g = await group(owner, [member, grabber]);
-    const id = await item(owner, { mode: 'solo', groups: [g] });
+    const id = await item(owner, { groups: [g] });
 
     expect((await inGroup(g, member, id))?.claim).toBe('none');
     await grab(id, grabber, { note: 'hidden note' });
@@ -35,8 +35,8 @@ describe('A4 view matrix', () => {
       const [a, b, bystander] = [await user({ name: 'Contrib A' }), await user({ name: 'Contrib B' }), await user()];
       const g1 = await group(owner, [a, bystander]);
       const g2 = await group(owner, [b]); // b shares no group with a
-      const id = await item(owner, { mode: 'group', groups: [g1, g2], targetCents: 10000 });
-      await grab(id, a, { amountCents: 3000, note: 'a note' });
+      const id = await item(owner, { groups: [g1, g2] });
+      await grab(id, a, { amountCents: 3000, note: 'a note', targetCents: 10000 });
       await grab(id, b, { amountCents: 2000, note: 'b note' });
 
       const seen = (await one(id, bystander)).json;

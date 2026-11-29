@@ -7,7 +7,8 @@ import { type Actor, api, deepKeys, grab, group, has, item, median, missing, pro
 
 afterAll(() => pool.end());
 
-const GRAB_KEYS = /^(claim|contributors?|funded|myGrab|grab\w*|grabbed|grabber\w*|reserved|bought|viewer|amountCents|watch(ers|ing|Count))$/;
+// v0.12: the gift type and goal are giver-side too, so `mode`/`targetCents` must never reach the owner.
+const GRAB_KEYS = /^(claim|contributors?|funded|myGrab|grab\w*|grabbed|grabber\w*|reserved|bought|viewer|amountCents|mode|targetCents|gift\w*|watch(ers|ing|Count))$/;
 
 /** Every owner-facing GET that could leak, for one owner/item/group/product. Missing routes are left out. */
 function ownerReads(itemId: string, groupId: string, productId: string): string[] {
@@ -41,7 +42,7 @@ describe('A1 owner reads are identical for 0, 1, N grabs', () => {
       const owner = await user();
       const grabbers = [await user(), await user(), await user()];
       const g = await group(owner, grabbers);
-      const id = await item(owner, { mode, groups: [g], targetCents: mode === 'group' ? 10000 : undefined });
+      const id = await item(owner, { groups: [g] });
       const { productId } = await product({ createdBy: grabbers[0] });
       await query('update items set product_id = $2 where id = $1', [id, productId]);
       // An explicit watch by the owner so /api/watches has a row whose stats could leak.
@@ -49,7 +50,7 @@ describe('A1 owner reads are identical for 0, 1, N grabs', () => {
       const paths = ownerReads(id, g, productId);
 
       const zero = await snapshot(owner, paths);
-      await grab(id, grabbers[0]!, { amountCents: mode === 'group' ? 2500 : undefined, note: 'from QA 1' });
+      await grab(id, grabbers[0]!, mode === 'group' ? { amountCents: 2500, targetCents: 10000, note: 'from QA 1' } : { note: 'from QA 1' });
       const one = await snapshot(owner, paths);
       if (mode === 'group') {
         await grab(id, grabbers[1]!, { amountCents: 5000, note: 'from QA 2' });
@@ -71,6 +72,33 @@ describe('A1 owner reads are identical for 0, 1, N grabs', () => {
       }
     });
   }
+
+  it.skipIf(missing('GET /api/items?owner=me', 'GET /api/items/x'))('v0.12: byte-identical owner JSON when a group gift is started or a reservation converted', async () => {
+    const owner = await user();
+    const [a, b, c] = [await user(), await user(), await user()];
+    const g = await group(owner, [a, b, c]);
+    const started = await item(owner, { groups: [g] });
+    const converted = await item(owner, { groups: [g] });
+    const { productId } = await product();
+    const paths = [...new Set([...ownerReads(started, g, productId), ...ownerReads(converted, g, productId)])];
+    const zero = await snapshot(owner, paths);
+
+    await grab(started, a, { targetCents: 20000, amountCents: 5000, note: 'started it' });
+    await grab(converted, b, { note: 'solo first' });
+    const one = await snapshot(owner, paths);
+    const conv = await api('PATCH', `/api/items/${converted}/grab`, { as: b, body: { targetCents: 9000, amountCents: 3000 } });
+    expect(conv.status).toBe(200);
+    await grab(converted, c, { amountCents: 6000 });
+    await api('PATCH', `/api/items/${converted}/grab`, { as: c, body: { state: 'bought' } });
+    const after = await snapshot(owner, paths);
+
+    expect(one).toEqual(zero);
+    expect(after).toEqual(zero);
+    for (const text of Object.values(zero)) {
+      const body = JSON.parse(text.slice(text.indexOf(' ') + 1) || 'null');
+      expect(deepKeys(body).filter((k) => GRAB_KEYS.test(k))).toEqual([]);
+    }
+  });
 
   it.skipIf(missing('GET /api/items?owner=me'))('owner list is ordered by created_at, id (A10)', async () => {
     const owner = await user();
@@ -97,8 +125,9 @@ async function world(grabs: number, mode: 'solo' | 'group' = 'group'): Promise<W
   const owner = await user({ stepUp: true });
   const grabbers = [await user(), await user(), await user()];
   const g = await group(owner, grabbers);
-  const id = await item(owner, { mode, groups: [g] });
-  for (const gb of grabbers.slice(0, mode === 'solo' ? Math.min(grabs, 1) : grabs)) await grab(id, gb, { amountCents: 1000 });
+  const id = await item(owner, { groups: [g] });
+  for (const [n, gb] of grabbers.slice(0, mode === 'solo' ? Math.min(grabs, 1) : grabs).entries())
+    await grab(id, gb, mode === 'solo' ? {} : { amountCents: 1000, targetCents: n ? undefined : 10000 });
   return { owner, grabbers, g, id };
 }
 const ids = (w: World) => [w.id, w.g, w.owner.id, ...w.grabbers.map((x) => x.id)];
@@ -143,6 +172,7 @@ describe('A3 owner actions are identical regardless of grabs', () => {
   const LOCKS = [
     ['a grab row FOR UPDATE', 'select 1 from grabs where item_id = $1 for update'],
     ['an open grab transaction (item FOR KEY SHARE)', 'select 1 from items where id = $1 for key share'],
+    ['a gift claim FOR UPDATE (v0.12)', 'select 1 from gift_claims where item_id = $1 for update'],
   ] as const;
   for (const method of ['PATCH', 'DELETE'] as const)
     for (const [what, sql] of LOCKS)
@@ -163,12 +193,12 @@ describe('A3 owner actions are identical regardless of grabs', () => {
         }
       });
 
-  it.skipIf(missing('POST /api/items'))('items are soft-deleted only and mode is immutable', async () => {
+  it.skipIf(missing('POST /api/items'))('items are soft-deleted only; the owner can never set a gift type or goal (v0.12)', async () => {
     const owner = await user();
-    const id = await item(owner, { mode: 'solo' });
-    if (has('PATCH', `/api/items/${id}`)) {
-      const r = await api('PATCH', `/api/items/${id}`, { as: owner, body: { mode: 'group' } });
-      expect(r.status).toBe(400);
+    const id = await item(owner);
+    for (const extra of [{ mode: 'group' }, { targetCents: 5000 }]) {
+      expect((await api('POST', '/api/items', { as: owner, body: { title: 'x', ...extra } })).status).toBe(400);
+      if (has('PATCH', `/api/items/${id}`)) expect((await api('PATCH', `/api/items/${id}`, { as: owner, body: extra })).status).toBe(400);
     }
     if (has('DELETE', `/api/items/${id}`)) {
       await api('DELETE', `/api/items/${id}`, { as: owner });

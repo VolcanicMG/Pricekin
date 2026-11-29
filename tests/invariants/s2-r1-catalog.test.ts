@@ -110,7 +110,7 @@ describe('R1 no affiliate, no paid ranking', () => {
     const owner = await user();
     const r = await api('POST', '/api/items', {
       as: owner,
-      body: { title: 'QA tagged', url: 'https://www.amazon.com/dp/B000TEST?tag=evil-20', mode: 'solo', groupIds: [] },
+      body: { title: 'QA tagged', url: 'https://www.amazon.com/dp/B000TEST?tag=evil-20', groupIds: [] },
     });
     expect(r.status).toBeLessThan(300);
     expect(r.json.cleanedAffiliateTag).toBe(true);

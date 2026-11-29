@@ -79,7 +79,7 @@ describe('first run (Access model)', () => {
   let dir = '';
   beforeAll(async () => {
     // Empty users: clear what other files left (children first).
-    for (const t of ['grabs', 'reveal_requests', 'item_groups', 'items', 'group_members', 'groups', 'invites', 'users']) await query(`delete from ${t}`);
+    for (const t of ['grabs', 'gift_claims', 'reveal_requests', 'item_groups', 'items', 'group_members', 'groups', 'invites', 'users']) await query(`delete from ${t}`);
     dir = mkdtempSync(path.join(tmpdir(), 'pk-run-'));
     process.env.PRICEKIN_RUN_DIR = dir;
   });

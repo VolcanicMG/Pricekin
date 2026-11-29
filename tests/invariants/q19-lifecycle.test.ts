@@ -101,8 +101,8 @@ describe.skipIf(missing('DELETE /api/me'))('Q19-3 account deletion effects', () 
     const gid = await group(friend, [d, grabber]);
     const mine = await item(d, { groups: [gid], title: 'Q19 owned item' });
     await grab(mine, grabber);
-    const theirs = await item(friend, { mode: 'group', groups: [gid] });
-    await grab(theirs, d, { amountCents: 500 });
+    const theirs = await item(friend, { groups: [gid] });
+    await grab(theirs, d, { amountCents: 500, targetCents: 1000 });
     await query('insert into saved_searches (user_id, q) values ($1, $2)', [d.id, 'q19 leaver search']);
 
     const r = await api('DELETE', '/api/me', { as: d, body: {} });

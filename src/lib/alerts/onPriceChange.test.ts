@@ -53,7 +53,7 @@ describe('watches + onPriceChange', () => {
 
     const { json: g } = await call(groupsRoute.POST, owner, { body: { name: 'Fam' } });
     await joinGroup(grabber.id, g.id);
-    const { json: item } = await call(itemsRoute.POST, owner, { body: { title: 'Drone', mode: 'solo', groupIds: [g.id] } });
+    const { json: item } = await call(itemsRoute.POST, owner, { body: { title: 'Drone', groupIds: [g.id] } });
     await query('update items set product_id = $2 where id = $1', [item.id, productId]);
     await call(grabRoute.POST, grabber, { params: { id: item.id }, body: {} });
 
@@ -84,7 +84,7 @@ describe('watches + onPriceChange', () => {
     await call(watchRoute.PUT, owner, { method: 'PUT', params: { productId }, body: { targetPriceCents: 10000 } });
     const { json: g } = await call(groupsRoute.POST, owner, { body: { name: 'Fam' } });
     await joinGroup(grabber.id, g.id);
-    const { json: item } = await call(itemsRoute.POST, owner, { body: { title: 'Watch', mode: 'solo', groupIds: [g.id] } });
+    const { json: item } = await call(itemsRoute.POST, owner, { body: { title: 'Watch', groupIds: [g.id] } });
     await query('update items set product_id = $2 where id = $1', [item.id, productId]);
     await call(grabRoute.POST, grabber, { params: { id: item.id }, body: {} });
     // The grabber goes shopping at another retailer: a brand-new listing they created.
@@ -133,7 +133,7 @@ describe('v0.11 merged placeholders', () => {
     // A grabbed item still pointing at the placeholder.
     const { json: g } = await call(groupsRoute.POST, owner, { body: { name: 'Fam' } });
     await joinGroup(grabber.id, g.id);
-    const { json: item } = await call(itemsRoute.POST, owner, { body: { title: 'Thing', mode: 'solo', groupIds: [g.id] } });
+    const { json: item } = await call(itemsRoute.POST, owner, { body: { title: 'Thing', groupIds: [g.id] } });
     await query('update items set product_id = $2 where id = $1', [item.id, ph!.id]);
     await call(grabRoute.POST, grabber, { params: { id: item.id }, body: {} });
 

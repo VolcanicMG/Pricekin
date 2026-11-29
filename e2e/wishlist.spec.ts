@@ -1,5 +1,5 @@
 // Flow 1: setup → admin TOTP → group invite → signup pending → approval → group → wishlist → grab →
-// owner sees nothing → reveal → accept. Serial: each step builds on the last (first-run setup is once per DB).
+// owner sees nothing → reveal → accept → the giver turns it into a group gift / starts one (v0.12). Serial: each step builds on the last (first-run setup is once per DB).
 // Selectors match web c918a53.
 import { type Browser, type Locator, type Page, expect, test } from '@playwright/test';
 import { PASSWORD, apiFromPage, axe, freshTotp, setupToken, uniq } from './lib';
@@ -136,7 +136,7 @@ test('member reserves it; the owner’s view does not change at all (A1)', async
   await axe(famPage);
   await expect(famPage.getByText(/hidden from the owner/i).first()).toBeVisible(); // A9 note
   const card = famPage.getByRole('article', { name: itemTitle });
-  await card.getByRole('button', { name: 'Reserve' }).click();
+  await card.getByRole('button', { name: "I'll get it" }).click();
   await expect(card).toContainText('You reserved this.');
   const after = await ownerView(adminPage);
   expect(after).toBe(before);
@@ -165,4 +165,34 @@ test('owner asks who got it; the grabber accepts; the owner sees only that name'
   await again.getByRole('button', { name: 'Who got this?' }).click();
   await expect(again).toContainText(`Revealed by: ${fam.name}`);
   await axe(adminPage);
+});
+
+test('the grabber turns the reservation into a group gift; the owner’s view does not change (v0.12)', async () => {
+  const before = await ownerView(adminPage);
+  await famPage.goto(`/groups/${groupId}`);
+  const card = famPage.getByRole('article', { name: itemTitle });
+  await card.getByRole('button', { name: 'Turn into a group gift' }).click();
+  await card.getByLabel('Goal amount').fill('120');
+  await card.getByLabel('Your amount (optional)').fill('40');
+  await card.getByRole('button', { name: 'Make it a group gift' }).click();
+  await expect(card).toContainText(/40\.00 of .*120\.00/);
+  await expect(card).toContainText(`${fam.name} (you)`);
+  await axe(famPage);
+  expect(await ownerView(adminPage)).toBe(before);
+});
+
+test('a giver starts a group gift on an available item; the owner’s view does not change (v0.12)', async () => {
+  const title = `Stand mixer ${id}`;
+  const made = await apiFromPage(adminPage, 'POST', '/api/items', { title, groupIds: [groupId] });
+  expect(made.status).toBe(201);
+  const before = await ownerView(adminPage);
+  await famPage.goto(`/groups/${groupId}`);
+  const card = famPage.getByRole('article', { name: title });
+  await expect(card.getByRole('button', { name: "I'll get it" })).toBeVisible();
+  await card.getByRole('button', { name: 'Start a group gift' }).click();
+  await card.getByLabel('Goal amount').fill('300');
+  await card.getByRole('button', { name: 'Start group gift' }).click();
+  await expect(card).toContainText(/0\.00 of .*300\.00/);
+  await axe(famPage);
+  expect(await ownerView(adminPage)).toBe(before);
 });

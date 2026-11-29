@@ -60,14 +60,15 @@ describe('day-0 scaffold', () => {
     const a = await signedIn();
     const b = await signedIn();
     const [item] = await query<{ id: string }>(
-      "insert into items (owner_id, title, mode) values ($1, 'gift', 'solo') returning id",
+      "insert into items (owner_id, title) values ($1, 'gift') returning id",
       [owner.id],
     );
+    await query("insert into gift_claims (item_id, mode) values ($1, 'solo')", [item!.id]);
     await query("insert into grabs (item_id, mode, user_id) values ($1, 'solo', $2)", [item!.id, a.id]);
     await expect(query("insert into grabs (item_id, mode, user_id) values ($1, 'solo', $2)", [item!.id, b.id])).rejects.toThrow(
       /grabs_solo_one/,
     );
-    // mode must match the item's
+    // mode must match the givers' claim (v0.12)
     await expect(query("insert into grabs (item_id, mode, user_id) values ($1, 'group', $2)", [item!.id, b.id])).rejects.toThrow(
       /foreign key/,
     );

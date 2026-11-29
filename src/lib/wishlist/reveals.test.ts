@@ -20,8 +20,8 @@ async function setup(nGrabbers: number) {
   for (let i = 0; i < nGrabbers + 1; i++) fans.push(await user(`Fan${i}`));
   const { json: g } = await call(groupsRoute.POST, owner, { body: { name: 'Fam' } });
   for (const f of fans) await joinGroup(f.id, g.id);
-  const { json: item } = await call(itemsRoute.POST, owner, { body: { title: 'Bike', mode: 'group', groupIds: [g.id] } });
-  for (const f of fans.slice(0, nGrabbers)) await call(grabRoute.POST, f, { params: { id: item.id }, body: {} });
+  const { json: item } = await call(itemsRoute.POST, owner, { body: { title: 'Bike', groupIds: [g.id] } });
+  for (const [k, f] of fans.slice(0, nGrabbers).entries()) await call(grabRoute.POST, f, { params: { id: item.id }, body: k ? {} : { targetCents: 9000 } });
   return { owner, fans, item };
 }
 

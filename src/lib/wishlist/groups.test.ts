@@ -3,6 +3,7 @@ import * as groupsRoute from '@/app/api/groups/route';
 import * as groupRoute from '@/app/api/groups/[id]/route';
 import * as memberRoute from '@/app/api/groups/[id]/members/[userId]/route';
 import * as itemsRoute from '@/app/api/items/route';
+import * as grabRoute from '@/app/api/items/[id]/grab/route';
 import { pool, query } from '@/lib/db';
 import { joinGroup, leaveAllGroups } from './groups';
 import { removeAllItemsForUser } from './items';
@@ -62,7 +63,7 @@ describe('groups', () => {
     const a = await user();
     const b = await user();
     const id = await group(a, b);
-    const item = (await call(itemsRoute.POST, a, { body: { title: 'Kite', mode: 'solo', groupIds: [id] } })).json;
+    const item = (await call(itemsRoute.POST, a, { body: { title: 'Kite', groupIds: [id] } })).json;
     const res = await call(memberRoute.DELETE, a, { method: 'DELETE', params: { id, userId: 'me' } });
     expect(res.status).toBe(204);
     expect(await query('select 1 from item_groups where item_id = $1', [item.id])).toHaveLength(0);
@@ -95,8 +96,8 @@ describe('groups', () => {
     const a = await user();
     const b = await user();
     const id = await group(a, b);
-    const item = (await call(itemsRoute.POST, a, { body: { title: 'Kite', mode: 'solo', groupIds: [id] } })).json;
-    await query(`insert into grabs (item_id, mode, user_id) values ($1, 'solo', $2)`, [item.id, b.id]);
+    const item = (await call(itemsRoute.POST, a, { body: { title: 'Kite', groupIds: [id] } })).json;
+    await call(grabRoute.POST, b, { params: { id: item.id }, body: {} });
     await tx(async (c) => {
       await removeAllItemsForUser(a.id, c);
       await leaveAllGroups(a.id, c);

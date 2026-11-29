@@ -1,8 +1,8 @@
 'use client';
 import Link from 'next/link';
 import { useState } from 'react';
-import type { Group, ItemMode, Occasion, OwnerItem, OwnerRevealView } from '@/lib/types';
-import { api, ApiFailure, money, toCents, useApi, when } from '../api';
+import type { Group, Occasion, OwnerItem, OwnerRevealView } from '@/lib/types';
+import { api, ApiFailure, useApi, when } from '../api';
 import { ConfirmButton, Field, Note, useAction } from '../forms';
 import { Empty, ExtLink, Panel, Trunc } from '../ui';
 import { day, groupBy } from './util';
@@ -82,14 +82,10 @@ function OwnerItemRow({ item, ctx, onChange }: { item: OwnerItem; ctx: Ctx; onCh
     <article className="wl-item" aria-label={item.title}>
       <div className="row-between">
         <Trunc as="h3" text={item.title} className="grow wl-title" />
-        <span className="row" style={{ gap: 6 }}>
-          <span className="badge">{item.mode === 'group' ? 'Group gift' : 'Solo'}</span>
-          {item.groupIds.length === 0 && <span className="badge">Private draft</span>}
-        </span>
+        {item.groupIds.length === 0 && <span className="badge">Private draft</span>}
       </div>
       <p className="small muted wl-meta">
         <span className="mono">Priority {item.priority}/5</span>
-        {item.mode === 'group' && item.targetCents !== null && <span> · Target <span className="mono">{money(item.targetCents)}</span></span>}
         {shared.length > 0 && <span> · Shared to {shared.map((g) => g.name).join(', ')}</span>}
       </p>
       {item.notes && <p className="small muted">{item.notes}</p>}
@@ -148,10 +144,9 @@ function RevealBox({ itemId }: { itemId: string }) {
   );
 }
 
-/** Add (no `item`) or edit form. `mode` is set at create only (A3: immutable). */
+/** Add (no `item`) or edit form. No gift type: givers choose solo or group (v0.12). */
 function ItemForm({ item, ctx, onSaved, onCancel }: { item?: OwnerItem; ctx: Ctx; onSaved: (saved: OwnerItem) => void; onCancel?: () => void }) {
   const { run, busy, error, ok, dialog } = useAction();
-  const [mode, setMode] = useState<ItemMode>(item?.mode ?? 'solo');
   const [picked, setPicked] = useState<string[]>(item?.groupIds ?? []);
   const [cleaned, setCleaned] = useState(false);
   const p = item?.id ?? 'new';
@@ -170,9 +165,7 @@ function ItemForm({ item, ctx, onSaved, onCancel }: { item?: OwnerItem; ctx: Ctx
           notes: str('notes'),
           priority: Number(str('priority')),
           occasionId: str('occasionId') || null,
-          targetCents: mode === 'group' ? toCents(str('target')) : null,
           groupIds: picked,
-          ...(item ? {} : { mode }),
         };
         let saved: OwnerItem | undefined;
         const done = await run(async () => {
@@ -183,7 +176,6 @@ function ItemForm({ item, ctx, onSaved, onCancel }: { item?: OwnerItem; ctx: Ctx
           setCleaned(!!saved.cleanedAffiliateTag);
           form.reset();
           setPicked([]);
-          setMode('solo');
         }
         onSaved(saved);
       }}
@@ -209,19 +201,6 @@ function ItemForm({ item, ctx, onSaved, onCancel }: { item?: OwnerItem; ctx: Ctx
           </select>
         </div>
       </div>
-      {item ? (
-        <p className="small dim">{item.mode === 'group' ? 'Group gift' : 'Solo gift'} · mode can&apos;t be changed after creating an item.</p>
-      ) : (
-        <fieldset className="wl-fieldset stack-sm">
-          <legend className="label">Gift type</legend>
-          <label className="check"><input type="radio" name="mode" checked={mode === 'solo'} onChange={() => setMode('solo')} /> Solo: one person gets it</label>
-          <label className="check"><input type="radio" name="mode" checked={mode === 'group'} onChange={() => setMode('group')} /> Group: people chip in together</label>
-          <span className="hint">Can&apos;t be changed after the item is created.</span>
-        </fieldset>
-      )}
-      {mode === 'group' && (
-        <Field id={`${p}-target`} label="Group target (optional)" name="target" type="number" min="0" step="0.01" inputMode="decimal" defaultValue={item?.targetCents != null ? (item.targetCents / 100).toFixed(2) : ''} className="input mono" />
-      )}
       <fieldset className="wl-fieldset stack-sm wl-checks">
         <legend className="label">Share to groups</legend>
         {ctx.grp.length === 0 && <span className="hint">You&apos;re not in any groups yet. <Link prefetch={false} href="/groups">Create or join one</Link>.</span>}

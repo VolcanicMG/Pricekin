@@ -158,39 +158,33 @@ export async function group(admin: Actor, members: Actor[] = []): Promise<string
   return g!.id;
 }
 
-/** An item owned by `owner`, shared to `groups` (zero groups = private draft). */
-export async function item(owner: Actor, o: { mode?: 'solo' | 'group'; groups?: string[]; title?: string; targetCents?: number } = {}): Promise<string> {
-  const [i] = await query<{ id: string }>(
-    `insert into items (owner_id, title, mode, target_cents) values ($1, $2, $3, $4) returning id`,
-    [owner.id, o.title ?? `Item ${uniq()}`, o.mode ?? 'solo', o.targetCents ?? null],
-  );
+/** An item owned by `owner`, shared to `groups` (zero groups = private draft). No gift type: givers pick it (v0.12). */
+export async function item(owner: Actor, o: { groups?: string[]; title?: string } = {}): Promise<string> {
+  const [i] = await query<{ id: string }>(`insert into items (owner_id, title) values ($1, $2) returning id`, [owner.id, o.title ?? `Item ${uniq()}`]);
   for (const g of o.groups ?? []) await query(`insert into item_groups (item_id, group_id) values ($1, $2)`, [i!.id, g]);
   return i!.id;
 }
 
 /**
- * Grabs `itemId` as `who`: through the API when POST /api/items/:id/grab exists (real side effects),
- * else a direct row so owner-side suites can run before wishlist lands.
+ * Grabs `itemId` as `who` through POST /api/items/:id/grab (real side effects). `targetCents` on an
+ * unclaimed item starts a group gift; without it the first grab is a solo reservation.
  */
-export async function grab(itemId: string, who: Actor, o: { state?: 'reserved' | 'bought'; amountCents?: number; note?: string } = {}): Promise<void> {
+export async function grab(
+  itemId: string,
+  who: Actor,
+  o: { state?: 'reserved' | 'bought'; amountCents?: number; note?: string; targetCents?: number } = {},
+): Promise<void> {
   const path = `/api/items/${itemId}/grab`;
-  if (has('POST', path)) {
-    const body: Record<string, unknown> = {};
-    if (o.amountCents !== undefined) body.amountCents = o.amountCents;
-    if (o.note !== undefined) body.note = o.note;
-    const r = await api('POST', path, { as: who, body });
-    if (r.status >= 300) throw new Error(`grab failed ${r.status} ${r.text}`);
-    if (o.state === 'bought') {
-      const p = await api('PATCH', path, { as: who, body: { state: 'bought' } });
-      if (p.status >= 300) throw new Error(`grab PATCH failed ${p.status} ${p.text}`);
-    }
-    return;
+  const body: Record<string, unknown> = {};
+  if (o.amountCents !== undefined) body.amountCents = o.amountCents;
+  if (o.note !== undefined) body.note = o.note;
+  if (o.targetCents !== undefined) body.targetCents = o.targetCents;
+  const r = await api('POST', path, { as: who, body });
+  if (r.status >= 300) throw new Error(`grab failed ${r.status} ${r.text}`);
+  if (o.state === 'bought') {
+    const p = await api('PATCH', path, { as: who, body: { state: 'bought' } });
+    if (p.status >= 300) throw new Error(`grab PATCH failed ${p.status} ${p.text}`);
   }
-  await query(
-    `insert into grabs (item_id, mode, user_id, state, amount_cents, note)
-     select id, mode, $2, $3, $4, $5 from items where id = $1`,
-    [itemId, who.id, o.state ?? 'reserved', o.amountCents ?? null, o.note ?? ''],
-  );
 }
 
 /**

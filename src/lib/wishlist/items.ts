@@ -1,7 +1,7 @@
 import 'server-only';
 import { pool, query, tx, type Db } from '@/lib/db';
 import { HttpError } from '@/lib/http/errors';
-import { arr, int, nullable, obj, oneOf, opt, str, url, type Infer } from '@/lib/http/validate';
+import { arr, int, nullable, obj, opt, str, url, type Infer } from '@/lib/http/validate';
 import { enqueue, enqueueItemJob } from '@/lib/notify/notify';
 import type { Contributor, FundedState, GrabState, ItemMode, ItemStatus, MemberItem, OwnGrab, OwnerItem } from '@/lib/types';
 import { notFound, uuid } from './common';
@@ -15,26 +15,23 @@ export const TRACK_ITEM_JOB = 'wishlist.track_item';
 
 const MAX_GROUPS = 50;
 
-/** POST /api/items body. `mode` is fixed at create (immutable afterwards, A3). */
+/** POST /api/items body. No gift type or goal: those are the givers' choice (v0.12). */
 export const createItemBody = obj({
   title: str({ min: 1, max: 300 }),
   url: opt(nullable(url())),
   notes: opt(str({ max: 2000 })),
   priority: opt(int({ min: 0, max: 5 })),
   occasionId: opt(nullable(uuid())),
-  mode: oneOf(['solo', 'group'] as const),
-  targetCents: opt(nullable(int({ min: 1, max: 1_000_000_000 }))),
   groupIds: opt(arr(uuid(), { max: MAX_GROUPS })),
 });
 
-/** PATCH /api/items/:id body. No `mode` (unknown field → 400). `groupIds` replaces the share set. */
+/** PATCH /api/items/:id body. `groupIds` replaces the share set. */
 export const updateItemBody = obj({
   title: opt(str({ min: 1, max: 300 })),
   url: opt(nullable(url())),
   notes: opt(str({ max: 2000 })),
   priority: opt(int({ min: 0, max: 5 })),
   occasionId: opt(nullable(uuid())),
-  targetCents: opt(nullable(int({ min: 1, max: 1_000_000_000 }))),
   groupIds: opt(arr(uuid(), { max: MAX_GROUPS })),
 });
 
@@ -49,16 +46,13 @@ type ItemRow = {
   priority: number;
   product_id: string | null;
   occasion_id: string | null;
-  mode: ItemMode;
-  target_cents: number | null;
   status: ItemStatus;
   created_at: Date;
   past_at: Date | null;
   group_ids: string[];
 };
 
-const ITEM_COLS = `i.id, i.title, i.url, i.notes, i.priority, i.product_id, i.occasion_id, i.mode, i.target_cents,
-  i.status, i.created_at, i.past_at`;
+const ITEM_COLS = `i.id, i.title, i.url, i.notes, i.priority, i.product_id, i.occasion_id, i.status, i.created_at, i.past_at`;
 
 /** Item fields in a fixed key order (A1: owner JSON must be byte-stable). */
 const fields = (r: ItemRow) => ({
@@ -69,8 +63,6 @@ const fields = (r: ItemRow) => ({
   priority: r.priority,
   productId: r.product_id,
   occasionId: r.occasion_id,
-  mode: r.mode,
-  targetCents: r.target_cents,
   status: r.status,
   createdAt: r.created_at.toISOString(),
   pastAt: r.past_at?.toISOString() ?? null,
@@ -106,7 +98,8 @@ export async function ownerItem(ownerId: string, itemId: string, db: Db = pool):
 export const VISIBLE_TO_VIEWER = `exists (select 1 from item_groups ig join group_members gm on gm.group_id = ig.group_id
                                   where ig.item_id = i.id and gm.user_id = $1)`;
 
-type MemberRow = ItemRow & { owner_id: string; owner_name: string };
+/** `claim_mode` null = no giver has claimed it yet (v0.12). */
+type MemberRow = ItemRow & { owner_id: string; owner_name: string; claim_mode: ItemMode | null; target_cents: number | null };
 type GrabRow = {
   item_id: string;
   id: string;
@@ -132,23 +125,9 @@ export const toOwnGrab = (g: Pick<GrabRow, 'id' | 'state' | 'amount_cents' | 'no
 
 /** Builds the view-matrix shape for one item from all of its grabs. */
 function toMemberItem(viewerId: string, r: MemberRow, grabs: GrabRow[]): MemberItem {
-  const f = fields(r);
-  const base = {
-    id: f.id,
-    title: f.title,
-    url: f.url,
-    notes: f.notes,
-    priority: f.priority,
-    productId: f.productId,
-    occasionId: f.occasionId,
-    status: f.status,
-    createdAt: f.createdAt,
-    pastAt: f.pastAt,
-    owner: { id: r.owner_id, displayName: r.owner_name },
-    groupIds: r.group_ids,
-  };
+  const base = { ...fields(r), owner: { id: r.owner_id, displayName: r.owner_name }, groupIds: r.group_ids };
   const mine = grabs.find((g) => g.user_id === viewerId);
-  if (r.mode === 'solo') {
+  if (r.claim_mode !== 'group') {
     if (mine) return { ...base, mode: 'solo', targetCents: null, viewer: 'grabber', claim: mine.state, myGrab: toOwnGrab(mine) };
     return { ...base, mode: 'solo', targetCents: null, viewer: 'member', claim: grabs[0]?.state ?? 'none' };
   }
@@ -177,10 +156,11 @@ function toMemberItem(viewerId: string, r: MemberRow, grabs: GrabRow[]): MemberI
  */
 async function memberItemsWhere(viewerId: string, where: string, params: unknown[], db: Db): Promise<MemberItem[]> {
   const rows = await query<MemberRow>(
-    `select ${ITEM_COLS}, i.owner_id, ou.display_name as owner_name,
+    `select ${ITEM_COLS}, i.owner_id, ou.display_name as owner_name, gc.mode as claim_mode, gc.target_cents,
             array(select ig.group_id::text from item_groups ig join group_members gm on gm.group_id = ig.group_id and gm.user_id = $1
                    where ig.item_id = i.id order by 1) as group_ids
        from items i join users ou on ou.id = i.owner_id
+       left join gift_claims gc on gc.item_id = i.id
       where i.owner_id <> $1 and ${VISIBLE_TO_VIEWER} and (${where})
       order by i.created_at, i.id`,
     [viewerId, ...params],
@@ -254,15 +234,14 @@ const withFlag = (item: OwnerItem, stripped: boolean): OwnerItem => (stripped ? 
  */
 export async function createItem(ownerId: string, input: Infer<typeof createItemBody>): Promise<OwnerItem> {
   const groupIds = [...new Set(input.groupIds ?? [])];
-  if (input.mode === 'solo' && input.targetCents != null) throw new HttpError('bad_request', 400, 'targetCents: group items only');
   const u = clean(input.url);
   const item = await tx(async (c) => {
     await assertMyOccasion(ownerId, input.occasionId, c);
     await assertMyGroups(ownerId, groupIds, c);
     const [row] = await query<{ id: string }>(
-      `insert into items (owner_id, title, url, notes, priority, occasion_id, mode, target_cents)
-       values ($1, $2, $3, $4, $5, $6, $7, $8) returning id`,
-      [ownerId, input.title, u.url ?? null, input.notes ?? '', input.priority ?? 0, input.occasionId ?? null, input.mode, input.targetCents ?? null],
+      `insert into items (owner_id, title, url, notes, priority, occasion_id)
+       values ($1, $2, $3, $4, $5, $6) returning id`,
+      [ownerId, input.title, u.url ?? null, input.notes ?? '', input.priority ?? 0, input.occasionId ?? null],
       c,
     );
     const id = row!.id;
@@ -280,14 +259,13 @@ export async function createItem(ownerId: string, input: Infer<typeof createItem
 export async function updateItem(ownerId: string, itemId: string, p: Infer<typeof updateItemBody>): Promise<OwnerItem> {
   const u = clean(p.url);
   const item = await tx(async (c) => {
-    const [cur] = await query<{ mode: ItemMode; status: ItemStatus; url: string | null }>(
-      `select mode, status, url from items where id = $1 and owner_id = $2 and status <> 'removed' for no key update`,
+    const [cur] = await query<{ status: ItemStatus; url: string | null }>(
+      `select status, url from items where id = $1 and owner_id = $2 and status <> 'removed' for no key update`,
       [itemId, ownerId],
       c,
     );
     if (!cur) throw notFound();
     if (cur.status !== 'active') throw new HttpError('conflict', 409, 'past items are read-only; relist instead');
-    if (cur.mode === 'solo' && p.targetCents != null) throw new HttpError('bad_request', 400, 'targetCents: group items only');
     await assertMyOccasion(ownerId, p.occasionId, c);
 
     const set: [string, unknown][] = [];
@@ -295,7 +273,6 @@ export async function updateItem(ownerId: string, itemId: string, p: Infer<typeo
     if (p.notes !== undefined) set.push(['notes', p.notes]);
     if (p.priority !== undefined) set.push(['priority', p.priority]);
     if (p.occasionId !== undefined) set.push(['occasion_id', p.occasionId]);
-    if (p.targetCents !== undefined) set.push(['target_cents', p.targetCents]);
     const urlChanged = u.url !== undefined && u.url !== cur.url;
     if (urlChanged) set.push(['url', u.url], ['product_id', null]);
     if (set.length) {
@@ -346,11 +323,10 @@ export async function relistItem(ownerId: string, itemId: string, b: Infer<typeo
     if (cur.status !== 'past') throw new HttpError('conflict', 409, 'only past items can be re-listed');
     await assertMyOccasion(ownerId, b.occasionId, c);
     const [row] = await query<{ id: string }>(
-      `insert into items (owner_id, product_id, title, url, notes, priority, occasion_id, mode, target_cents)
+      `insert into items (owner_id, product_id, title, url, notes, priority, occasion_id)
        select i.owner_id, i.product_id, i.title, i.url, i.notes, i.priority,
               case when $3::boolean then $4::uuid
-                   else (select o.id from occasions o where o.id = i.occasion_id and o.recurs = 'yearly') end,
-              i.mode, i.target_cents
+                   else (select o.id from occasions o where o.id = i.occasion_id and o.recurs = 'yearly') end
          from items i where i.id = $1 and i.owner_id = $2
        returning id`,
       [itemId, ownerId, b.occasionId !== undefined, b.occasionId ?? null],

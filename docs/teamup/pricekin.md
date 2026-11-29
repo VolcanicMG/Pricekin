@@ -1,4 +1,4 @@
-# Pricekin — team contract (v0.11)
+# Pricekin — team contract (v0.12)
 
 Owner: `pricekin-lead`. Roles never edit this file; ask the lead. Changes are committed on `main` and announced to every role. Rule IDs (A/C/H/S/N/R) are what reviewers cite.
 
@@ -363,6 +363,37 @@ Subscription endpoints must be `https:`, port 443, host in an allowlist (`fcm.go
 - **One price change = one event:** catalog calls `onPriceChange` once per change, with `productIds` = the target plus every `merged_into` placeholder. wishlist matches watches and items on `product_id = any(productIds)` and alerts each user at most once per event.
 
 - **H3b as built (P8-1, P11-1):** the account-wide window isn't a sleep. While it's open, login attempts get an early **429 `rate_limited` + `Retry-After` (≤30 s)**, with no hash computed. IP prefixes with a successful login for that account in the last 90 days (`known_prefixes`) are exempt. The hard lock stays keyed (account, IP prefix) → 423.
+
+## v0.12 amendments (Ethan, 11-29): the givers choose the gift type
+**These override anything above that conflicts** (the `items.mode`/`target_cents` schema, A3's "`mode` is immutable", A5's "`target_cents` is optional").
+- **The owner adds an item with no gift type and no goal.** `POST/PATCH /api/items` reject `mode` and `targetCents` (400, unknown field). `OwnerItem` loses `mode` and `targetCents`; the A1 type guard now also bans those keys.
+- **Schema (migration 008):** `items.mode`, `items.target_cents` and the `items_mode_immutable` trigger are dropped. The gift type lives giver-side:
+  ```
+  gift_claims(item_id uuid pk references items on delete restrict,
+              mode text,                -- 'solo'|'group'
+              target_cents int null,    -- group only; required for new group gifts, null only on migrated rows
+              unique(item_id, mode))
+  grabs.(item_id, mode) references gift_claims(item_id, mode) on update cascade   -- was items(id, mode)
+  ```
+  One row per claimed item. No row = available. `grabs_solo_one` still caps a solo claim at one grab.
+  - Migration: an item with grabs gets a claim with its old mode (and its target, for groups). An ungrabbed group item becomes a plain item.
+- **First giver** (`POST /api/items/:id/grab`):
+  - without `targetCents`, an available item becomes a solo reservation, as before;
+  - with `targetCents` (integer 1..1e9), the giver starts a group gift as its first contributor, with an optional `amountCents` and `note`.
+  - Racing first givers meet on the `gift_claims` primary key: one wins, the other gets 409 `conflict`.
+- **Other givers:**
+  - a group gift takes contributions as before (A5 unchanged);
+  - a solo claim, or `targetCents` on an already-claimed item, is 409;
+  - `amountCents` on a solo claim is 400.
+- **Solo → group:** `PATCH /api/items/:id/grab {targetCents, amountCents?, note?}`. Only the solo grabber can do it (anyone else gets 404). Their grab row (id, note, state) carries over, and the FK cascade flips its mode. A bought reservation can't convert (409). On a group gift, the same call lets any contributor reset the goal. There is no group → solo.
+- **The last grab out deletes the claim,** so the item is available again for either choice.
+- **Locking (A3 unchanged for owners):** grab-side transactions take `FOR KEY SHARE` on the item, then `FOR UPDATE` on the item's `gift_claims` row, so writes on one item serialise among givers. Owner reads and writes never touch `gift_claims` (A1/A3 extend to it, like `grabs`).
+- **`MemberItem`** keeps its shape. `mode`/`targetCents` come from the claim, and an unclaimed item reads as `mode:'solo', claim:'none'` (available). `MyGrab.item.mode` is the grab's mode.
+- **Occasions (A6) unchanged:** a claim stays with the past item, like its grabs; a re-listed clone has no claim.
+- **UI:**
+  - the owner's add form has no gift type;
+  - an available card offers "I'll get it" and "Start a group gift" (goal + optional own amount);
+  - a solo grabber sees "Turn into a group gift".
 
 ## Definition of done (every role)
 Own colocated tests green, `npm run typecheck` + `npm run lint` clean, gitreach_finish verdict in the `done` message. UI: no text overflow at the longest real string at 320 px wide; axe clean; signature-ui style.

@@ -49,12 +49,12 @@ describe('A1: owner reads carry no grab data', () => {
     const owner = await user('Owner');
     const fans = [await user(), await user(), await user()];
     const gid = await group(owner, ...fans);
-    const groupItem = await newItem(owner, { mode: 'group', targetCents: 5000, groupIds: [gid] });
-    const solo = await newItem(owner, { mode: 'solo', groupIds: [gid] });
+    const groupItem = await newItem(owner, { groupIds: [gid] });
+    const solo = await newItem(owner, { groupIds: [gid] });
 
     const zero = await ownerView(owner, groupItem.id, gid);
     const soloZero = await ownerView(owner, solo.id, gid);
-    expect((await grab(fans[0]!, groupItem.id, { amountCents: 2000 })).status).toBe(201);
+    expect((await grab(fans[0]!, groupItem.id, { amountCents: 2000, targetCents: 5000 })).status).toBe(201);
     const one = await ownerView(owner, groupItem.id, gid);
     for (const f of fans.slice(1)) await grab(f, groupItem.id, { amountCents: 2000, note: 'hi' });
     await call(grabRoute.PATCH, fans[1]!, { method: 'PATCH', params: { id: groupItem.id }, body: { state: 'bought' } });
@@ -77,8 +77,8 @@ describe('A1: owner reads carry no grab data', () => {
     const norm = (t: string) => t.replace(/[0-9a-f]{8}-[0-9a-f-]{27}/g, 'ID').replace(/\d{4}-\d\d-\d\dT[\d:.]+Z/g, 'TS');
     const seen = [];
     for (const n of [0, 1, 3]) {
-      const item = await newItem(owner, { mode: 'group', groupIds: [gid] });
-      for (const f of fans.slice(0, n)) await grab(f, item.id);
+      const item = await newItem(owner, { groupIds: [gid] });
+      for (const [k, f] of fans.slice(0, n).entries()) await grab(f, item.id, k ? {} : { targetCents: 9000 });
       const post = await call(revealRoute.POST, owner, { params: { id: item.id } });
       await drainWishlistJobs();
       const view = await call(revealRoute.GET, owner, { params: { id: item.id } });
@@ -95,7 +95,7 @@ describe('A3: owner actions behave the same regardless of grab state', () => {
     const fan = await user();
     const gid = await group(owner, fan);
     const other = await group(owner, fan);
-    const [grabbed, untouched] = [await newItem(owner, { mode: 'solo', groupIds: [gid, other] }), await newItem(owner, { mode: 'solo', groupIds: [gid, other] })];
+    const [grabbed, untouched] = [await newItem(owner, { groupIds: [gid, other] }), await newItem(owner, { groupIds: [gid, other] })];
     await grab(fan, grabbed.id);
 
     const unshare = async (id: string) => {
@@ -122,7 +122,7 @@ describe('A3: owner actions behave the same regardless of grab state', () => {
 
     // Leave: one group where the owner's item is grabbed, one where it isn't.
     const [g1, g2] = [await group(owner, fan), await group(owner, fan)];
-    const [i1] = [await newItem(owner, { mode: 'solo', groupIds: [g1] }), await newItem(owner, { mode: 'solo', groupIds: [g2] })];
+    const [i1] = [await newItem(owner, { groupIds: [g1] }), await newItem(owner, { groupIds: [g2] })];
     await grab(fan, i1.id);
     const leave = async (id: string) => {
       const r = await call(memberRoute.DELETE, owner, { method: 'DELETE', params: { id, userId: 'me' } });
@@ -136,7 +136,7 @@ describe('A3: owner actions behave the same regardless of grab state', () => {
     const owner = await user();
     const fan = await user();
     const gid = await group(owner, fan);
-    const item = await newItem(owner, { mode: 'solo', groupIds: [gid] });
+    const item = await newItem(owner, { groupIds: [gid] });
     const c = await pool.connect();
     try {
       await c.query('begin');
@@ -152,11 +152,13 @@ describe('A3: owner actions behave the same regardless of grab state', () => {
     }
   });
 
-  it('mode is immutable', async () => {
+  it('the owner can never set a gift type or goal (v0.12)', async () => {
     const owner = await user();
-    const item = await newItem(owner, { mode: 'solo' });
-    expect((await call(itemRoute.PATCH, owner, { method: 'PATCH', params: { id: item.id }, body: { mode: 'group' } })).status).toBe(400);
-    await expect(query(`update items set mode = 'group' where id = $1`, [item.id])).rejects.toThrow(/immutable/);
+    const item = await newItem(owner, {});
+    for (const extra of [{ mode: 'group' }, { targetCents: 100 }]) {
+      expect((await call(itemsRoute.POST, owner, { body: { title: 'x', ...extra } })).status).toBe(400);
+      expect((await call(itemRoute.PATCH, owner, { method: 'PATCH', params: { id: item.id }, body: extra })).status).toBe(400);
+    }
   });
 });
 
@@ -168,8 +170,8 @@ describe('A4: visibility per the view matrix', () => {
     const stranger = await user();
     const gid = await group(owner, inGroup);
     await group(owner, otherGroupOnly);
-    const shared = await newItem(owner, { mode: 'solo', groupIds: [gid] });
-    const draft = await newItem(owner, { mode: 'solo' });
+    const shared = await newItem(owner, { groupIds: [gid] });
+    const draft = await newItem(owner, {});
 
     expect((await call(itemRoute.GET, inGroup, { params: { id: shared.id } })).json.viewer).toBe('member');
     for (const u of [otherGroupOnly, stranger]) {
@@ -189,7 +191,7 @@ describe('A4: visibility per the view matrix', () => {
     const owner = await user();
     const [a, b] = [await user('A'), await user('B')];
     const gid = await group(owner, a, b);
-    const item = await newItem(owner, { mode: 'solo', groupIds: [gid] });
+    const item = await newItem(owner, { groupIds: [gid] });
     expect((await call(itemRoute.GET, b, { params: { id: item.id } })).json.claim).toBe('none');
     const results = await Promise.all([grab(a, item.id, { note: 'got it' }), grab(b, item.id)]);
     expect(results.map((r) => r.status).sort()).toEqual([201, 409]);
@@ -199,7 +201,7 @@ describe('A4: visibility per the view matrix', () => {
     expect(seen).toMatchObject({ viewer: 'member', claim: 'reserved' });
     expect(JSON.stringify(seen)).not.toContain(winner.id);
     expect((await call(itemRoute.GET, winner, { params: { id: item.id } })).json).toMatchObject({ viewer: 'grabber', claim: 'reserved', myGrab: { state: 'reserved' } });
-    expect((await grab(a, item.id, { amountCents: 5 })).status).toBe(winner === a ? 400 : 409);
+    expect((await grab(a, item.id, { amountCents: 5 })).status).toBe(409);
   });
 
   it('group: members see a count; contributors see each other, named only if they share a group', async () => {
@@ -207,8 +209,8 @@ describe('A4: visibility per the view matrix', () => {
     const [a, b, outsider] = [await user('Ann'), await user('Bob'), await user('Oz')];
     const g1 = await group(owner, a, b);
     const g2 = await group(owner, outsider);
-    const item = await newItem(owner, { mode: 'group', targetCents: 3000, groupIds: [g1, g2] });
-    await grab(a, item.id, { amountCents: 1000, note: 'n1' });
+    const item = await newItem(owner, { groupIds: [g1, g2] });
+    await grab(a, item.id, { amountCents: 1000, note: 'n1', targetCents: 3000 });
     await grab(outsider, item.id, { amountCents: 2000 });
 
     expect((await call(itemRoute.GET, b, { params: { id: item.id } })).json).toMatchObject({ viewer: 'member', contributors: 2, funded: 'funded' });
@@ -234,7 +236,7 @@ describe('A4: visibility per the view matrix', () => {
     const owner = await user('Olga');
     const a = await user();
     const gid = await group(owner, a);
-    const item = await newItem(owner, { mode: 'solo', groupIds: [gid], url: 'https://shop.example/p' });
+    const item = await newItem(owner, { groupIds: [gid], url: 'https://shop.example/p' });
     await grab(a, item.id);
     const list = (await call(grabsRoute.GET, a, { path: '/api/grabs?mine' })).json;
     expect(list).toEqual([expect.objectContaining({ item: expect.objectContaining({ id: item.id, owner: { id: owner.id, displayName: 'Olga' }, occasion: null }) })]);
@@ -245,14 +247,13 @@ describe('A4: visibility per the view matrix', () => {
 });
 
 describe('items', () => {
-  it('validates input: solo targets, foreign groups, unknown fields, bad URLs', async () => {
+  it('validates input: foreign groups, unknown fields, bad URLs', async () => {
     const owner = await user();
     const stranger = await user();
     const theirs = await group(stranger);
-    expect((await call(itemsRoute.POST, owner, { body: { title: 'x', mode: 'solo', targetCents: 100 } })).status).toBe(400);
-    expect((await call(itemsRoute.POST, owner, { body: { title: 'x', mode: 'solo', groupIds: [theirs] } })).status).toBe(404);
-    expect((await call(itemsRoute.POST, owner, { body: { title: 'x', mode: 'solo', status: 'past' } })).status).toBe(400);
-    expect((await call(itemsRoute.POST, owner, { body: { title: 'x', mode: 'solo', url: 'javascript:alert(1)' } })).status).toBe(400);
+    expect((await call(itemsRoute.POST, owner, { body: { title: 'x', groupIds: [theirs] } })).status).toBe(404);
+    expect((await call(itemsRoute.POST, owner, { body: { title: 'x', status: 'past' } })).status).toBe(400);
+    expect((await call(itemsRoute.POST, owner, { body: { title: 'x', url: 'javascript:alert(1)' } })).status).toBe(400);
     expect((await call(itemsRoute.GET, owner, { path: '/api/items' })).status).toBe(400);
   });
 
@@ -260,7 +261,7 @@ describe('items', () => {
     const owner = await user();
     const fan = await user();
     const gid = await group(owner, fan);
-    const item = await newItem(owner, { mode: 'solo', groupIds: [gid], url: 'https://shop.example/p' });
+    const item = await newItem(owner, { groupIds: [gid], url: 'https://shop.example/p' });
     expect(await query(`select 1 from jobs where kind = 'wishlist.track_item' and payload->>'itemId' = $1`, [item.id])).toHaveLength(1);
     await grab(fan, item.id);
     expect((await call(relistRoute.POST, owner, { params: { id: item.id } })).status).toBe(409);
@@ -275,7 +276,7 @@ describe('items', () => {
 
   it('removing every item of a user batches the grabber job at ≤1000 ids', async () => {
     const owner = await user();
-    await query(`insert into items (owner_id, title, mode) select $1, 'x' || g, 'solo' from generate_series(1, 1001) g`, [owner.id]);
+    await query(`insert into items (owner_id, title) select $1, 'x' || g from generate_series(1, 1001) g`, [owner.id]);
     await tx((c) => removeAllItemsForUser(owner.id, c));
     const batches = await query<{ n: number }>(
       `select jsonb_array_length(payload->'itemIds') as n from jobs j where kind = 'wishlist.item_removed'
@@ -283,5 +284,95 @@ describe('items', () => {
       [owner.id],
     );
     expect(batches.map((b) => b.n)).toEqual([1000, 1]);
+  });
+});
+
+describe('v0.12: givers choose the gift type', () => {
+  const view = async (u: TestUser, id: string) => (await call(itemRoute.GET, u, { params: { id } })).json;
+  const patch = (u: TestUser, id: string, body: Record<string, unknown>) => call(grabRoute.PATCH, u, { method: 'PATCH', params: { id }, body });
+  const claims = (id: string) => query<{ mode: string; target_cents: number | null }>('select mode, target_cents from gift_claims where item_id = $1', [id]);
+
+  it('the first giver picks: "I\'ll get it" reserves it solo; a goal starts a group gift others chip into', async () => {
+    const owner = await user();
+    const [a, b, c] = [await user('Ann'), await user('Bea'), await user('Cy')];
+    const gid = await group(owner, a, b, c);
+    const [solo, grp] = [await newItem(owner, { groupIds: [gid] }), await newItem(owner, { groupIds: [gid] })];
+
+    expect(await view(b, solo.id)).toMatchObject({ mode: 'solo', targetCents: null, viewer: 'member', claim: 'none' });
+    expect((await grab(a, solo.id)).status).toBe(201);
+    expect(await view(b, solo.id)).toMatchObject({ mode: 'solo', claim: 'reserved' });
+    expect((await grab(b, solo.id, { targetCents: 5000 })).status).toBe(409);
+
+    for (const t of [0, -1, 1.5, 1_000_000_001, 'x', null]) expect((await grab(a, grp.id, { targetCents: t })).status).toBe(400);
+    expect((await grab(a, grp.id, { amountCents: 100 })).status).toBe(400); // an amount alone isn't a gift type
+    expect((await grab(a, grp.id, { targetCents: 6000, amountCents: 2000, note: 'started' })).status).toBe(201);
+    expect(await view(b, grp.id)).toMatchObject({ mode: 'group', targetCents: 6000, viewer: 'member', contributors: 1, funded: 'open' });
+    expect((await grab(b, grp.id, { targetCents: 9999 })).status).toBe(409); // one first giver
+    expect((await grab(b, grp.id, { amountCents: 4000 })).status).toBe(201);
+    expect(await view(a, grp.id)).toMatchObject({
+      viewer: 'contributor',
+      funded: 'funded',
+      contributors: [
+        { displayName: 'Ann', amountCents: 2000, note: 'started', isMe: true },
+        { displayName: 'Bea', amountCents: 4000, isMe: false },
+      ],
+    });
+
+    // The last one out releases the claim: the item is available again for either choice.
+    for (const u of [a, b]) expect((await call(grabRoute.DELETE, u, { method: 'DELETE', params: { id: grp.id } })).status).toBe(204);
+    expect(await claims(grp.id)).toEqual([]);
+    expect(await view(c, grp.id)).toMatchObject({ mode: 'solo', claim: 'none' });
+  });
+
+  it('only the solo grabber can turn a reservation into a group gift (others 404); note and row carry over', async () => {
+    const owner = await user();
+    const [a, b, outsider] = [await user('Ann'), await user('Bea'), await user()];
+    const gid = await group(owner, a, b);
+    const item = await newItem(owner, { groupIds: [gid] });
+    const mine = (await grab(a, item.id, { note: 'got it' })).json;
+
+    for (const u of [b, owner, outsider]) expect((await patch(u, item.id, { targetCents: 8000 })).status).toBe(404);
+    expect(await claims(item.id)).toEqual([{ mode: 'solo', target_cents: null }]);
+
+    const conv = await patch(a, item.id, { targetCents: 8000, amountCents: 3000 });
+    expect(conv.status).toBe(200);
+    expect(conv.json).toMatchObject({ id: mine.id, state: 'reserved', note: 'got it', amountCents: 3000 });
+    expect(await view(b, item.id)).toMatchObject({ mode: 'group', targetCents: 8000, viewer: 'member', contributors: 1, funded: 'open' });
+    expect((await grab(b, item.id, { amountCents: 5000 })).status).toBe(201);
+    expect(await view(a, item.id)).toMatchObject({ mode: 'group', viewer: 'contributor', funded: 'funded' });
+    expect((await call(grabsRoute.GET, a, { path: '/api/grabs?mine' })).json[0].item.mode).toBe('group');
+    expect((await patch(outsider, item.id, { targetCents: 1 })).status).toBe(404);
+
+    // A bought reservation stays solo.
+    const done = await newItem(owner, { groupIds: [gid] });
+    await grab(b, done.id);
+    await patch(b, done.id, { state: 'bought' });
+    expect((await patch(b, done.id, { targetCents: 100 })).status).toBe(409);
+    expect(await claims(done.id)).toEqual([{ mode: 'solo', target_cents: null }]);
+  });
+
+  it('racing first givers end in one claim; a conversion racing a chip-in stays consistent', async () => {
+    const owner = await user();
+    const [a, b] = [await user(), await user()];
+    const gid = await group(owner, a, b);
+    for (let n = 0; n < 5; n++) {
+      const item = await newItem(owner, { groupIds: [gid] });
+      const [ra, rb] = await Promise.all([grab(a, item.id), grab(b, item.id, { targetCents: 5000, amountCents: 100 })]);
+      expect([ra.status, rb.status].sort()).toEqual([201, 409]);
+      const grabs = await query<{ mode: string }>('select mode from grabs where item_id = $1', [item.id]);
+      expect(grabs).toHaveLength(1);
+      expect(await claims(item.id)).toEqual([{ mode: ra.status === 201 ? 'solo' : 'group', target_cents: ra.status === 201 ? null : 5000 }]);
+      expect(grabs[0]!.mode).toBe(ra.status === 201 ? 'solo' : 'group');
+    }
+    for (let n = 0; n < 5; n++) {
+      const item = await newItem(owner, { groupIds: [gid] });
+      await grab(a, item.id);
+      const [conv, chip] = await Promise.all([patch(a, item.id, { targetCents: 5000 }), grab(b, item.id, { amountCents: 100 })]);
+      expect(conv.status).toBe(200);
+      expect([201, 409]).toContain(chip.status);
+      const grabs = await query<{ mode: string }>('select mode from grabs where item_id = $1', [item.id]);
+      expect(grabs.map((g) => g.mode)).toEqual(chip.status === 201 ? ['group', 'group'] : ['group']);
+      expect(await claims(item.id)).toEqual([{ mode: 'group', target_cents: 5000 }]);
+    }
   });
 });

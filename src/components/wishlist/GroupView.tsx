@@ -1,7 +1,7 @@
 'use client';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import type { GroupDetail, InviteRow, Me, MemberItem } from '@/lib/types';
 import { api, money, toCents, useApi, when } from '../api';
 import { ConfirmButton, Field, Note, useAction } from '../forms';
@@ -121,6 +121,43 @@ function AdminTools({ gid, name, onChange }: { gid: string; name: string; onChan
   );
 }
 
+/**
+ * A button that opens a goal form for a group gift: a required goal plus the giver's own optional amount.
+ * `children` render beside the opener (the other action on an available item).
+ */
+function GoalForm({ p, busy, open, submit, onSubmit, children }: {
+  p: string; busy: boolean; open: string; submit: string;
+  onSubmit: (b: { targetCents: number; amountCents?: number }) => void; children?: ReactNode;
+}) {
+  const [shown, setShown] = useState(false);
+  if (!shown) {
+    return (
+      <div className="row">
+        {children}
+        <button type="button" className="btn btn-sm" disabled={busy} onClick={() => setShown(true)}>{open}</button>
+      </div>
+    );
+  }
+  return (
+    <form
+      className="row wl-chip"
+      onSubmit={(e) => {
+        e.preventDefault();
+        const f = new FormData(e.currentTarget);
+        const targetCents = toCents(String(f.get('goal') ?? ''));
+        const amountCents = toCents(String(f.get('amount') ?? ''));
+        if (!targetCents) return;
+        onSubmit({ targetCents, ...(amountCents !== null ? { amountCents } : {}) });
+      }}
+    >
+      <Field id={`${p}-goal`} label="Goal amount" name="goal" type="number" min="0.01" max="10000000" step="0.01" inputMode="decimal" required className="input mono" />
+      <Field id={`${p}-mine`} label="Your amount (optional)" name="amount" type="number" min="0" step="0.01" inputMode="decimal" className="input mono" />
+      <button className="btn btn-sm" disabled={busy}>{submit}</button>
+      <button type="button" className="btn btn-sm" onClick={() => setShown(false)}>Cancel</button>
+    </form>
+  );
+}
+
 const CLAIM = { none: 'Available', reserved: 'Reserved', bought: 'Bought' } as const;
 const FUNDED = { open: 'Open', funded: 'Funded', bought: 'Bought' } as const;
 
@@ -130,12 +167,6 @@ function MemberItemCard({ item, onChange }: { item: MemberItem; onChange: () => 
   const path = `/api/items/${encodeURIComponent(item.id)}/grab`;
   const grab = (method: 'POST' | 'PATCH' | 'DELETE', body?: unknown) =>
     void run(() => api(path, { method, body })).then((done) => done && onChange());
-  // POST creates a reservation ({note?, amountCents?}, no state); "bought" is a follow-up PATCH (W18-2).
-  const markBought = () =>
-    void run(async () => {
-      await api(path, { method: 'POST', body: {} });
-      await api(path, { method: 'PATCH', body: { state: 'bought' } });
-    }).then((done) => done && onChange());
   const p = `g-${item.id}`;
 
   return (
@@ -156,11 +187,11 @@ function MemberItemCard({ item, onChange }: { item: MemberItem; onChange: () => 
         {item.productId && <Link prefetch={false} href={`/products/${encodeURIComponent(item.productId)}`}>Price history</Link>}
       </div>
 
+      {/* v0.12: an unclaimed item; the first giver picks the gift type. */}
       {item.mode === 'solo' && item.viewer === 'member' && item.claim === 'none' && (
-        <div className="row">
-          <button type="button" className="btn btn-sm" disabled={busy} onClick={() => grab('POST', {})}>Reserve</button>
-          <button type="button" className="btn btn-sm" disabled={busy} onClick={markBought}>Mark bought</button>
-        </div>
+        <GoalForm p={p} busy={busy} open="Start a group gift" submit="Start group gift" onSubmit={(b) => grab('POST', b)}>
+          <button type="button" className="btn btn-sm" disabled={busy} onClick={() => grab('POST', {})}>I&apos;ll get it</button>
+        </GoalForm>
       )}
 
       {item.mode === 'solo' && item.viewer === 'grabber' && (
@@ -186,6 +217,9 @@ function MemberItemCard({ item, onChange }: { item: MemberItem; onChange: () => 
             <ConfirmButton confirm="Let it go" disabled={busy} onConfirm={() => grab('DELETE')}>Un-grab</ConfirmButton>
           </div>
         </form>
+      )}
+      {item.mode === 'solo' && item.viewer === 'grabber' && item.myGrab.state === 'reserved' && (
+        <GoalForm p={p} busy={busy} open="Turn into a group gift" submit="Make it a group gift" onSubmit={(b) => grab('PATCH', b)} />
       )}
 
       {item.mode === 'group' && item.viewer === 'member' && (

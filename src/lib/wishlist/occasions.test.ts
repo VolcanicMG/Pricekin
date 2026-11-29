@@ -26,7 +26,7 @@ describe('occasions', () => {
     expect((await call(occasionsRoute.POST, a, { body: { name: 'x', onDate: '2027-02-30' } })).status).toBe(400);
     expect((await call(occasionRoute.PATCH, a, { method: 'PATCH', params: { id: o.id }, body: { recurs: null } })).json.recurs).toBeNull();
     // Items can only use your own occasions.
-    expect((await call(itemsRoute.POST, b, { body: { title: 't', mode: 'solo', occasionId: o.id } })).status).toBe(404);
+    expect((await call(itemsRoute.POST, b, { body: { title: 't', occasionId: o.id } })).status).toBe(404);
   });
 
   it('A6: moves every item to past at on_date + 1 day in the owner tz, never reading grabs, and rolls yearly', async () => {
@@ -36,9 +36,9 @@ describe('occasions', () => {
     const { json: g } = await call(groupsRoute.POST, owner, { body: { name: 'Fam' } });
     await joinGroup(fan.id, g.id);
     const { json: o } = await call(occasionsRoute.POST, owner, { body: { name: 'Xmas', onDate: '2026-12-25', recurs: 'yearly' } });
-    const grabbed = (await call(itemsRoute.POST, owner, { body: { title: 'A', mode: 'solo', occasionId: o.id, groupIds: [g.id] } })).json;
-    const plain = (await call(itemsRoute.POST, owner, { body: { title: 'B', mode: 'solo', occasionId: o.id, groupIds: [g.id] } })).json;
-    const noOccasion = (await call(itemsRoute.POST, owner, { body: { title: 'C', mode: 'solo' } })).json;
+    const grabbed = (await call(itemsRoute.POST, owner, { body: { title: 'A', occasionId: o.id, groupIds: [g.id] } })).json;
+    const plain = (await call(itemsRoute.POST, owner, { body: { title: 'B', occasionId: o.id, groupIds: [g.id] } })).json;
+    const noOccasion = (await call(itemsRoute.POST, owner, { body: { title: 'C', } })).json;
     await call(grabRoute.POST, fan, { params: { id: grabbed.id }, body: {} });
 
     // 2026-12-26T07:59Z is still 12-25 in Los Angeles.
@@ -77,8 +77,8 @@ describe('grabber notification jobs (A3)', () => {
     await joinGroup(a.id, g1.id);
     await joinGroup(b.id, g1.id);
     await joinGroup(b.id, g2.id);
-    const { json: item } = await call(itemsRoute.POST, owner, { body: { title: 'Lamp', mode: 'group', groupIds: [g1.id, g2.id] } });
-    await call(grabRoute.POST, a, { params: { id: item.id }, body: {} });
+    const { json: item } = await call(itemsRoute.POST, owner, { body: { title: 'Lamp', groupIds: [g1.id, g2.id] } });
+    await call(grabRoute.POST, a, { params: { id: item.id }, body: { targetCents: 9000 } });
     await call(grabRoute.POST, b, { params: { id: item.id }, body: {} });
 
     await call(itemRoute.PATCH, owner, { method: 'PATCH', params: { id: item.id }, body: { groupIds: [g2.id] } });
