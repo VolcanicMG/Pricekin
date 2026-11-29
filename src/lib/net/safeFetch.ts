@@ -4,16 +4,35 @@ import { BlockList, isIP, type LookupFunction } from 'node:net';
 import { Agent, fetch as undiciFetch, type Dispatcher } from 'undici';
 import type { GetVettedDispatcher, SafeFetch } from '@/lib/types';
 
-/** Policy rejections (blocked address/URL, redirect rules, size cap). Network errors pass through as-is. */
+/**
+ * Every safeFetch failure. `reason` is a short code; messages never carry a query string or header value.
+ * Reasons: `redirect` (too many, https→http, or any 3xx under `redirect:'error'`), `too_large`, `timeout`, `aborted`,
+ * `network`, `bad_option`, plus the UnsafeTargetError ones.
+ */
 export class SafeFetchError extends Error {
   override name = 'SafeFetchError';
+  constructor(readonly reason: string, message: string) {
+    super(message);
+  }
+}
+
+/**
+ * The target itself is refused (v0.6/P3-4): bad URL, scheme, port, credentials in the URL, single-label
+ * host, non-global IP literal, or DNS → blocked address (also on a redirect hop). Callers map it to `bad_request`.
+ */
+export class UnsafeTargetError extends SafeFetchError {
+  override name = 'UnsafeTargetError';
 }
 
 const UA = 'Pricekin/0.1 (+self-hosted price tracker)';
 const MAX_REDIRECTS = 3;
 const TIMEOUT_MS = 5_000;
+const MAX_TIMEOUT_MS = 10_000;
 const MAX_BYTES = 2 * 1024 * 1024;
-const STRIP_HEADERS = new Set(['cookie', 'authorization', 'proxy-authorization', 'host', 'user-agent']);
+const NEVER_HEADERS = new Set(['cookie', 'proxy-authorization', 'host', 'user-agent']);
+const CRED_HEADERS = new Set(['authorization', 'x-api-key']);
+// S1b: the only hosts that may receive caller credentials (https, exact match).
+const CRED_HOSTS = new Set(['api.bestbuy.com', 'api.ebay.com', 'api.anthropic.com', 'api.openai.com']);
 const REDIRECTS = new Set([301, 302, 303, 307, 308]);
 const NULL_BODY = new Set([101, 103, 204, 205, 304]);
 
@@ -65,45 +84,60 @@ export function createLookup(vet: (ip: string) => boolean, resolve: Resolve = dn
     resolve(hostname, { all: true }, (err, addrs) => {
       if (err) return cb(err, '', 0);
       if (!addrs.length || addrs.some((a) => !vet(a.address))) {
-        return cb(new SafeFetchError(`blocked address for ${hostname}`), '', 0);
+        return cb(new UnsafeTargetError('address', `blocked address for ${hostname}`), '', 0);
       }
       const fam = options.family === 4 || options.family === 6 ? options.family : 0;
       const out = fam ? addrs.filter((a) => a.family === fam) : addrs;
       const first = out[0];
-      if (!first) return cb(new SafeFetchError(`no IPv${fam} address for ${hostname}`), '', 0);
+      if (!first) return cb(new SafeFetchError('network', `no IPv${fam} address for ${hostname}`), '', 0);
       if (options.all) cb(null, out);
       else cb(null, first.address, first.family);
     });
   };
 }
 
-type Policy = { vet: (ip: string) => boolean; anyPort?: boolean };
+type Policy = { vet: (ip: string) => boolean; anyPort?: boolean; resolve?: Resolve };
 const REAL: Policy = { vet: isGlobalUnicast };
 
 /**
- * Parses and vets one hop: http(s) only, scheme-default port only, no credentials, IP-literal hosts
- * vetted before connecting, and never https→http when `from` (the previous hop) is given.
+ * Parses and vets one hop: http(s) only, scheme-default port only, no credentials, no single-label
+ * hosts, IP-literal hosts vetted before connecting, never https→http when `from` (the previous hop) is given.
  * @param target absolute URL, or a Location header resolved against `from`
  * @param from the URL that redirected here, if any
  * @param policy test seam; production uses the real vetting
  * @returns the parsed URL
+ * @throws UnsafeTargetError
  */
 export function vetUrl(target: string, from?: URL, policy: Policy = REAL): URL {
   let u: URL;
   try {
     u = new URL(target, from);
   } catch {
-    throw new SafeFetchError('invalid URL');
+    throw new UnsafeTargetError('invalid_url', 'unsafe target: invalid URL');
   }
-  if (u.protocol !== 'http:' && u.protocol !== 'https:') throw new SafeFetchError('scheme not allowed');
-  if (from?.protocol === 'https:' && u.protocol === 'http:') throw new SafeFetchError('https→http redirect');
-  if (u.username || u.password) throw new SafeFetchError('credentials in URL');
+  const no = (reason: string) => new UnsafeTargetError(reason, `unsafe target: ${reason.replace('_', ' ')}`);
+  if (u.protocol !== 'http:' && u.protocol !== 'https:') throw no('scheme');
+  if (from?.protocol === 'https:' && u.protocol === 'http:') throw new SafeFetchError('redirect', 'https→http redirect');
+  if (u.username || u.password) throw no('credentials');
   // WHATWG blanks the scheme-default port, so any explicit port (incl. https:80) is refused.
-  if (u.port !== '' && !policy.anyPort) throw new SafeFetchError('port not allowed');
+  if (u.port !== '' && !policy.anyPort) throw no('port');
   const host = u.hostname.replace(/^\[(.*)\]$/, '$1');
-  if (!host) throw new SafeFetchError('empty host');
-  if (isIP(host) && !policy.vet(host)) throw new SafeFetchError('blocked address');
+  if (isIP(host)) {
+    if (!policy.vet(host)) throw no('address');
+  } else if (!/[^.]\.[^.]/.test(host)) {
+    // `intranet`, `localhost`, `localhost.`: resolved via search domains / hosts, never public.
+    throw no('single_label');
+  }
   return u;
+}
+
+/**
+ * Pure pre-check (no DNS, no I/O) for user-submitted URLs, e.g. trackUrl before writing a row.
+ * @param url the URL as submitted
+ * @throws UnsafeTargetError on a bad scheme/port/credentials, single-label host or non-global IP literal
+ */
+export function assertSafeTarget(url: string): void {
+  vetUrl(url);
 }
 
 /**
@@ -124,7 +158,7 @@ export async function readCapped(
       n += chunk.byteLength;
       if (n > max) {
         abort?.();
-        throw new SafeFetchError(`body exceeds ${max} bytes`);
+        throw new SafeFetchError('too_large', `body exceeds ${max} bytes`);
       }
       chunks.push(chunk);
     }
@@ -132,51 +166,84 @@ export async function readCapped(
   return new Uint8Array(Buffer.concat(chunks)) as Uint8Array<ArrayBuffer>;
 }
 
-function build(dispatcher: Dispatcher, policy: Policy, timeoutMs: number): SafeFetch {
+/**
+ * S1b: may caller `authorization`/`x-api-key` go to this hop? Only to an allowlisted host over https,
+ * and only while still on the original origin (dropped on any cross-origin hop).
+ * @param hop the URL about to be requested
+ * @param first the caller's original URL
+ */
+export function credentialsAllowed(hop: URL, first: URL): boolean {
+  return hop.protocol === 'https:' && hop.port === '' && CRED_HOSTS.has(hop.hostname) && hop.origin === first.origin;
+}
+
+const safeUrl = (u: URL) => u.origin + u.pathname;
+
+function build(dispatcher: Dispatcher, policy: Policy, defaultTimeoutMs: number): SafeFetch {
   return async (url, opts = {}) => {
     const max = opts.maxBytes ?? MAX_BYTES;
-    if (!Number.isSafeInteger(max) || max < 0) throw new SafeFetchError('invalid maxBytes');
-    const headers: Record<string, string> = { 'user-agent': UA };
+    if (!Number.isSafeInteger(max) || max < 0) throw new SafeFetchError('bad_option', 'invalid maxBytes');
+    const timeoutMs = Math.min(opts.timeoutMs ?? defaultTimeoutMs, MAX_TIMEOUT_MS);
+    if (!(timeoutMs > 0)) throw new SafeFetchError('bad_option', 'invalid timeoutMs');
+    const base: Record<string, string> = { 'user-agent': UA };
+    const creds: Record<string, string> = {};
     for (const [k, v] of Object.entries(opts.headers ?? {})) {
-      if (!STRIP_HEADERS.has(k.toLowerCase())) headers[k] = v;
+      const lk = k.toLowerCase();
+      if (CRED_HEADERS.has(lk)) creds[lk] = v;
+      else if (!NEVER_HEADERS.has(lk)) base[k] = v;
     }
+    // S1b: credentials only ride calls that can't be redirected.
+    if (Object.keys(creds).length && opts.redirect !== 'error') {
+      throw new SafeFetchError('bad_option', "credential headers require redirect:'error'");
+    }
+    const first = vetUrl(url, undefined, policy);
+    const headersFor = (u: URL) => (credentialsAllowed(u, first) ? { ...base, ...creds } : base);
+
     const ac = new AbortController();
     const signal = AbortSignal.any([ac.signal, AbortSignal.timeout(timeoutMs), ...(opts.signal ? [opts.signal] : [])]);
     let method: string = opts.method ?? 'GET';
     let body = opts.body;
-    let current = vetUrl(url, undefined, policy);
-
-    for (let hop = 0; ; hop++) {
-      let res;
-      try {
-        res = await undiciFetch(current, { method, body, headers, redirect: 'manual', dispatcher, signal });
-      } catch (e) {
-        // Lookup rejections surface as fetch's TypeError cause.
-        if ((e as { cause?: unknown }).cause instanceof SafeFetchError) throw (e as { cause: SafeFetchError }).cause;
-        throw e;
-      }
-      const location = res.headers.get('location');
-      if (REDIRECTS.has(res.status) && location !== null) {
-        await res.body?.cancel();
-        if (hop === MAX_REDIRECTS) throw new SafeFetchError('too many redirects');
-        current = vetUrl(location, current, policy);
-        if (res.status === 303 ? method !== 'HEAD' : res.status <= 302 && method === 'POST') {
-          method = 'GET';
-          body = undefined;
+    let current = first;
+    try {
+      for (let hop = 0; ; hop++) {
+        const res = await undiciFetch(current, { method, body, headers: headersFor(current), redirect: 'manual', dispatcher, signal });
+        if (opts.redirect === 'error' && res.status >= 300 && res.status < 400) {
+          await res.body?.cancel();
+          throw new SafeFetchError('redirect', `unexpected ${res.status} from ${safeUrl(current)}`);
         }
-        continue;
+        const location = res.headers.get('location');
+        if (REDIRECTS.has(res.status) && location !== null) {
+          await res.body?.cancel();
+          if (hop === MAX_REDIRECTS) throw new SafeFetchError('redirect', 'too many redirects');
+          current = vetUrl(location, current, policy);
+          if (res.status === 303 ? method !== 'HEAD' : res.status <= 302 && method === 'POST') {
+            method = 'GET';
+            body = undefined;
+          }
+          continue;
+        }
+        const bytes = await readCapped(res, max, () => ac.abort());
+        const out = new Headers();
+        for (const [k, v] of res.headers) out.append(k, v);
+        // The body is already decoded; these would now lie.
+        out.delete('content-encoding');
+        out.delete('content-length');
+        return new Response(NULL_BODY.has(res.status) || method === 'HEAD' ? null : bytes, {
+          status: res.status,
+          statusText: res.statusText,
+          headers: out,
+        });
       }
-      const bytes = await readCapped(res, max, () => ac.abort());
-      const out = new Headers();
-      for (const [k, v] of res.headers) out.append(k, v);
-      // The body is already decoded; these would now lie.
-      out.delete('content-encoding');
-      out.delete('content-length');
-      return new Response(NULL_BODY.has(res.status) || method === 'HEAD' ? null : bytes, {
-        status: res.status,
-        statusText: res.statusText,
-        headers: out,
-      });
+    } catch (e) {
+      // Lookup rejections surface as fetch's TypeError cause.
+      const cause = (e as { cause?: unknown }).cause;
+      if (cause instanceof SafeFetchError) throw cause;
+      if (e instanceof SafeFetchError) throw e;
+      // Undici messages can echo header values or full URLs: keep only a code (S1b).
+      if (opts.signal?.aborted) throw new SafeFetchError('aborted', `aborted: ${safeUrl(current)}`);
+      if (signal.aborted) throw new SafeFetchError('timeout', `timed out after ${timeoutMs} ms: ${safeUrl(current)}`);
+      const code = (cause as { code?: unknown } | undefined)?.code ?? (e as { code?: unknown }).code;
+      const tag = typeof code === 'string' && /^[A-Z0-9_]{1,40}$/.test(code) ? ` (${code})` : '';
+      throw new SafeFetchError('network', `request failed${tag}: ${safeUrl(current)}`);
     }
   };
 }
@@ -184,25 +251,28 @@ function build(dispatcher: Dispatcher, policy: Policy, timeoutMs: number): SafeF
 const agent = new Agent({ connect: { lookup: createLookup(isGlobalUnicast) } });
 
 /**
- * The only outbound HTTP for user-influenced URLs (S1): vetted-address undici Agent, http(s) on the
- * scheme-default port, manual redirects (≤3, each re-vetted, never https→http), one 5 s budget across
- * all hops (merged with `opts.signal`), cookie/auth/host headers stripped, fixed UA, no proxy env.
- * The returned Response is fully buffered: at most `opts.maxBytes` (default 2 MB) of decoded body,
- * with `content-encoding`/`content-length` removed. Throws `SafeFetchError` on any policy rejection.
+ * The only outbound HTTP for user-influenced URLs and API calls (S1/S1b): vetted-address undici Agent,
+ * http(s) on the scheme-default port, manual redirects (≤3, each re-vetted, never https→http) or
+ * `redirect:'error'` (any 3xx rejects), one budget across all hops (`timeoutMs`, default 5 s, cap 10 s,
+ * merged with `opts.signal`), fixed UA, no proxy env. Cookie/proxy-auth/host headers are always dropped;
+ * `authorization`/`x-api-key` require `redirect:'error'` (else rejected) and are sent only to the fixed
+ * API hosts over https (silently dropped for any other host). The returned Response is fully buffered: at most
+ * `opts.maxBytes` (default 2 MB) of decoded body, `content-encoding`/`content-length` removed.
+ * @throws UnsafeTargetError for a refused target; SafeFetchError for every other failure
  */
 export const safeFetch: SafeFetch = build(agent, REAL, TIMEOUT_MS);
 
 /**
- * The S1 vetted Agent itself, for clients that need custom headers on fixed public URLs (AI, web push).
- * It vets DNS only: callers must pass fixed https URLs, `redirect: 'error'`, their own timeout and cap.
+ * The S1 vetted Agent itself, for clients that can't use safeFetch (web push). It vets DNS only:
+ * callers must use fixed https URLs, `redirect: 'error'`, their own timeout and byte cap.
  */
 export const getVettedDispatcher: GetVettedDispatcher = () => agent;
 
 /**
- * @internal Test seam only: safeFetch with an injected address predicate, any port, and a short timeout,
- * so tests can hit local servers. Refuses to run in production.
+ * @internal Test seam only: safeFetch with an injected address predicate, resolver, any port, and a default
+ * timeout, so unit tests can hit local servers. Refuses to run outside vitest; lint bans importing it (P3-3).
  */
 export function _createSafeFetch(policy: Policy, timeoutMs = TIMEOUT_MS): SafeFetch {
-  if (process.env.NODE_ENV === 'production') throw new Error('_createSafeFetch is test-only');
-  return build(new Agent({ connect: { lookup: createLookup(policy.vet) } }), policy, timeoutMs);
+  if (process.env.VITEST !== 'true' || process.env.NODE_ENV === 'production') throw new Error('_createSafeFetch is test-only');
+  return build(new Agent({ connect: { lookup: createLookup(policy.vet, policy.resolve) } }), policy, timeoutMs);
 }

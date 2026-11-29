@@ -1,8 +1,15 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { gzipSync } from 'node:zlib';
+import { fetch as undiciFetch } from 'undici';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { _createSafeFetch, createLookup, isGlobalUnicast, safeFetch, SafeFetchError, vetUrl } from './safeFetch';
+import {
+  _createSafeFetch, assertSafeTarget, createLookup, credentialsAllowed, getVettedDispatcher, isGlobalUnicast, safeFetch,
+  SafeFetchError, UnsafeTargetError, vetUrl,
+} from './safeFetch';
+
+/** Resolves to the rejection so reason/message can be asserted. */
+const failure = (p: Promise<unknown>) => p.then(() => { throw new Error('expected rejection'); }, (e: unknown) => e as SafeFetchError);
 
 const v4int = (ip: string) => ip.split('.').reduce((n, o) => n * 256 + Number(o), 0);
 const v4str = (n: number) => [24, 16, 8, 0].map((s) => Math.floor(n / 2 ** s) % 256).join('.');
@@ -63,13 +70,14 @@ describe('vetUrl', () => {
     'http://2130706433/', 'http://0177.0.0.1/', 'http://0x7f.1/', 'http://127.1/', 'http://0x7f000001/', 'http://017700000001/',
     'http://0/', 'http://[::1]/', 'http://[::ffff:127.0.0.1]/', 'http://[::ffff:7f00:1]/', 'http://169.254.169.254/latest/',
     'http://[fd00:ec2::254]/', 'http://[64:ff9b::a9fe:a9fe]/', 'http://10.1/', 'http://3232235777/',
-  ])('refuses encoded private literal %s', (u) => expect(() => vetUrl(u)).toThrow(SafeFetchError));
+  ])('refuses encoded private literal %s', (u) => expect(() => vetUrl(u)).toThrow(UnsafeTargetError));
 
   it.each([
     'http://example.com:8080/', 'https://example.com:80/', 'http://example.com:443/', 'http://user:pass@example.com/',
     'http://user@example.com/', 'file:///etc/passwd', 'ftp://example.com/', 'data:text/plain,hi', 'javascript:alert(1)',
-    'gopher://example.com/', 'not a url', 'http://[fe80::1%25eth0]/',
-  ])('refuses %s', (u) => expect(() => vetUrl(u)).toThrow(SafeFetchError));
+    'gopher://example.com/', 'not a url', 'http://[fe80::1%25eth0]/', 'http://intranet/', 'http://localhost/',
+    'http://localhost./', 'https://printer.:443/', 'http://.example/',
+  ])('refuses %s', (u) => expect(() => vetUrl(u)).toThrow(UnsafeTargetError));
 
   it('accepts default and explicit-default ports', () => {
     expect(vetUrl('https://example.com/a?b').href).toBe('https://example.com/a?b');
@@ -79,10 +87,41 @@ describe('vetUrl', () => {
 
   it('refuses https→http on a redirect but allows http→https and relative hops', () => {
     expect(() => vetUrl('http://example.com/', new URL('https://example.com/'))).toThrow(/https→http/);
+    expect(() => vetUrl('http://example.com/', new URL('https://example.com/'))).not.toThrow(UnsafeTargetError);
     expect(vetUrl('https://example.com/', new URL('http://example.com/')).protocol).toBe('https:');
     expect(vetUrl('/x', new URL('https://example.com/a')).href).toBe('https://example.com/x');
     expect(() => vetUrl('http://10.0.0.1/', new URL('http://example.com/'))).toThrow(SafeFetchError);
     expect(() => vetUrl('http://example.com:8080/', new URL('http://example.com/'))).toThrow(/port/);
+  });
+});
+
+describe('assertSafeTarget', () => {
+  it.each([
+    ['http://intranet/', 'single_label'], ['http://localhost/', 'single_label'], ['http://localhost./', 'single_label'],
+    ['ftp://example.com/', 'scheme'], ['http://example.com:8080/', 'port'], ['https://a:b@example.com/', 'credentials'],
+    ['http://10.0.0.1/', 'address'], ['http://[::1]/', 'address'], ['http://2130706433/', 'address'], ['::', 'invalid_url'],
+  ])('throws UnsafeTargetError for %s (%s)', (u, reason) => {
+    const e = (() => { try { assertSafeTarget(u); } catch (err) { return err; } })();
+    expect(e).toBeInstanceOf(UnsafeTargetError);
+    expect((e as UnsafeTargetError).reason).toBe(reason);
+  });
+
+  it.each(['https://shop.example.com/p/1?x=y', 'http://bestbuy.com/', 'https://8.8.8.8/', 'http://example.com:80/'])(
+    'accepts %s', (u) => expect(() => assertSafeTarget(u)).not.toThrow());
+});
+
+describe('credentialsAllowed (S1b)', () => {
+  const u = (s: string) => new URL(s);
+  it.each(['https://api.anthropic.com/v1/messages', 'https://api.openai.com/v1/responses', 'https://api.bestbuy.com/v1/x',
+    'https://api.ebay.com/buy'])('allows %s', (s) => expect(credentialsAllowed(u(s), u(s))).toBe(true));
+
+  it.each(['http://api.anthropic.com/', 'https://api.anthropic.com.evil.test/', 'https://evil.api.openai.com/',
+    'https://anthropic.com/', 'https://example.com/', 'https://api.openai.com:8443/', 'https://api.sandbox.ebay.com/'])('refuses %s', (s) => expect(credentialsAllowed(u(s), u(s))).toBe(false));
+
+  it('drops credentials on a cross-origin hop, even to another allowlisted host', () => {
+    const first = u('https://api.bestbuy.com/v1/products');
+    expect(credentialsAllowed(u('https://api.bestbuy.com/v1/other'), first)).toBe(true);
+    expect(credentialsAllowed(u('https://api.ebay.com/buy'), first)).toBe(false);
   });
 });
 
@@ -122,14 +161,19 @@ describe('createLookup', () => {
 });
 
 describe('safeFetch (real policy, no network needed)', () => {
-  it('rejects localhost at DNS vetting through the real Agent', async () => {
-    await expect(safeFetch('http://localhost/')).rejects.toBeInstanceOf(SafeFetchError);
+  it('the real Agent rejects loopback at DNS vetting even when URL vetting is bypassed', async () => {
+    const e = await failure(undiciFetch('http://localhost/', { dispatcher: getVettedDispatcher() }));
+    expect((e as { cause?: unknown }).cause).toBeInstanceOf(UnsafeTargetError);
   });
 
   it.each(['http://127.0.0.1/', 'http://2130706433/', 'http://example.com:8080/', 'http://u:p@example.com/'])(
     'rejects %s before connecting', async (u) => {
-      await expect(safeFetch(u)).rejects.toBeInstanceOf(SafeFetchError);
+      await expect(safeFetch(u)).rejects.toBeInstanceOf(UnsafeTargetError);
     });
+
+  it.each([{ timeoutMs: 0 }, { timeoutMs: -1 }, { timeoutMs: Number.NaN }])('rejects bad option %o', async (o) => {
+    expect((await failure(safeFetch('https://example.com/', o))).reason).toBe('bad_option');
+  });
 
   it('rejects a bad maxBytes', async () => {
     await expect(safeFetch('https://example.com/', { maxBytes: -1 })).rejects.toBeInstanceOf(SafeFetchError);
@@ -140,6 +184,7 @@ describe('safeFetch against local servers (test seam: loopback allowed, any port
   let server: Server;
   let base: string;
   const seen: IncomingMessage['headers'][] = [];
+  let hits = 0;
   const loopbackOnly = (ip: string) => ip === '127.0.0.1' || isGlobalUnicast(ip);
   const sf = _createSafeFetch({ vet: loopbackOnly, anyPort: true }, 300);
 
@@ -152,14 +197,16 @@ describe('safeFetch against local servers (test seam: loopback allowed, any port
     '/bomb': (_q, r) => r.writeHead(200, { 'content-encoding': 'gzip' }).end(gzipSync(Buffer.alloc(3 * 1024 * 1024))),
     '/big': (_q, r) => r.end(Buffer.alloc(2 * 1024 * 1024 + 1)),
     '/hang': () => {},
-    '/drip': (_q, r) => { r.writeHead(200); r.write('x'); },
+    '/drip': (_q, r) => { r.writeHead(200); r.flushHeaders(); },
+    '/hit': (_q, r) => { hits++; r.end('hit'); },
+    '/ebay-redirect': (_q, r) => r.writeHead(302, { location: `${base}/hit` }).end(),
     '/post303': (_q, r) => r.writeHead(303, { location: '/method' }).end(),
     '/method': (q, r) => r.end(q.method),
   };
 
   beforeAll(async () => {
     server = createServer((req, res) => {
-      const path = req.url ?? '/';
+      const path = (req.url ?? '/').split('?')[0]!;
       const hop = /^\/r\/(\d+)$/.exec(path);
       if (hop) {
         const n = Number(hop[1]);
@@ -184,7 +231,16 @@ describe('safeFetch against local servers (test seam: loopback allowed, any port
   });
 
   it.each(['/to-private', '/to-metadata'])('refuses redirect %s', async (p) => {
-    await expect(sf(`${base}${p}`)).rejects.toBeInstanceOf(SafeFetchError);
+    await expect(sf(`${base}${p}`)).rejects.toBeInstanceOf(UnsafeTargetError);
+  });
+
+  it("redirect:'error' rejects any 3xx without following it", async () => {
+    const e = await failure(sf(`${base}/to-private?token=SECRET123`, { redirect: 'error' }));
+    expect(e).toBeInstanceOf(SafeFetchError);
+    expect(e).not.toBeInstanceOf(UnsafeTargetError);
+    expect(e.reason).toBe('redirect');
+    expect(e.message).not.toContain('SECRET123');
+    expect(await (await sf(`${base}/ok`, { redirect: 'error' })).text()).toBe('hello');
   });
 
   it('turns POST into GET on 303', async () => {
@@ -194,11 +250,16 @@ describe('safeFetch against local servers (test seam: loopback allowed, any port
   it('strips cookie/authorization/proxy-authorization/host and pins the UA', async () => {
     seen.length = 0;
     await sf(`${base}/echo`, {
-      headers: { Cookie: 'a=b', authorization: 'Bearer x', 'Proxy-Authorization': 'Basic y', Host: 'evil.test', 'User-Agent': 'me', accept: 'text/html' },
+      headers: {
+        Cookie: 'a=b', authorization: 'Bearer x', 'X-Api-Key': 'k', 'Proxy-Authorization': 'Basic y', Host: 'evil.test',
+        'User-Agent': 'me', accept: 'text/html',
+      },
+      redirect: 'error',
     });
     const h = seen[0]!;
     expect(h.cookie).toBeUndefined();
     expect(h.authorization).toBeUndefined();
+    expect(h['x-api-key']).toBeUndefined();
     expect(h['proxy-authorization']).toBeUndefined();
     expect(h.host).toBe(new URL(base).host);
     expect(h['user-agent']).toBe('Pricekin/0.1 (+self-hosted price tracker)');
@@ -220,21 +281,66 @@ describe('safeFetch against local servers (test seam: loopback allowed, any port
     await expect(sf(`${base}/ok`, { maxBytes: 4 })).rejects.toThrow(/exceeds 4 bytes/);
   });
 
+  it("refuses credential headers without redirect:'error', before any request", async () => {
+    seen.length = 0;
+    for (const h of [{ authorization: 'Bearer x' }, { 'X-API-KEY': 'k' }] as Record<string, string>[]) {
+      expect((await failure(sf(`${base}/echo`, { headers: h }))).reason).toBe('bad_option');
+    }
+    expect(seen).toEqual([]);
+  });
+
+  it('attack: a fake api.ebay.com that 302s to 127.0.0.1 never gets a second request', async () => {
+    const port = Number(new URL(base).port);
+    const ebay = _createSafeFetch({
+      vet: loopbackOnly,
+      anyPort: true,
+      resolve: (host, _o, cb) => (host === 'api.ebay.com' ? cb(null, [{ address: '127.0.0.1', family: 4 }]) : cb(new Error('ENOTFOUND'), [])),
+    }, 300);
+    hits = 0;
+    const e = await failure(ebay(`http://api.ebay.com:${port}/ebay-redirect`, { headers: { authorization: 'Bearer k' }, redirect: 'error' }));
+    expect(e.reason).toBe('redirect');
+    expect(hits).toBe(0);
+  });
+
   it('times out a server that never answers', async () => {
     const t = Date.now();
-    await expect(sf(`${base}/hang`)).rejects.toThrow();
+    expect((await failure(sf(`${base}/hang`))).reason).toBe('timeout');
     expect(Date.now() - t).toBeLessThan(2000);
   });
 
+  it('honours a per-call timeoutMs', async () => {
+    const t = Date.now();
+    const e = await failure(sf(`${base}/hang`, { timeoutMs: 50 }));
+    expect(e.message).toContain('50 ms');
+    expect(Date.now() - t).toBeLessThan(250);
+  });
+
   it('times out a body that never finishes (budget covers the body)', async () => {
-    await expect(sf(`${base}/drip`)).rejects.toThrow();
+    expect((await failure(sf(`${base}/drip`))).reason).toBe('timeout');
   });
 
   it('honours the caller signal', async () => {
     const ac = new AbortController();
     const p = sf(`${base}/hang`, { signal: ac.signal });
     ac.abort();
-    await expect(p).rejects.toThrow();
+    expect((await failure(p)).reason).toBe('aborted');
+  });
+
+  it('never leaks query strings or header values in errors (S1b)', async () => {
+    const closed = createServer();
+    await new Promise<void>((r) => closed.listen(0, '127.0.0.1', r));
+    const dead = (closed.address() as AddressInfo).port;
+    await new Promise((r) => closed.close(r));
+    const msgs = [
+      (await failure(sf(`${base}/hang?token=SECRET123`))).message,
+      (await failure(sf(`${base}/bomb?token=SECRET123`))).message,
+      (await failure(sf(`${base}/ok?token=SECRET123`, { headers: { 'x-thing': 'SECRET123\r\nx: y' } }))).message,
+      (await failure(sf(`http://127.0.0.1:${dead}/x?token=SECRET123`, { headers: { authorization: 'SECRET123' }, redirect: 'error' }))).message,
+      (await failure(safeFetch('http://10.0.0.1/?token=SECRET123'))).message,
+      (await failure(safeFetch('http://intranet/?token=SECRET123'))).message,
+    ];
+    for (const m of msgs) expect(m).not.toContain('SECRET123');
+    expect(msgs[3]).toBe(`request failed (ECONNREFUSED): http://127.0.0.1:${dead}/x`);
   });
 
   it('returns a null body for HEAD', async () => {
