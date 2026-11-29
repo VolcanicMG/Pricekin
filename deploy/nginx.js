@@ -12,4 +12,5 @@ function badNextInternal(r) {
   return r.rawHeadersIn.some((h) => NEXT_INTERNAL.test(h[0])) ? '1' : '';
 }
 
-export default { badNextInternal };
+const pricekin = { badNextInternal };
+export default pricekin;
