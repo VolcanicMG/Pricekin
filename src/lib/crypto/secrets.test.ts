@@ -24,7 +24,6 @@ beforeEach(async () => {
   useKeys(K1);
   await query('delete from app_secrets');
   await query("delete from app_settings where key = 'ai'");
-  delete process.env.BESTBUY_API_KEY;
   delete process.env.AI_API_KEY;
 });
 afterAll(() => pool.end());
@@ -112,31 +111,34 @@ describe('key loading (C2)', () => {
 describe('rotation (C3)', () => {
   it('old key decrypts, new writes use the primary, rekey moves everything', async () => {
     const oldEnv = seal('totp-secret', 'other');
-    await setSecret('bestbuy_api_key', 'bb-old', null);
+    await setSecret('vapid_private_key', 'bb-old', null);
     const [u] = await query<{ id: string }>(
       "insert into users (email, display_name, password_hash, status) values ('rekey@test', 'R', 'x', 'active') returning id",
     );
     await query('update users set totp_secret_enc = $1 where id = $2', [seal('JBSWY3DP', `totp|${u!.id}`), u!.id]);
     // An orphan sealed under a key nobody has any more.
     useKeys(key());
-    await query("insert into app_secrets (name, envelope, aad_context) values ('ebay_client_id', $1, 'ebay_client_id')", [
-      seal('lost', 'ebay_client_id'),
+    await query("insert into app_secrets (name, envelope, aad_context) values ('ai_key', $1, 'ai_key|none')", [
+      seal('lost', 'ai_key|none'),
     ]);
 
     useKeys(K2, K1);
     expect(open(oldEnv, 'other')).toBe('totp-secret');
-    expect(await getSecret('bestbuy_api_key')).toBe('bb-old');
+    expect(await getSecret('vapid_private_key')).toBe('bb-old');
     expect(seal('x', 'c')[1]).toBe(seal('y', 'c')[1]); // primary keyId
     useKeys(K2);
     expect(() => open(oldEnv, 'other')).toThrow(); // K2 alone can't read K1 envelopes
 
     useKeys(K2, K1);
     const r = await rekey();
-    expect(r.resealed).toBe(2);
-    expect(r.leftovers).toEqual(['app_secrets:ebay_client_id']);
+    // Other files' TOTP rows (sealed under this run's global key) are leftovers here too; check ours.
+    expect(r.resealed).toBeGreaterThanOrEqual(2);
+    expect(r.leftovers).toContain('app_secrets:ai_key');
+    expect(r.leftovers).not.toContain(`users:${u!.id}`);
+    expect(r.leftovers).not.toContain('app_secrets:vapid_private_key');
 
     useKeys(K2); // retire K1
-    expect(await getSecret('bestbuy_api_key')).toBe('bb-old');
+    expect(await getSecret('vapid_private_key')).toBe('bb-old');
     const [row] = await query<{ totp_secret_enc: Buffer }>('select totp_secret_enc from users where id = $1', [u!.id]);
     expect(open(row!.totp_secret_enc, `totp|${u!.id}`)).toBe('JBSWY3DP');
   });
@@ -145,14 +147,14 @@ describe('rotation (C3)', () => {
 describe('write-only secrets (C4-C6)', () => {
   it('set/get/delete with env fallback, audited without the value', async () => {
     const log = vi.spyOn(console, 'log').mockImplementation(() => {});
-    process.env.BESTBUY_API_KEY = 'from-env';
-    expect(await getSecret('bestbuy_api_key')).toBe('from-env');
-    await setSecret('bestbuy_api_key', 'from-db-value', null);
-    expect(await getSecret('bestbuy_api_key')).toBe('from-db-value');
-    await deleteSecret('bestbuy_api_key', null);
-    expect(await getSecret('bestbuy_api_key')).toBe('from-env');
-    delete process.env.BESTBUY_API_KEY;
-    expect(await getSecret('bestbuy_api_key')).toBeNull();
+    process.env.AI_API_KEY = 'from-env';
+    expect(await getSecret('ai_key')).toBe('from-env');
+    await setSecret('ai_key', 'from-db-value', null);
+    expect(await getSecret('ai_key')).toBe('from-db-value');
+    await deleteSecret('ai_key', null);
+    expect(await getSecret('ai_key')).toBe('from-env');
+    delete process.env.AI_API_KEY;
+    expect(await getSecret('ai_key')).toBeNull();
     expect(await getSecret('vapid_private_key')).toBeNull();
 
     const rows = await query<{ action: string; target: string; meta: unknown }>(
@@ -167,21 +169,26 @@ describe('write-only secrets (C4-C6)', () => {
   });
 
   it('rejects empty, oversized and unknown secrets', async () => {
-    await expect(setSecret('bestbuy_api_key', '', null)).rejects.toThrow();
-    await expect(setSecret('bestbuy_api_key', 'x'.repeat(8193), null)).rejects.toThrow();
+    await expect(setSecret('ai_key', '', null)).rejects.toMatchObject({ code: 'bad_request' });
+    await expect(setSecret('ai_key', 'x'.repeat(8193), null)).rejects.toMatchObject({ code: 'bad_request' });
+    for (const dropped of ['bestbuy_api_key', 'ebay_client_id', 'ebay_client_secret'] as const) {
+      await expect(setSecret(dropped, 'x', null)).rejects.toMatchObject({ code: 'bad_request' });
+    }
     await expect(setSecret('nope' as never, 'x', null)).rejects.toThrow();
   });
 
   it('secretStatus reports configured/source/updatedAt and never a value', async () => {
     vi.spyOn(console, 'log').mockImplementation(() => {});
     process.env.AI_API_KEY = 'env-ai-value';
-    await setSecret('ebay_client_secret', 'db-ebay-value', null);
+    process.env.EBAY_CLIENT_ID = 'ignored-now';
+    await setSecret('vapid_private_key', 'db-vapid-value', null);
     const status = await secretStatus();
-    expect(status.map((s) => s.name).sort()).toEqual(['ai_key', 'bestbuy_api_key', 'ebay_client_id', 'ebay_client_secret', 'vapid_private_key']);
+    expect(status.map((s) => s.name).sort()).toEqual(['ai_key', 'vapid_private_key']);
     for (const s of status) expect(Object.keys(s).sort()).toEqual(['configured', 'name', 'source', 'updatedAt']);
-    expect(status.find((s) => s.name === 'ebay_client_secret')).toMatchObject({ configured: true, source: 'db' });
+    expect(status.find((s) => s.name === 'vapid_private_key')).toMatchObject({ configured: true, source: 'db' });
     expect(status.find((s) => s.name === 'ai_key')).toEqual({ name: 'ai_key', configured: true, source: 'env', updatedAt: null });
-    expect(status.find((s) => s.name === 'bestbuy_api_key')).toEqual({ name: 'bestbuy_api_key', configured: false, source: null, updatedAt: null });
+    expect(await getSecret('ebay_client_id')).toBeNull(); // no env fallback any more
+    delete process.env.EBAY_CLIENT_ID;
     expect(JSON.stringify(status)).not.toMatch(/value/);
   });
 

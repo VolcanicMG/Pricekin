@@ -1,0 +1,357 @@
+import { mkdtempSync, readFileSync, statSync, existsSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { POST as redeemPOST } from '@/app/api/invites/redeem/route';
+import { POST as loginPOST } from '@/app/api/auth/login/route';
+import { POST as logoutPOST } from '@/app/api/auth/logout/route';
+import { POST as passwordPOST } from '@/app/api/auth/password/route';
+import { POST as recoveryPOST } from '@/app/api/auth/recovery/route';
+import { POST as recoveryCodesPOST } from '@/app/api/auth/recovery-codes/route';
+import { POST as signupPOST } from '@/app/api/auth/signup/route';
+import { POST as stepUpPOST } from '@/app/api/auth/step-up/route';
+import { DELETE as totpDELETE, POST as totpPOST } from '@/app/api/auth/totp/route';
+import { DELETE as meDELETE, GET as meGET, PATCH as mePATCH } from '@/app/api/me/route';
+import { GET as sessionsGET } from '@/app/api/me/sessions/route';
+import { DELETE as sessionDELETE } from '@/app/api/me/sessions/[id]/route';
+import { POST as setupPOST } from '@/app/api/setup/route';
+import { GET as setupStatusGET } from '@/app/api/setup/status/route';
+import { audit } from '@/lib/audit/audit';
+import { pool, query, tx } from '@/lib/db';
+import { issueResetToken } from './account';
+import { mintInvite } from './invites';
+import { __setScryptCostForTests, hashPassword } from './password';
+import { createSession } from './session';
+import { ensureSetupToken } from './setup';
+import { sweepPlatform } from './sweep';
+import { base32Decode, currentStep, hotp } from './totp';
+
+const ORIGIN = process.env.APP_ORIGIN!;
+const PW = 'violet-tram-41-orbit';
+let ipN = 0;
+let ip = '';
+
+/** A JSON request through the CSRF gate, from this test's IP. */
+function rq(body?: unknown, cookie?: string, method = 'POST'): Request {
+  return new Request(`${ORIGIN}/api/x`, {
+    method,
+    headers: { origin: ORIGIN, 'x-pricekin': '1', 'x-real-ip': ip, 'user-agent': 'vitest', ...(cookie ? { cookie } : {}) },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+}
+const get = (cookie?: string) => new Request(`${ORIGIN}/api/x`, { headers: { 'x-real-ip': ip, ...(cookie ? { cookie } : {}) } });
+const cookieOf = (res: Response) => res.headers.get('set-cookie')!.split(';')[0]!;
+const code = async (res: Response) => ((await res.json()) as { error: { code: string } }).error.code;
+
+let n = 0;
+const fresh = () => `u${++n}.${Date.now()}@example.test`;
+async function mkUser(o: { role?: 'admin' | 'member'; status?: string; email?: string } = {}) {
+  const email = o.email ?? fresh();
+  const [u] = await query<{ id: string }>(
+    "insert into users (email, display_name, password_hash, role, status) values ($1, 'Pat', $2, $3, $4) returning id",
+    [email, await hashPassword(PW), o.role ?? 'member', o.status ?? 'active'],
+  );
+  return { id: u!.id, email };
+}
+async function signIn(email: string, extra: Record<string, string> = {}) {
+  const res = await loginPOST(rq({ email, password: PW, ...extra }));
+  expect(res.status).toBe(200);
+  return cookieOf(res);
+}
+const setMode = (m: string) => query("update app_settings set value = $1 where key = 'registration_mode'", [JSON.stringify(m)]);
+
+beforeAll(() => __setScryptCostForTests(10));
+beforeEach(() => {
+  ip = `198.18.${Math.floor(++ipN / 250)}.${ipN % 250}`;
+});
+afterAll(async () => {
+  __setScryptCostForTests();
+  await pool.end();
+});
+vi.spyOn(console, 'log').mockImplementation(() => {});
+
+describe('first run (Access model)', () => {
+  let dir = '';
+  beforeAll(async () => {
+    // Empty users: clear what other files left (children first).
+    for (const t of ['grabs', 'reveal_requests', 'item_groups', 'items', 'group_members', 'groups', 'invites', 'users']) await query(`delete from ${t}`);
+    dir = mkdtempSync(path.join(tmpdir(), 'pk-run-'));
+    process.env.PRICEKIN_RUN_DIR = dir;
+  });
+  afterAll(() => {
+    delete process.env.PRICEKIN_RUN_DIR;
+  });
+
+  it('status says setup is needed; login and signup 404 until then', async () => {
+    expect(await (await setupStatusGET(get())).json()).toEqual({ needsSetup: true });
+    expect((await loginPOST(rq({ email: 'a@b.test', password: PW }))).status).toBe(404);
+    expect((await signupPOST(rq({ email: 'a@b.test', displayName: 'A', password: PW }))).status).toBe(404);
+  });
+
+  it('writes a 0600 token file; two concurrent setups create exactly one admin; the token dies on use', async () => {
+    const token = (await ensureSetupToken(dir))!;
+    const file = path.join(dir, 'setup-token');
+    expect(readFileSync(file, 'utf8').trim()).toBe(token);
+    expect(statSync(file).mode & 0o777).toBe(0o600);
+    expect(Buffer.from(token, 'base64url')).toHaveLength(32);
+
+    expect((await setupPOST(rq({ token: 'wrong', email: 'x@admin.test', displayName: 'X', password: PW }))).status).toBe(401);
+    const [a, b] = await Promise.all([
+      setupPOST(rq({ token, email: 'one@admin.test', displayName: 'One', password: PW })),
+      setupPOST(rq({ token, email: 'two@admin.test', displayName: 'Two', password: PW })),
+    ]);
+    expect([a.status, b.status].sort()).toEqual([200, 404]);
+    const admins = await query<{ role: string; status: string }>('select role, status from users');
+    expect(admins).toEqual([{ role: 'admin', status: 'active' }]);
+    expect(existsSync(file)).toBe(false);
+    expect(await (await setupStatusGET(get())).json()).toEqual({ needsSetup: false });
+
+    // The setup session is totp_pending: only enrollment routes work.
+    const cookie = cookieOf(a.status === 200 ? a : b);
+    expect((await meGET(get(cookie))).status).toBe(200);
+    expect(await code(await sessionsGET(get(cookie)))).toBe('totp_enroll_required');
+    const enroll = await totpPOST(rq(undefined, cookie));
+    expect(enroll.status).toBe(200);
+    const { secret, otpauthUri } = (await enroll.json()) as { secret: string; otpauthUri: string };
+    expect(otpauthUri).toContain(`secret=${secret}`);
+    const done = await totpPOST(rq({ code: hotp(base32Decode(secret), currentStep()) }, cookie));
+    expect(done.status).toBe(200);
+    expect(((await done.json()) as { recoveryCodes: string[] }).recoveryCodes).toHaveLength(10);
+    expect((await meGET(get(cookie))).status).toBe(401); // TOTP change revoked the pending session
+    expect((await sessionsGET(get(cookieOf(done)))).status).toBe(200);
+
+    // Re-running the boot hook after setup writes nothing.
+    expect(await ensureSetupToken(dir)).toBeNull();
+    expect((await query<{ action: string }>("select action from audit_log where action = 'setup.complete'")).length).toBe(1);
+  });
+});
+
+describe('login (H3/H3b/H4c)', () => {
+  it('generic 401 for wrong password, unknown, pending, suspended; success rotates the session', async () => {
+    const u = await mkUser();
+    const msgs = new Set<string>();
+    for (const body of [
+      { email: u.email, password: 'wrong-password-123' },
+      { email: fresh(), password: PW },
+      { email: (await mkUser({ status: 'pending' })).email, password: PW },
+      { email: (await mkUser({ status: 'suspended' })).email, password: PW },
+    ]) {
+      const res = await loginPOST(rq(body));
+      expect(res.status).toBe(401);
+      msgs.add(JSON.stringify(await res.json()));
+    }
+    expect(msgs.size).toBe(1);
+    const c1 = await signIn(u.email);
+    const res = await loginPOST(rq({ email: u.email, password: PW }, c1));
+    expect((await meGET(get(c1))).status).toBe(401); // old session rotated away
+    expect((await meGET(get(cookieOf(res)))).status).toBe(200);
+  });
+
+  it('locks (account, IP) after 5 fails with 423 before hashing; other IPs still work', async () => {
+    const u = await mkUser();
+    for (let i = 0; i < 5; i++) await loginPOST(rq({ email: u.email, password: 'wrong-password-123' }));
+    const locked = await loginPOST(rq({ email: u.email, password: PW }));
+    expect(locked.status).toBe(423);
+    expect(locked.headers.get('retry-after')).toBeTruthy();
+    ip = '192.0.2.200';
+    expect((await loginPOST(rq({ email: u.email, password: PW }))).status).toBe(200); // ~1 s account delay
+  });
+
+  it('TOTP users: missing/bad code → 401 totp_code_required; codes are single-use; recovery login works once', async () => {
+    const u = await mkUser();
+    const c = await signIn(u.email);
+    await stepUpPOST(rq({ password: PW }, c));
+    const { secret } = (await (await totpPOST(rq(undefined, c))).json()) as { secret: string };
+    const key = base32Decode(secret);
+    const done = await totpPOST(rq({ code: hotp(key, currentStep()) }, c));
+    const { recoveryCodes } = (await done.json()) as { recoveryCodes: string[] };
+
+    expect(await code(await loginPOST(rq({ email: u.email, password: PW })))).toBe('totp_code_required');
+    expect(await code(await loginPOST(rq({ email: u.email, password: PW, code: '000000' })))).toBe('totp_code_required');
+    // The enrollment code is consumed; the next step works once.
+    expect((await loginPOST(rq({ email: u.email, password: PW, code: hotp(key, currentStep()) }))).status).toBe(401);
+    const next = hotp(key, currentStep() + 1);
+    expect((await loginPOST(rq({ email: u.email, password: PW, code: next }))).status).toBe(200);
+    ip = '192.0.2.201';
+    expect((await loginPOST(rq({ email: u.email, password: PW, code: next }))).status).toBe(401);
+
+    expect((await recoveryPOST(rq({ email: u.email, password: PW, recoveryCode: recoveryCodes[0] }))).status).toBe(200);
+    expect((await recoveryPOST(rq({ email: u.email, password: PW, recoveryCode: recoveryCodes[0] }))).status).toBe(401);
+  });
+
+  it('an admin without TOTP gets a totp_pending session', async () => {
+    const a = await mkUser({ role: 'admin' });
+    const c = await signIn(a.email);
+    expect(await (await meGET(get(c))).json()).toMatchObject({ role: 'admin', totpPending: true, totpEnabled: false });
+  });
+});
+
+describe('step-up (H4d)', () => {
+  it('stamps step_up_at; stepUp routes need it within 5 min; failures count toward lockout', async () => {
+    const u = await mkUser();
+    const c = await signIn(u.email);
+    expect(await code(await recoveryCodesPOST(rq(undefined, c)))).toBe('step_up_required');
+    expect(await code(await stepUpPOST(rq({ password: 'wrong-password-123' }, c)))).toBe('step_up_required');
+    expect((await stepUpPOST(rq({ password: PW }, c))).status).toBe(204);
+    expect((await recoveryCodesPOST(rq(undefined, c))).status).toBe(400); // passes the gate; TOTP is off
+    await query("update sessions set step_up_at = now() - interval '6 minutes' where user_id = $1", [u.id]);
+    expect(await code(await recoveryCodesPOST(rq(undefined, c)))).toBe('step_up_required');
+    for (let i = 0; i < 5; i++) await stepUpPOST(rq({ password: 'wrong-password-123' }, c));
+    expect((await stepUpPOST(rq({ password: PW }, c))).status).toBe(423);
+  });
+
+  it('starting TOTP enrollment needs step-up (or a totp_pending session); admins cannot disable TOTP', async () => {
+    const u = await mkUser();
+    const c = await signIn(u.email);
+    expect(await code(await totpPOST(rq(undefined, c)))).toBe('step_up_required');
+    const a = await mkUser({ role: 'admin' });
+    await query('update users set totp_enabled = true where id = $1', [a.id]);
+    const s = await createSession(a.id);
+    await query('update sessions set step_up_at = now() where token_hash = $1', [s.tokenHash]);
+    const ac = `__Host-pk_session=${s.token}`;
+    expect(await code(await totpDELETE(rq(undefined, ac, 'DELETE')))).toBe('totp_required');
+  });
+});
+
+describe('signup + invites (Access model)', () => {
+  it('invite_only: no token → invalid_invite; account invite → active + session, single use', async () => {
+    await setMode('invite_only');
+    const admin = await mkUser({ role: 'admin' });
+    expect(await code(await signupPOST(rq({ email: fresh(), displayName: 'N', password: PW })))).toBe('invalid_invite');
+    const { token } = await mintInvite({ kind: 'account', groupId: null, createdBy: admin.id });
+    const redeem = await redeemPOST(rq({ token }));
+    expect(await redeem.json()).toEqual({ kind: 'account', needsAccount: true });
+    const res = await signupPOST(rq({ email: fresh(), displayName: 'New', password: PW, inviteToken: token }));
+    expect(await res.clone().json()).toEqual({ status: 'active' });
+    expect((await meGET(get(cookieOf(res)))).status).toBe(200);
+    expect(await code(await signupPOST(rq({ email: fresh(), displayName: 'N', password: PW, inviteToken: token })))).toBe('invalid_invite');
+    expect(await code(await redeemPOST(rq({ token })))).toBe('invalid_invite');
+    expect(await code(await signupPOST(rq({ email: fresh(), displayName: 'N', password: 'password1234', inviteToken: token })))).toBe('bad_request');
+  });
+
+  it('group invite → pending with invited_via, no session; signed-in join goes through joinGroup', async () => {
+    const owner = await mkUser();
+    const [g] = await query<{ id: string }>("insert into groups (name, created_by) values ('Family', $1) returning id", [owner.id]);
+    const { token, row } = await mintInvite({ kind: 'group', groupId: g!.id, createdBy: owner.id, maxUses: 3 });
+    expect(row).toMatchObject({ kind: 'group', groupName: 'Family', maxUses: 3, uses: 0 });
+    expect(await (await redeemPOST(rq({ token }))).json()).toEqual({ kind: 'group', groupName: 'Family', needsAccount: true });
+    const email = fresh();
+    const res = await signupPOST(rq({ email, displayName: 'Kid', password: PW, inviteToken: token }));
+    expect(await res.json()).toEqual({ status: 'pending' });
+    expect(res.headers.get('set-cookie')).toBeNull();
+    const [u] = await query<{ status: string; invited_via: Buffer }>('select status, invited_via from users where email = $1', [email]);
+    expect(u!.status).toBe('pending');
+    expect(u!.invited_via.toString('hex')).toBe(row.id);
+    expect((await loginPOST(rq({ email, password: PW }))).status).toBe(401);
+    // TODO(v0.5 merge): joinGroup is a fail-closed shim until wishlist lands; the use must not be consumed.
+    const member = await signIn((await mkUser()).email);
+    expect(await code(await redeemPOST(rq({ token }, member)))).toBe('invalid_invite');
+    const [inv] = await query<{ uses: number }>('select uses from invites where token_hash = decode($1, $2)', [row.id, 'hex']);
+    expect(inv!.uses).toBe(1);
+  });
+
+  it('approval mode: pending, ≤50 live pending (older than 7 d do not count), taken emails answer the same', async () => {
+    await setMode('approval');
+    await query("delete from users where status = 'pending'");
+    const taken = await mkUser();
+    expect(await (await signupPOST(rq({ email: taken.email, displayName: 'Dup', password: PW }))).json()).toEqual({ status: 'pending' });
+    await query(
+      `insert into users (email, display_name, password_hash, status) select 'p' || g || '.' || $1 || '@x.test', 'P', 'x', 'pending' from generate_series(1, 50) g`,
+      [Date.now()],
+    );
+    expect(await code(await signupPOST(rq({ email: fresh(), displayName: 'N', password: PW })))).toBe('conflict');
+    await query("update users set created_at = now() - interval '8 days' where status = 'pending' and email like 'p1.%'");
+    expect(await (await signupPOST(rq({ email: fresh(), displayName: 'N', password: PW }))).json()).toEqual({ status: 'pending' });
+    await setMode('invite_only');
+  });
+});
+
+describe('/api/me', () => {
+  it('GET / PATCH (tz validated) / sessions list + revoke', async () => {
+    const u = await mkUser();
+    const c = await signIn(u.email);
+    const me = await (await meGET(get(c))).json();
+    expect(me).toMatchObject({ id: u.id, email: u.email, displayName: 'Pat', tz: 'UTC', totpEnabled: false });
+    expect((await mePATCH(rq({ tz: 'Mars/Olympus' }, c, 'PATCH'))).status).toBe(400);
+    expect((await mePATCH(rq({ role: 'admin' }, c, 'PATCH'))).status).toBe(400);
+    expect(await (await mePATCH(rq({ tz: 'America/Chicago', displayName: 'Pat B' }, c, 'PATCH'))).json()).toMatchObject({ tz: 'America/Chicago', displayName: 'Pat B' });
+    const c2 = await signIn(u.email);
+    const list = (await (await sessionsGET(get(c))).json()) as { id: string; current: boolean }[];
+    expect(list).toHaveLength(2);
+    const other = list.find((s) => !s.current)!;
+    expect((await sessionDELETE(rq(undefined, c, 'DELETE'), { params: Promise.resolve({ id: 'not-a-uuid' }) })).status).toBe(404);
+    expect((await sessionDELETE(rq(undefined, c, 'DELETE'), { params: Promise.resolve({ id: other.id }) })).status).toBe(204);
+    expect((await meGET(get(c2))).status).toBe(401);
+    expect((await logoutPOST(rq(undefined, c))).headers.get('set-cookie')).toMatch(/Max-Age=0/);
+    expect((await meGET(get(c))).status).toBe(401);
+  });
+
+  it('password change re-proves the password, revokes all sessions and rotates the current one', async () => {
+    const u = await mkUser();
+    const c = await signIn(u.email);
+    const other = await signIn(u.email);
+    expect((await passwordPOST(rq({ currentPassword: 'wrong-password-123', newPassword: 'new-violet-tram-77' }, c))).status).toBe(403);
+    const res = await passwordPOST(rq({ currentPassword: PW, newPassword: 'new-violet-tram-77' }, c));
+    expect(res.status).toBe(200);
+    expect((await meGET(get(c))).status).toBe(401);
+    expect((await meGET(get(other))).status).toBe(401);
+    expect((await meGET(get(cookieOf(res)))).status).toBe(200);
+    expect((await loginPOST(rq({ email: u.email, password: 'new-violet-tram-77' }))).status).toBe(200);
+  });
+
+  it('reset link is single-use and revokes sessions', async () => {
+    const u = await mkUser();
+    const c = await signIn(u.email);
+    const token = (await issueResetToken(u.id))!;
+    expect((await passwordPOST(rq({ token: token.slice(0, -2) + 'AA', newPassword: 'reset-violet-tram-9' }))).status).toBe(400);
+    expect((await passwordPOST(rq({ token, newPassword: 'reset-violet-tram-9' }))).status).toBe(200);
+    expect((await passwordPOST(rq({ token, newPassword: 'again-violet-tram-9' }))).status).toBe(400);
+    expect((await meGET(get(c))).status).toBe(401);
+    expect((await loginPOST(rq({ email: u.email, password: 'reset-violet-tram-9' }))).status).toBe(200);
+    // Signed-out change shape is refused.
+    expect((await passwordPOST(rq({ currentPassword: PW, newPassword: 'x-violet-tram-99' }))).status).toBe(401);
+  });
+
+  it('DELETE anonymizes (step-up), kills sessions, and the email cannot sign up again', async () => {
+    const admin = await mkUser({ role: 'admin' });
+    const u = await mkUser();
+    const c = await signIn(u.email);
+    expect(await code(await meDELETE(rq(undefined, c, 'DELETE')))).toBe('step_up_required');
+    await stepUpPOST(rq({ password: PW }, c));
+    const res = await meDELETE(rq(undefined, c, 'DELETE'));
+    expect(res.status).toBe(204);
+    const [row] = await query<Record<string, unknown>>(
+      'select status, email, display_name, password_hash, totp_secret_enc, recovery_codes_hash from users where id = $1',
+      [u.id],
+    );
+    expect(row).toEqual({ status: 'deleted', email: `deleted+${u.id}@invalid`, display_name: 'Former member', password_hash: null, totp_secret_enc: null, recovery_codes_hash: null });
+    expect((await query('select 1 from sessions where user_id = $1', [u.id])).length).toBe(0);
+    expect((await loginPOST(rq({ email: u.email, password: PW }))).status).toBe(401);
+    const { token } = await mintInvite({ kind: 'account', groupId: null, createdBy: admin.id });
+    expect(await code(await signupPOST(rq({ email: u.email.toUpperCase(), displayName: 'Back', password: PW, inviteToken: token })))).toBe('conflict');
+    const [audited] = await query<{ meta: Record<string, unknown> }>("select meta from audit_log where action = 'user.delete' and target = $1", [u.id]);
+    expect(JSON.stringify(audited)).not.toContain(u.email);
+  });
+});
+
+describe('audit + sweep', () => {
+  it('a rolled-back change leaves no audit row', async () => {
+    await expect(
+      tx(async (c) => {
+        await audit({ action: 'auth.rollback_probe', actorId: null }, c);
+        throw new Error('boom');
+      }),
+    ).rejects.toThrow('boom');
+    expect(await query("select 1 from audit_log where action = 'auth.rollback_probe'")).toHaveLength(0);
+  });
+
+  it('platform.sweep drops idle throttle rows, dead sessions and stale pending signups', async () => {
+    await query("insert into login_throttle (key, fails, updated_at) values ('a:sweep', 3, now() - interval '25 hours')");
+    const p = await mkUser({ status: 'pending' });
+    await query("update users set created_at = now() - interval '8 days' where id = $1", [p.id]);
+    const r = await sweepPlatform();
+    expect(r.throttle).toBeGreaterThanOrEqual(1);
+    expect(r.pending).toBeGreaterThanOrEqual(1);
+    expect(await query('select 1 from users where id = $1', [p.id])).toHaveLength(0);
+  });
+});

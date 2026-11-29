@@ -3,6 +3,7 @@ import { createCipheriv, createDecipheriv, createHash, createHmac, hkdfSync, ran
 import { readFileSync } from 'node:fs';
 import { audit } from '@/lib/audit/audit';
 import { query, tx, type Db } from '@/lib/db';
+import { HttpError } from '@/lib/http/errors';
 import type { AiConfig, SecretName, SecretStatus } from '@/lib/types';
 
 // C1 envelope: 0x01 | keyId | iv(12) | tag(16) | ct
@@ -12,11 +13,8 @@ const TAG = 16;
 const HEAD = 2 + IV + TAG;
 const MAX_SECRET = 8192;
 
-// C6 env fallbacks; the keys double as the runtime list of secret names.
-const ENV_FALLBACK: Record<SecretName, string | null> = {
-  bestbuy_api_key: 'BESTBUY_API_KEY',
-  ebay_client_id: 'EBAY_CLIENT_ID',
-  ebay_client_secret: 'EBAY_CLIENT_SECRET',
+// C6 env fallbacks; the keys double as the list of live secret names (Best Buy/eBay dropped, v0.8 removes them from SecretName).
+const ENV_FALLBACK: Partial<Record<SecretName, string | null>> = {
   ai_key: 'AI_API_KEY',
   vapid_private_key: null,
 };
@@ -157,7 +155,8 @@ async function openStored(name: SecretName): Promise<{ value: string; updatedAt:
 }
 
 const envValue = (name: SecretName): string | null => {
-  const v = ENV_FALLBACK[name] ? process.env[ENV_FALLBACK[name]!] : undefined;
+  const env = ENV_FALLBACK[name];
+  const v = env ? process.env[env] : undefined;
   return v ? v : null;
 };
 
@@ -168,6 +167,7 @@ const envValue = (name: SecretName): string | null => {
  * @returns The value, or null if not configured.
  */
 export async function getSecret(name: SecretName): Promise<string | null> {
+  if (!NAMES.includes(name)) return null;
   return (await openStored(name))?.value ?? envValue(name);
 }
 
@@ -179,8 +179,8 @@ export async function getSecret(name: SecretName): Promise<string | null> {
  * @param actorId Admin making the change (null for CLI).
  */
 export async function setSecret(name: SecretName, value: string, actorId: string | null): Promise<void> {
-  if (!NAMES.includes(name)) throw new Error('unknown secret name');
-  if (typeof value !== 'string' || value.length < 1 || value.length > MAX_SECRET) throw new Error('secret value must be 1..8192 chars');
+  if (!NAMES.includes(name)) throw new HttpError('bad_request', 400, 'unknown secret');
+  if (typeof value !== 'string' || value.length < 1 || value.length > MAX_SECRET) throw new HttpError('bad_request', 400, 'secret value must be 1..8192 chars');
   await tx(async (c) => {
     const aad = await aadFor(name, c);
     await query(
@@ -190,8 +190,8 @@ export async function setSecret(name: SecretName, value: string, actorId: string
       [name, seal(value, aad), aad, actorId],
       c,
     );
+    await audit({ action: 'secret.set', actorId, target: name }, c);
   });
-  await audit({ action: 'secret.set', actorId, target: name });
 }
 
 /**
@@ -200,8 +200,10 @@ export async function setSecret(name: SecretName, value: string, actorId: string
  * @param actorId Admin making the change (null for CLI).
  */
 export async function deleteSecret(name: SecretName, actorId: string | null): Promise<void> {
-  await query('delete from app_secrets where name = $1', [name]);
-  await audit({ action: 'secret.delete', actorId, target: name });
+  await tx(async (c) => {
+    await query('delete from app_secrets where name = $1', [name], c);
+    await audit({ action: 'secret.delete', actorId, target: name }, c);
+  });
 }
 
 /**

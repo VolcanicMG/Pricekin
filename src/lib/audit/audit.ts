@@ -21,12 +21,14 @@ function scrub(v: unknown, depth = 0): unknown {
 /**
  * Appends one audit_log row (H11) and mirrors it to stdout as a JSON line. Throws if the insert
  * fails, so an unauditable security action fails rather than going unrecorded.
+ * @param db Pass the transaction client so the row commits with the change it records (P3-2).
  */
-export const audit: Audit = async (e) => {
+export const audit: Audit = async (e, db) => {
   const meta = scrub(e.meta ?? {}) as Record<string, unknown>;
   const [row] = await query<{ id: string; at: Date }>(
     'insert into audit_log (actor_id, ip_prefix, action, target, meta) values ($1, $2, $3, $4, $5) returning id, at',
     [e.actorId, e.ipPrefix ?? null, e.action, e.target ?? null, meta],
+    db,
   );
   console.log(
     JSON.stringify({ audit: { id: row!.id, at: row!.at.toISOString(), action: e.action, actorId: e.actorId, ipPrefix: e.ipPrefix ?? null, target: e.target ?? null, meta } }),
