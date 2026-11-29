@@ -1,0 +1,155 @@
+import { afterAll, beforeEach, describe, expect, it } from 'vitest';
+import { pool, query } from '@/lib/db';
+import type { PriceChange } from '@/lib/types';
+import type { Extracted } from './adapters/types';
+import { RETENTION_HOURS } from './caps';
+import { checkListing, nextInterval, sweepRetention } from './check';
+import { ingestDeps } from './deps';
+import { BlockedError, GoneError } from './errors';
+
+afterAll(() => pool.end());
+const real = ingestDeps.extract;
+beforeEach(() => {
+  ingestDeps.extract = real;
+});
+
+const ex = (o: Partial<Extracted> = {}): Extracted => ({
+  title: 'Real Title', brand: 'Acme', category: null, gtin: null, model: null, externalId: null,
+  priceCents: 1000, listPriceCents: null, inStock: true, imageUrl: null, unitQty: null, unitKind: null, ...o,
+});
+const sig = new AbortController().signal;
+let n = 0;
+async function listing(retailer = 'shop.test', o: { status?: string; fail?: number; ext?: string | null } = {}) {
+  const [p] = await query<{ id: string }>("insert into products (title) values ('placeholder') returning id");
+  const [l] = await query<{ id: string }>(
+    "insert into listings (product_id, retailer, url, status, fail_count, external_id) values ($1, $2, $3, $4, $5, $6) returning id",
+    [p!.id, retailer, `https://${retailer}/c${++n}-${Math.random()}`, o.status ?? 'ok', o.fail ?? 0, o.ext ?? null],
+  );
+  return { id: l!.id, productId: p!.id };
+}
+const row = async (id: string) => (await query<{ status: string; fail_count: number; next_check_at: Date; product_id: string }>('select status, fail_count, next_check_at, product_id from listings where id = $1', [id]))[0]!;
+
+describe('checkListing', () => {
+  it('records a price point, notifies on first/changed price or stock only, schedules ~6h', async () => {
+    const l = await listing();
+    const seen: PriceChange[] = [];
+    const notify = async (e: PriceChange) => void seen.push(e);
+    ingestDeps.extract = async () => ex();
+    await checkListing(l.id, sig, { notify });
+    await new Promise((r) => setTimeout(r, 5));
+    await checkListing(l.id, sig, { notify }); // unchanged
+    await new Promise((r) => setTimeout(r, 5));
+    ingestDeps.extract = async () => ex({ priceCents: 800 });
+    await checkListing(l.id, sig, { notify });
+    await new Promise((r) => setTimeout(r, 5));
+    ingestDeps.extract = async () => ex({ priceCents: 800, inStock: false });
+    await checkListing(l.id, sig, { notify });
+    expect(seen.map((e) => [e.previousCents, e.cents, e.inStock])).toEqual([[null, 1000, true], [1000, 800, true], [800, 800, false]]);
+    expect(await query('select 1 from price_points where listing_id = $1', [l.id])).toHaveLength(4);
+    const r = await row(l.id);
+    const h = (r.next_check_at.getTime() - Date.now()) / 3600_000;
+    expect(h).toBeGreaterThan(4.5);
+    expect(h).toBeLessThan(7.3);
+  });
+
+  it('a throwing notify does not fail the check', async () => {
+    const l = await listing();
+    ingestDeps.extract = async () => ex();
+    await checkListing(l.id, sig, { notify: async () => { throw new Error('alerts down'); } });
+    expect((await row(l.id)).status).toBe('ok');
+  });
+
+  it('backs off errors, blocks after 3 consecutive 403/429, marks 404/410 gone', async () => {
+    const e = await listing();
+    ingestDeps.extract = async () => { throw new Error('timeout'); };
+    await checkListing(e.id, sig);
+    let r = await row(e.id);
+    expect(r).toMatchObject({ status: 'error', fail_count: 1 });
+    expect(r.next_check_at.getTime()).toBeGreaterThan(Date.now() + 10 * 60_000);
+
+    const b = await listing();
+    ingestDeps.extract = async () => { throw new BlockedError(); };
+    for (let i = 0; i < 3; i++) await checkListing(b.id, sig);
+    r = await row(b.id);
+    expect(r.status).toBe('blocked');
+    expect(r.fail_count).toBe(3);
+    await checkListing(b.id, sig); // blocked listings are left alone
+    expect((await row(b.id)).fail_count).toBe(3);
+
+    const g = await listing();
+    ingestDeps.extract = async () => { throw new GoneError(); };
+    await checkListing(g.id, sig);
+    expect((await row(g.id)).status).toBe('gone');
+  });
+
+  it('recovers from error and resets fail_count', async () => {
+    const l = await listing('shop.test', { status: 'error', fail: 2 });
+    ingestDeps.extract = async () => ex();
+    await checkListing(l.id, sig);
+    expect(await row(l.id)).toMatchObject({ status: 'ok', fail_count: 0 });
+  });
+
+  it('rethrows when aborted and leaves the listing untouched', async () => {
+    const l = await listing();
+    const ac = new AbortController();
+    ingestDeps.extract = async () => { ac.abort(); throw new Error('aborted'); };
+    await expect(checkListing(l.id, ac.signal)).rejects.toThrow();
+    expect(await row(l.id)).toMatchObject({ status: 'ok', fail_count: 0 });
+  });
+
+  it('first success on a placeholder listing enriches it, or re-points to the matching product and moves watches', async () => {
+    const a = await listing();
+    ingestDeps.extract = async () => ex({ title: 'Enriched', gtin: `9${String(++n).padStart(12, '0')}`, externalId: `EXT-${n}` });
+    await checkListing(a.id, sig);
+    const [p] = await query<{ title: string; gtin: string }>('select title, gtin from products where id = $1', [a.productId]);
+    expect(p!.title).toBe('Enriched');
+
+    // another placeholder whose page turns out to be the same GTIN: merges into `a`'s product
+    const b = await listing();
+    const [u] = await query<{ id: string }>("insert into users (email, display_name, password_hash, status, role) values ($1, 'T', 'x', 'active', 'member') returning id", [`w${n}@t`]);
+    await query('insert into watches (user_id, product_id) values ($1, $2)', [u!.id, b.productId]);
+    ingestDeps.extract = async () => ex({ title: 'Enriched', gtin: p!.gtin, externalId: `EXT-B${n}` });
+    await checkListing(b.id, sig);
+    expect((await row(b.id)).product_id).toBe(a.productId);
+    expect(await query('select 1 from products where id = $1', [b.productId])).toHaveLength(0);
+    expect(await query('select 1 from watches where user_id = $1 and product_id = $2', [u!.id, a.productId])).toHaveLength(1);
+  });
+
+  it('queues one image download for a product without an image', async () => {
+    await query('delete from jobs');
+    const l = await listing();
+    ingestDeps.extract = async () => ex({ imageUrl: 'https://cdn.test/a.jpg' });
+    await checkListing(l.id, sig);
+    await checkListing(l.id, sig);
+    const jobs = await query<{ payload: { url: string } }>("select payload from jobs where kind = 'catalog.image'");
+    expect(jobs).toHaveLength(1);
+    expect(jobs[0]!.payload.url).toBe('https://cdn.test/a.jpg');
+  });
+});
+
+describe('licence retention', () => {
+  it('licensed retailers are rechecked within their window', () => {
+    for (let i = 0; i < 50; i++) expect(nextInterval('ebay.com')).toBeLessThanOrEqual(RETENTION_HOURS['ebay.com']! * 3600_000);
+    for (let i = 0; i < 50; i++) expect(nextInterval('bestbuy.com')).toBeLessThanOrEqual(72 * 3600_000);
+  });
+
+  it('sweep deletes only expired price points of licensed retailers', async () => {
+    const eb = await listing('ebay.com', { ext: `E${++n}` });
+    const other = await listing('shop.test');
+    for (const l of [eb, other]) {
+      await query("insert into price_points (listing_id, observed_at, price_cents, in_stock) values ($1, now() - interval '10 hours', 1, true), ($1, now() - interval '1 hour', 2, true)", [l.id]);
+    }
+    await sweepRetention();
+    expect(await query('select 1 from price_points where listing_id = $1', [eb.id])).toHaveLength(1);
+    expect(await query('select 1 from price_points where listing_id = $1', [other.id])).toHaveLength(2);
+  });
+
+  it('an ended eBay listing goes gone and its price points are deleted', async () => {
+    const eb = await listing('ebay.com', { ext: `E${++n}` });
+    await query("insert into price_points (listing_id, observed_at, price_cents, in_stock) values ($1, now(), 5, true)", [eb.id]);
+    ingestDeps.extract = async () => { throw new GoneError(); };
+    await checkListing(eb.id, sig);
+    expect((await row(eb.id)).status).toBe('gone');
+    expect(await query('select 1 from price_points where listing_id = $1', [eb.id])).toHaveLength(0);
+  });
+});

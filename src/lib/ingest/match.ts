@@ -104,9 +104,9 @@ export async function enqueueImage(db: Db, productId: string, imageUrl: string |
   if (!imageUrl || !/^https?:\/\//.test(imageUrl)) return;
   await query(
     `insert into jobs (kind, payload)
-     select 'catalog.image', jsonb_build_object('productId', $1::text, 'url', $2::text)
-      where exists (select 1 from products where id = $1 and image_id is null)
-        and not exists (select 1 from jobs where kind = 'catalog.image' and payload->>'productId' = $1::text)`,
+     select 'catalog.image', jsonb_build_object('productId', $1::uuid::text, 'url', $2::text)
+      where exists (select 1 from products where id = $1::uuid and image_id is null)
+        and not exists (select 1 from jobs where kind = 'catalog.image' and payload->>'productId' = $1::uuid::text)`,
     [productId, imageUrl],
     db,
   );

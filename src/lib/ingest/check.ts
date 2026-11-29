@@ -1,0 +1,109 @@
+import 'server-only';
+import { pool, query, tx } from '@/lib/db';
+import type { OnPriceChange, PriceChange } from '@/lib/types';
+import {
+  BLOCKED_AFTER, CHECK_INTERVAL_MS, DELETE_ON_GONE, ERROR_BACKOFF_BASE_MS, ERROR_BACKOFF_MAX_MS, EXTRACT_TIMEOUT_MS, RETENTION_HOURS,
+} from './caps';
+import { ingestDeps } from './deps';
+import { BlockedError, GoneError } from './errors';
+import { attachProduct, enqueueImage } from './match';
+import { notifyPriceChange } from './priceChange';
+
+type Row = { id: string; product_id: string; retailer: string; url: string; external_id: string | null; status: string; fail_count: number };
+
+/** Next healthy check; licensed-API retailers are rechecked within their retention window. */
+export function nextInterval(retailer: string): number {
+  const cap = RETENTION_HOURS[retailer] !== undefined ? RETENTION_HOURS[retailer]! * 3600_000 : CHECK_INTERVAL_MS;
+  return Math.round(Math.min(cap, CHECK_INTERVAL_MS) * (retailer in RETENTION_HOURS ? 0.7 + Math.random() * 0.25 : 0.8 + Math.random() * 0.4));
+}
+
+/** Exponential error backoff with jitter. */
+export function backoff(failCount: number): number {
+  return Math.round(Math.min(ERROR_BACKOFF_MAX_MS, ERROR_BACKOFF_BASE_MS * 2 ** Math.min(failCount, 10)) * (0.8 + Math.random() * 0.4));
+}
+
+/**
+ * Checks one listing: extract -> price point -> status/schedule -> `notify` when price or stock
+ * changed. 403/429 count toward `blocked`; 404/410 -> `gone`; other failures back off. Extraction
+ * failures are recorded, not thrown; only an abort (worker shutdown) or a DB error throws.
+ * @param listingId Listing to check.
+ * @param signal Worker shutdown signal; combined with the extract time box.
+ * @param deps `notify` defaults to the wishlist shim.
+ */
+export async function checkListing(listingId: string, signal: AbortSignal, deps: { notify?: OnPriceChange } = {}): Promise<void> {
+  const [l] = await query<Row>('select id, product_id, retailer, url, external_id, status, fail_count from listings where id = $1', [listingId]);
+  if (!l || (l.status !== 'ok' && l.status !== 'error')) return;
+
+  let ex;
+  try {
+    ex = await ingestDeps.extract(new URL(l.url), AbortSignal.any([signal, AbortSignal.timeout(EXTRACT_TIMEOUT_MS)]));
+  } catch (err) {
+    if (signal.aborted) throw err;
+    await recordFailure(l, err);
+    return;
+  }
+
+  const change = await tx(async (db) => {
+    await db.query('select 1 from listings where id = $1 for update', [l.id]);
+    const { rows: [prev] } = await db.query<{ price_cents: number; in_stock: boolean }>(
+      'select price_cents, in_stock from price_points where listing_id = $1 order by observed_at desc limit 1',
+      [l.id],
+    );
+    let productId = l.product_id;
+    if (!prev && !l.external_id) productId = await attachProduct(db, l.id, l.product_id, l.retailer, ex);
+    const { rows: [pt] } = await db.query<{ observed_at: Date }>(
+      `insert into price_points (listing_id, observed_at, price_cents, in_stock, list_price_cents)
+       values ($1, now(), $2, $3, $4) on conflict do nothing returning observed_at`,
+      [l.id, ex.priceCents, ex.inStock, ex.listPriceCents],
+    );
+    await db.query(
+      `update listings set status = 'ok', fail_count = 0, last_checked_at = now(),
+              next_check_at = now() + make_interval(secs => $2::float8) where id = $1`,
+      [l.id, nextInterval(l.retailer) / 1000],
+    );
+    await enqueueImage(db, productId, ex.imageUrl);
+    if (!pt || (prev && prev.price_cents === ex.priceCents && prev.in_stock === ex.inStock)) return null;
+    return {
+      productId, listingId: l.id, retailer: l.retailer, previousCents: prev?.price_cents ?? null,
+      cents: ex.priceCents, inStock: ex.inStock, observedAt: pt.observed_at,
+    } satisfies PriceChange;
+  });
+  if (change) {
+    try {
+      await (deps.notify ?? notifyPriceChange)(change);
+    } catch (err) {
+      console.error(JSON.stringify({ msg: 'onPriceChange failed', listingId: l.id, error: String((err as Error)?.message ?? err).slice(0, 300) }));
+    }
+  }
+}
+
+/** Records a failed extraction: blocked/gone/error transitions and the next check time. */
+async function recordFailure(l: Row, err: unknown): Promise<void> {
+  const fails = l.fail_count + 1;
+  if (err instanceof GoneError) {
+    await tx(async (db) => {
+      await db.query("update listings set status = 'gone', fail_count = $2, last_checked_at = now(), next_check_at = 'infinity' where id = $1", [l.id, fails]);
+      if (DELETE_ON_GONE.has(l.retailer)) await db.query('delete from price_points where listing_id = $1', [l.id]);
+    });
+    return;
+  }
+  const blocked = err instanceof BlockedError && fails >= BLOCKED_AFTER;
+  await pool.query(
+    `update listings set status = $2, fail_count = $3, last_checked_at = now(),
+            next_check_at = case when $2 = 'blocked' then 'infinity'::timestamptz else now() + make_interval(secs => $4::float8) end
+      where id = $1`,
+    [l.id, blocked ? 'blocked' : 'error', fails, backoff(fails) / 1000],
+  );
+  console.error(JSON.stringify({ msg: 'listing check failed', listingId: l.id, retailer: l.retailer, kind: (err as Error)?.name, error: String((err as Error)?.message ?? err).slice(0, 200) }));
+}
+
+/** Deletes licence-limited price points older than their retention window (set-based, one statement). */
+export async function sweepRetention(): Promise<number> {
+  const names = Object.keys(RETENTION_HOURS);
+  const res = await pool.query(
+    `delete from price_points pp using listings l, unnest($1::text[], $2::float8[]) r(retailer, hours)
+      where l.id = pp.listing_id and l.retailer = r.retailer and pp.observed_at < now() - make_interval(secs => r.hours * 3600)`,
+    [names, names.map((n) => RETENTION_HOURS[n])],
+  );
+  return res.rowCount ?? 0;
+}
