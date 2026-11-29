@@ -50,11 +50,11 @@ describe('A1 owner reads are identical for 0, 1, N grabs', () => {
       const paths = ownerReads(id, g, productId);
 
       const zero = await snapshot(owner, paths);
-      await grab(id, grabbers[0]!, mode === 'group' ? { amountCents: 2500, targetCents: 10000, note: 'from QA 1' } : { note: 'from QA 1' });
+      await grab(id, grabbers[0]!, mode === 'group' ? { intent: 'start_group', amountCents: 2500, targetCents: 10000, note: 'from QA 1' } : { note: 'from QA 1' });
       const one = await snapshot(owner, paths);
       if (mode === 'group') {
-        await grab(id, grabbers[1]!, { amountCents: 5000, note: 'from QA 2' });
-        await grab(id, grabbers[2]!, { amountCents: 2500, state: 'bought' });
+        await grab(id, grabbers[1]!, { intent: 'join_group', amountCents: 5000, note: 'from QA 2' });
+        await grab(id, grabbers[2]!, { intent: 'join_group', amountCents: 2500, state: 'bought' });
       } else {
         // Solo allows one grab: flip it to bought instead.
         if (has('PATCH', `/api/items/${id}/grab`)) await api('PATCH', `/api/items/${id}/grab`, { as: grabbers[0], body: { state: 'bought' } });
@@ -83,12 +83,12 @@ describe('A1 owner reads are identical for 0, 1, N grabs', () => {
     const paths = [...new Set([...ownerReads(started, g, productId), ...ownerReads(converted, g, productId)])];
     const zero = await snapshot(owner, paths);
 
-    await grab(started, a, { targetCents: 20000, amountCents: 5000, note: 'started it' });
+    await grab(started, a, { intent: 'start_group', targetCents: 20000, amountCents: 5000, note: 'started it' });
     await grab(converted, b, { note: 'solo first' });
     const one = await snapshot(owner, paths);
     const conv = await api('PATCH', `/api/items/${converted}/grab`, { as: b, body: { targetCents: 9000, amountCents: 3000 } });
     expect(conv.status).toBe(200);
-    await grab(converted, c, { amountCents: 6000 });
+    await grab(converted, c, { intent: 'join_group', amountCents: 6000 });
     await api('PATCH', `/api/items/${converted}/grab`, { as: c, body: { state: 'bought' } });
     const after = await snapshot(owner, paths);
 
@@ -127,7 +127,7 @@ async function world(grabs: number, mode: 'solo' | 'group' = 'group'): Promise<W
   const g = await group(owner, grabbers);
   const id = await item(owner, { groups: [g] });
   for (const [n, gb] of grabbers.slice(0, mode === 'solo' ? Math.min(grabs, 1) : grabs).entries())
-    await grab(id, gb, mode === 'solo' ? {} : { amountCents: 1000, targetCents: n ? undefined : 10000 });
+    await grab(id, gb, mode === 'solo' ? {} : n ? { intent: 'join_group', amountCents: 1000 } : { intent: 'start_group', amountCents: 1000, targetCents: 10000 });
   return { owner, grabbers, g, id };
 }
 const ids = (w: World) => [w.id, w.g, w.owner.id, ...w.grabbers.map((x) => x.id)];

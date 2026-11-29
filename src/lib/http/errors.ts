@@ -15,6 +15,8 @@ const DEFAULT_STATUS: Record<ErrorCode, number> = {
   pending_approval: 403,
   invalid_invite: 400,
   conflict: 409,
+  // v0.12: a grab's intent no longer matches the item's claim (someone claimed or released it); refresh.
+  claim_changed: 409,
   ai_unavailable: 503,
   internal: 500,
 };

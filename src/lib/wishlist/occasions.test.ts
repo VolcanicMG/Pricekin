@@ -39,7 +39,7 @@ describe('occasions', () => {
     const grabbed = (await call(itemsRoute.POST, owner, { body: { title: 'A', occasionId: o.id, groupIds: [g.id] } })).json;
     const plain = (await call(itemsRoute.POST, owner, { body: { title: 'B', occasionId: o.id, groupIds: [g.id] } })).json;
     const noOccasion = (await call(itemsRoute.POST, owner, { body: { title: 'C', } })).json;
-    await call(grabRoute.POST, fan, { params: { id: grabbed.id }, body: {} });
+    await call(grabRoute.POST, fan, { params: { id: grabbed.id }, body: { intent: 'solo' } });
 
     // 2026-12-26T07:59Z is still 12-25 in Los Angeles.
     expect(await runOccasionLifecycle(new Date('2026-12-26T07:59:00Z'))).toBe(0);
@@ -78,8 +78,8 @@ describe('grabber notification jobs (A3)', () => {
     await joinGroup(b.id, g1.id);
     await joinGroup(b.id, g2.id);
     const { json: item } = await call(itemsRoute.POST, owner, { body: { title: 'Lamp', groupIds: [g1.id, g2.id] } });
-    await call(grabRoute.POST, a, { params: { id: item.id }, body: { targetCents: 9000 } });
-    await call(grabRoute.POST, b, { params: { id: item.id }, body: {} });
+    await call(grabRoute.POST, a, { params: { id: item.id }, body: { intent: 'start_group', targetCents: 9000 } });
+    await call(grabRoute.POST, b, { params: { id: item.id }, body: { intent: 'join_group' } });
 
     await call(itemRoute.PATCH, owner, { method: 'PATCH', params: { id: item.id }, body: { groupIds: [g2.id] } });
     await drainJobs(ITEM_UNSHARED_JOB, jobs[ITEM_UNSHARED_JOB]!);

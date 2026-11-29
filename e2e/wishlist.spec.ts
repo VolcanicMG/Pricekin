@@ -183,7 +183,7 @@ test('the grabber turns the reservation into a group gift; the owner’s view do
 
 test('a giver starts a group gift on an available item; the owner’s view does not change (v0.12)', async () => {
   const title = `Stand mixer ${id}`;
-  const made = await apiFromPage(adminPage, 'POST', '/api/items', { title, groupIds: [groupId] });
+  const made = await apiFromPage<{ id: string }>(adminPage, 'POST', '/api/items', { title, groupIds: [groupId] });
   expect(made.status).toBe(201);
   const before = await ownerView(adminPage);
   await famPage.goto(`/groups/${groupId}`);
@@ -193,6 +193,9 @@ test('a giver starts a group gift on an available item; the owner’s view does 
   await card.getByLabel('Goal amount').fill('300');
   await card.getByRole('button', { name: 'Start group gift' }).click();
   await expect(card).toContainText(/0\.00 of .*300\.00/);
+  // The UI sends an explicit intent; one that no longer fits the claim is refused, never reinterpreted.
+  const stale = await apiFromPage<{ error: { code: string } }>(famPage, 'POST', `/api/items/${made.json.id}/grab`, { intent: 'solo' });
+  expect([stale.status, stale.json.error.code]).toEqual([409, 'claim_changed']);
   await axe(famPage);
   expect(await ownerView(adminPage)).toBe(before);
 });

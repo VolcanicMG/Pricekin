@@ -14,7 +14,7 @@ export type Session = { userId: string; role: 'admin' | 'member'; totpPending: b
 export type ErrorCode =
   | 'bad_request' | 'unauthenticated' | 'not_found' | 'rate_limited' | 'busy' | 'locked' | 'csrf'
   | 'step_up_required' | 'totp_required' | 'totp_enroll_required' | 'totp_code_required' | 'pending_approval' | 'invalid_invite'
-  | 'conflict' | 'ai_unavailable' | 'internal';
+  | 'conflict' | 'claim_changed' | 'ai_unavailable' | 'internal';
 
 /** JSON error body every failing route returns (H9). */
 export type ApiError = { error: { code: ErrorCode; message: string } };

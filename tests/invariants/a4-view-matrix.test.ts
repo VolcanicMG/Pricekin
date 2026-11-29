@@ -36,8 +36,8 @@ describe('A4 view matrix', () => {
       const g1 = await group(owner, [a, bystander]);
       const g2 = await group(owner, [b]); // b shares no group with a
       const id = await item(owner, { groups: [g1, g2] });
-      await grab(id, a, { amountCents: 3000, note: 'a note', targetCents: 10000 });
-      await grab(id, b, { amountCents: 2000, note: 'b note' });
+      await grab(id, a, { intent: 'start_group', amountCents: 3000, note: 'a note', targetCents: 10000 });
+      await grab(id, b, { intent: 'join_group', amountCents: 2000, note: 'b note' });
 
       const seen = (await one(id, bystander)).json;
       expect(seen).toMatchObject({ mode: 'group', viewer: 'member', contributors: 2 });
@@ -72,7 +72,7 @@ describe('A4 view matrix', () => {
     await group(owner, [friend]);
     const id = await item(owner, { groups: [] });
     expect((await one(id, friend)).status).toBe(404);
-    expect((await api('POST', `/api/items/${id}/grab`, { as: friend, body: {} })).status).toBe(404);
+    expect((await api('POST', `/api/items/${id}/grab`, { as: friend, body: { intent: 'solo' } })).status).toBe(404);
   });
 
   it.skipIf(missing('GET /api/items/x', 'GET /api/items?group=x'))('admin role grants nothing extra (A8)', async () => {

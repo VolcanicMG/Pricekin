@@ -166,16 +166,16 @@ export async function item(owner: Actor, o: { groups?: string[]; title?: string 
 }
 
 /**
- * Grabs `itemId` as `who` through POST /api/items/:id/grab (real side effects). `targetCents` on an
- * unclaimed item starts a group gift; without it the first grab is a solo reservation.
+ * Grabs `itemId` as `who` through POST /api/items/:id/grab (real side effects) with an explicit
+ * `intent` (default `solo`; `start_group` needs `targetCents`).
  */
 export async function grab(
   itemId: string,
   who: Actor,
-  o: { state?: 'reserved' | 'bought'; amountCents?: number; note?: string; targetCents?: number } = {},
+  o: { intent?: 'solo' | 'start_group' | 'join_group'; state?: 'reserved' | 'bought'; amountCents?: number; note?: string; targetCents?: number } = {},
 ): Promise<void> {
   const path = `/api/items/${itemId}/grab`;
-  const body: Record<string, unknown> = {};
+  const body: Record<string, unknown> = { intent: o.intent ?? 'solo' };
   if (o.amountCents !== undefined) body.amountCents = o.amountCents;
   if (o.note !== undefined) body.note = o.note;
   if (o.targetCents !== undefined) body.targetCents = o.targetCents;

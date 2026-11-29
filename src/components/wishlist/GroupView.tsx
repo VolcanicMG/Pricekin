@@ -3,7 +3,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useState, type ReactNode } from 'react';
 import type { GroupDetail, InviteRow, Me, MemberItem } from '@/lib/types';
-import { api, money, toCents, useApi, when } from '../api';
+import { api, ApiFailure, money, toCents, useApi, when } from '../api';
 import { ConfirmButton, Field, Note, useAction } from '../forms';
 import { Empty, ExtLink, Panel, Trunc } from '../ui';
 import { A9_NOTE, groupBy, isNotFound } from './util';
@@ -166,7 +166,15 @@ function MemberItemCard({ item, onChange }: { item: MemberItem; onChange: () => 
   const { run, busy, error, ok, dialog } = useAction();
   const path = `/api/items/${encodeURIComponent(item.id)}/grab`;
   const grab = (method: 'POST' | 'PATCH' | 'DELETE', body?: unknown) =>
-    void run(() => api(path, { method, body })).then((done) => done && onChange());
+    void run(async () => {
+      try {
+        await api(path, { method, body });
+      } catch (e) {
+        // v0.12: someone claimed or released it meanwhile; reload so the card shows the new state.
+        if (e instanceof ApiFailure && e.code === 'claim_changed') onChange();
+        throw e;
+      }
+    }).then((done) => done && onChange());
   const p = `g-${item.id}`;
 
   return (
@@ -189,8 +197,8 @@ function MemberItemCard({ item, onChange }: { item: MemberItem; onChange: () => 
 
       {/* v0.12: an unclaimed item; the first giver picks the gift type. */}
       {item.mode === 'solo' && item.viewer === 'member' && item.claim === 'none' && (
-        <GoalForm p={p} busy={busy} open="Start a group gift" submit="Start group gift" onSubmit={(b) => grab('POST', b)}>
-          <button type="button" className="btn btn-sm" disabled={busy} onClick={() => grab('POST', {})}>I&apos;ll get it</button>
+        <GoalForm p={p} busy={busy} open="Start a group gift" submit="Start group gift" onSubmit={(b) => grab('POST', { intent: 'start_group', ...b })}>
+          <button type="button" className="btn btn-sm" disabled={busy} onClick={() => grab('POST', { intent: 'solo' })}>I&apos;ll get it</button>
         </GoalForm>
       )}
 
@@ -231,7 +239,7 @@ function MemberItemCard({ item, onChange }: { item: MemberItem; onChange: () => 
               onSubmit={(e) => {
                 e.preventDefault();
                 const f = new FormData(e.currentTarget);
-                grab('POST', { amountCents: toCents(String(f.get('amount') ?? '')), note: String(f.get('note') ?? '') });
+                grab('POST', { intent: 'join_group', amountCents: toCents(String(f.get('amount') ?? '')), note: String(f.get('note') ?? '') });
               }}
             >
               <Field id={`${p}-amount`} label="Amount (optional)" name="amount" type="number" min="0" step="0.01" inputMode="decimal" className="input mono" />

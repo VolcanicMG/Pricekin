@@ -97,7 +97,7 @@ describe('groups', () => {
     const b = await user();
     const id = await group(a, b);
     const item = (await call(itemsRoute.POST, a, { body: { title: 'Kite', groupIds: [id] } })).json;
-    await call(grabRoute.POST, b, { params: { id: item.id }, body: {} });
+    await call(grabRoute.POST, b, { params: { id: item.id }, body: { intent: 'solo' } });
     await tx(async (c) => {
       await removeAllItemsForUser(a.id, c);
       await leaveAllGroups(a.id, c);

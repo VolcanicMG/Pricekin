@@ -55,7 +55,7 @@ describe('watches + onPriceChange', () => {
     await joinGroup(grabber.id, g.id);
     const { json: item } = await call(itemsRoute.POST, owner, { body: { title: 'Drone', groupIds: [g.id] } });
     await query('update items set product_id = $2 where id = $1', [item.id, productId]);
-    await call(grabRoute.POST, grabber, { params: { id: item.id }, body: {} });
+    await call(grabRoute.POST, grabber, { params: { id: item.id }, body: { intent: 'solo' } });
 
     const change = { productId, productIds: [productId], listingId: l!.id, retailer: 'shop.example', inStock: true, observedAt: new Date() };
     await onPriceChange({ ...change, previousCents: 12000, cents: 9000 });
@@ -86,7 +86,7 @@ describe('watches + onPriceChange', () => {
     await joinGroup(grabber.id, g.id);
     const { json: item } = await call(itemsRoute.POST, owner, { body: { title: 'Watch', groupIds: [g.id] } });
     await query('update items set product_id = $2 where id = $1', [item.id, productId]);
-    await call(grabRoute.POST, grabber, { params: { id: item.id }, body: {} });
+    await call(grabRoute.POST, grabber, { params: { id: item.id }, body: { intent: 'solo' } });
     // The grabber goes shopping at another retailer: a brand-new listing they created.
     const [l] = await query<{ id: string }>(
       `insert into listings (product_id, retailer, url, created_by) values ($1, 'other.example', $2, $3) returning id`,
@@ -135,7 +135,7 @@ describe('v0.11 merged placeholders', () => {
     await joinGroup(grabber.id, g.id);
     const { json: item } = await call(itemsRoute.POST, owner, { body: { title: 'Thing', groupIds: [g.id] } });
     await query('update items set product_id = $2 where id = $1', [item.id, ph!.id]);
-    await call(grabRoute.POST, grabber, { params: { id: item.id }, body: {} });
+    await call(grabRoute.POST, grabber, { params: { id: item.id }, body: { intent: 'solo' } });
 
     await onPriceChange({ productId: t!.id, productIds: [t!.id, ph!.id], listingId: l!.id, retailer: 'shop.example', inStock: true, observedAt: new Date(), previousCents: 12000, cents: 9000 });
     const drops = async (u: string) => query<{ payload: { productId: string } }>(`select payload from notifications where user_id = $1 and kind = 'price_drop'`, [u]);

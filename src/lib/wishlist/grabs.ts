@@ -8,8 +8,12 @@ import { toOwnGrab, VISIBLE_TO_VIEWER } from './items';
 
 const CENTS = { min: 1, max: 1_000_000_000 };
 
-/** POST /api/items/:id/grab. `targetCents` on an unclaimed item starts a group gift (v0.12); without it, a solo reservation. */
+/**
+ * POST /api/items/:id/grab (v0.12). `intent` must match the item's claim: `solo` and `start_group` (with
+ * `targetCents`) need an available item, `join_group` an open group gift. A mismatch is 409 `claim_changed`.
+ */
 export const grabBody = obj({
+  intent: oneOf(['solo', 'start_group', 'join_group'] as const),
   note: opt(str({ max: 2000 })),
   amountCents: opt(nullable(int({ min: 0, max: 1_000_000_000 }))),
   targetCents: opt(int(CENTS)),
@@ -50,19 +54,28 @@ async function lockClaim(c: Db, itemId: string): Promise<{ mode: ItemMode } | nu
   return claim ?? null;
 }
 
+const claimChanged = () => new HttpError('claim_changed', 409, 'Someone just changed this gift. Refresh to see it.');
+
+/** 400 when the body's fields don't fit its `intent`. */
+function checkIntent(b: Infer<typeof grabBody>): void {
+  if (b.intent === 'start_group' && b.targetCents === undefined) throw new HttpError('bad_request', 400, 'targetCents: required to start a group gift');
+  if (b.intent !== 'start_group' && b.targetCents !== undefined) throw new HttpError('bad_request', 400, 'targetCents: only with intent start_group');
+  if (b.intent === 'solo' && b.amountCents != null) throw new HttpError('bad_request', 400, 'amountCents: group gifts only');
+}
+
 /**
- * Grabs an item. Unclaimed: the caller picks the gift type, a solo reservation or (with `targetCents`) a
- * group gift they open as its first contributor. A claimed solo item is taken (409). A group gift takes one
- * contribution per user and closes once a contributor marked it bought (A5).
+ * Grabs an item per `intent`: on an available item, a solo reservation (`solo`) or a group gift the caller
+ * opens as its first contributor (`start_group`); on an open group gift, one contribution per user
+ * (`join_group`), closed once a contributor marked it bought (A5). Never infers one intent from another.
  */
 export async function grab(userId: string, itemId: string, b: Infer<typeof grabBody>): Promise<OwnGrab> {
+  checkIntent(b);
   try {
     return await tx(async (c) => {
       await lockItem(c, userId, itemId, ['active']);
       const claim = await lockClaim(c, itemId);
-      const mode: ItemMode = claim?.mode ?? (b.targetCents !== undefined ? 'group' : 'solo');
-      if (claim && (claim.mode === 'solo' || b.targetCents !== undefined)) throw new HttpError('conflict', 409, 'already grabbed');
-      if (mode === 'solo' && b.amountCents != null) throw new HttpError('bad_request', 400, 'amountCents: group gifts only');
+      const mode: ItemMode = b.intent === 'solo' ? 'solo' : 'group';
+      if (b.intent === 'join_group' ? claim?.mode !== 'group' : claim) throw claimChanged();
       if (claim) {
         const [bought] = await query(`select 1 from grabs where item_id = $1 and state = 'bought' limit 1`, [itemId], c);
         if (bought) throw new HttpError('conflict', 409, 'already bought');
@@ -82,6 +95,8 @@ export async function grab(userId: string, itemId: string, b: Infer<typeof grabB
       return toOwnGrab(row);
     });
   } catch (err) {
+    // A racing first giver created the claim between our lock and insert.
+    if (isUniqueViolation(err, 'gift_claims_pkey')) throw claimChanged();
     if (isUniqueViolation(err)) throw new HttpError('conflict', 409, 'already grabbed');
     throw err;
   }

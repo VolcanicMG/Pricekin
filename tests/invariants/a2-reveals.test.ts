@@ -21,7 +21,7 @@ async function setup(grabbers: number) {
   for (let i = 0; i < 3; i++) gs.push(await user({ name: `Grabber ${i} ${owner.id.slice(0, 6)}` }));
   const g = await group(owner, gs);
   const id = await item(owner, { groups: [g] });
-  for (const [n, x] of gs.slice(0, grabbers).entries()) await grab(id, x, { amountCents: 500, targetCents: n ? undefined : 10000 });
+  for (const [n, x] of gs.slice(0, grabbers).entries()) await grab(id, x, n ? { intent: 'join_group', amountCents: 500 } : { intent: 'start_group', amountCents: 500, targetCents: 10000 });
   return { owner, gs, g, id };
 }
 

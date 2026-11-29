@@ -25,7 +25,7 @@ async function group(admin: TestUser, ...members: TestUser[]): Promise<string> {
 }
 
 const newItem = async (owner: TestUser, body: Record<string, unknown>) => (await call(itemsRoute.POST, owner, { body: { title: 'Gift', notes: 'same', ...body } })).json;
-const grab = (u: TestUser, id: string, body: Record<string, unknown> = {}) => call(grabRoute.POST, u, { params: { id }, body });
+const grab = (u: TestUser, id: string, body: Record<string, unknown> = {}) => call(grabRoute.POST, u, { params: { id }, body: { intent: 'solo', ...body } });
 
 /** Every owner-facing read of one item, as raw response text, after the worker has run every job. */
 async function ownerView(owner: TestUser, id: string, gid: string): Promise<string[]> {
@@ -54,9 +54,9 @@ describe('A1: owner reads carry no grab data', () => {
 
     const zero = await ownerView(owner, groupItem.id, gid);
     const soloZero = await ownerView(owner, solo.id, gid);
-    expect((await grab(fans[0]!, groupItem.id, { amountCents: 2000, targetCents: 5000 })).status).toBe(201);
+    expect((await grab(fans[0]!, groupItem.id, { intent: 'start_group', amountCents: 2000, targetCents: 5000 })).status).toBe(201);
     const one = await ownerView(owner, groupItem.id, gid);
-    for (const f of fans.slice(1)) await grab(f, groupItem.id, { amountCents: 2000, note: 'hi' });
+    for (const f of fans.slice(1)) await grab(f, groupItem.id, { intent: 'join_group', amountCents: 2000, note: 'hi' });
     await call(grabRoute.PATCH, fans[1]!, { method: 'PATCH', params: { id: groupItem.id }, body: { state: 'bought' } });
     const many = await ownerView(owner, groupItem.id, gid);
     expect(one).toEqual(zero);
@@ -78,7 +78,7 @@ describe('A1: owner reads carry no grab data', () => {
     const seen = [];
     for (const n of [0, 1, 3]) {
       const item = await newItem(owner, { groupIds: [gid] });
-      for (const [k, f] of fans.slice(0, n).entries()) await grab(f, item.id, k ? {} : { targetCents: 9000 });
+      for (const [k, f] of fans.slice(0, n).entries()) await grab(f, item.id, k ? { intent: 'join_group' } : { intent: 'start_group', targetCents: 9000 });
       const post = await call(revealRoute.POST, owner, { params: { id: item.id } });
       await drainWishlistJobs();
       const view = await call(revealRoute.GET, owner, { params: { id: item.id } });
@@ -201,7 +201,7 @@ describe('A4: visibility per the view matrix', () => {
     expect(seen).toMatchObject({ viewer: 'member', claim: 'reserved' });
     expect(JSON.stringify(seen)).not.toContain(winner.id);
     expect((await call(itemRoute.GET, winner, { params: { id: item.id } })).json).toMatchObject({ viewer: 'grabber', claim: 'reserved', myGrab: { state: 'reserved' } });
-    expect((await grab(a, item.id, { amountCents: 5 })).status).toBe(409);
+    expect((await grab(a, item.id)).json.error.code).toBe('claim_changed');
   });
 
   it('group: members see a count; contributors see each other, named only if they share a group', async () => {
@@ -210,8 +210,8 @@ describe('A4: visibility per the view matrix', () => {
     const g1 = await group(owner, a, b);
     const g2 = await group(owner, outsider);
     const item = await newItem(owner, { groupIds: [g1, g2] });
-    await grab(a, item.id, { amountCents: 1000, note: 'n1', targetCents: 3000 });
-    await grab(outsider, item.id, { amountCents: 2000 });
+    await grab(a, item.id, { intent: 'start_group', amountCents: 1000, note: 'n1', targetCents: 3000 });
+    await grab(outsider, item.id, { intent: 'join_group', amountCents: 2000 });
 
     expect((await call(itemRoute.GET, b, { params: { id: item.id } })).json).toMatchObject({ viewer: 'member', contributors: 2, funded: 'funded' });
     const asA = (await call(itemRoute.GET, a, { params: { id: item.id } })).json;
@@ -225,7 +225,7 @@ describe('A4: visibility per the view matrix', () => {
     // A5: any contributor marks it bought for everyone; then it's closed to new contributors.
     await call(grabRoute.PATCH, outsider, { method: 'PATCH', params: { id: item.id }, body: { state: 'bought' } });
     expect((await call(itemRoute.GET, a, { params: { id: item.id } })).json.myGrab.state).toBe('bought');
-    expect((await grab(b, item.id)).status).toBe(409);
+    expect((await grab(b, item.id, { intent: 'join_group' })).json.error.code).toBe('conflict');
     // A5: one contributor un-marking touches only their own row.
     await call(grabRoute.PATCH, a, { method: 'PATCH', params: { id: item.id }, body: { state: 'reserved' } });
     expect((await call(itemRoute.GET, outsider, { params: { id: item.id } })).json.myGrab.state).toBe('bought');
@@ -301,14 +301,21 @@ describe('v0.12: givers choose the gift type', () => {
     expect(await view(b, solo.id)).toMatchObject({ mode: 'solo', targetCents: null, viewer: 'member', claim: 'none' });
     expect((await grab(a, solo.id)).status).toBe(201);
     expect(await view(b, solo.id)).toMatchObject({ mode: 'solo', claim: 'reserved' });
-    expect((await grab(b, solo.id, { targetCents: 5000 })).status).toBe(409);
 
-    for (const t of [0, -1, 1.5, 1_000_000_001, 'x', null]) expect((await grab(a, grp.id, { targetCents: t })).status).toBe(400);
-    expect((await grab(a, grp.id, { amountCents: 100 })).status).toBe(400); // an amount alone isn't a gift type
-    expect((await grab(a, grp.id, { targetCents: 6000, amountCents: 2000, note: 'started' })).status).toBe(201);
+    // Bodies that don't fit their intent are 400 before any state is read.
+    const bad: Record<string, unknown>[] = [
+      {},
+      { intent: 'any' },
+      { intent: 'start_group' },
+      { intent: 'solo', targetCents: 100 },
+      { intent: 'solo', amountCents: 100 },
+      { intent: 'join_group', targetCents: 100 },
+      ...[0, -1, 1.5, 1_000_000_001, 'x', null].map((t) => ({ intent: 'start_group', targetCents: t })),
+    ];
+    for (const body of bad) expect((await call(grabRoute.POST, a, { params: { id: grp.id }, body })).status).toBe(400);
+    expect((await grab(a, grp.id, { intent: 'start_group', targetCents: 6000, amountCents: 2000, note: 'started' })).status).toBe(201);
     expect(await view(b, grp.id)).toMatchObject({ mode: 'group', targetCents: 6000, viewer: 'member', contributors: 1, funded: 'open' });
-    expect((await grab(b, grp.id, { targetCents: 9999 })).status).toBe(409); // one first giver
-    expect((await grab(b, grp.id, { amountCents: 4000 })).status).toBe(201);
+    expect((await grab(b, grp.id, { intent: 'join_group', amountCents: 4000 })).status).toBe(201);
     expect(await view(a, grp.id)).toMatchObject({
       viewer: 'contributor',
       funded: 'funded',
@@ -322,6 +329,36 @@ describe('v0.12: givers choose the gift type', () => {
     for (const u of [a, b]) expect((await call(grabRoute.DELETE, u, { method: 'DELETE', params: { id: grp.id } })).status).toBe(204);
     expect(await claims(grp.id)).toEqual([]);
     expect(await view(c, grp.id)).toMatchObject({ mode: 'solo', claim: 'none' });
+  });
+
+  it('an intent that no longer matches the claim is 409 claim_changed and changes nothing', async () => {
+    const owner = await user();
+    const [a, b] = [await user(), await user()];
+    const gid = await group(owner, a, b);
+    const changed = async (u: TestUser, id: string, body: Record<string, unknown>) => {
+      const r = await grab(u, id, body);
+      expect([r.status, r.json.error.code]).toEqual([409, 'claim_changed']);
+    };
+    const free = await newItem(owner, { groupIds: [gid] });
+    await changed(b, free.id, { intent: 'join_group', amountCents: 100 }); // nothing to join
+    expect(await claims(free.id)).toEqual([]);
+
+    const solo = await newItem(owner, { groupIds: [gid] });
+    await grab(a, solo.id);
+    for (const body of [{ intent: 'solo' }, { intent: 'start_group', targetCents: 100 }, { intent: 'join_group' }]) await changed(b, solo.id, body);
+
+    const grp = await newItem(owner, { groupIds: [gid] });
+    await grab(a, grp.id, { intent: 'start_group', targetCents: 500 });
+    for (const body of [{ intent: 'solo' }, { intent: 'start_group', targetCents: 100 }]) await changed(b, grp.id, body);
+    expect(await claims(grp.id)).toEqual([{ mode: 'group', target_cents: 500 }]);
+
+    // join_group arriving after the last contributor left: 409, never a solo reservation.
+    expect((await call(grabRoute.DELETE, a, { method: 'DELETE', params: { id: grp.id } })).status).toBe(204);
+    await changed(b, grp.id, { intent: 'join_group', amountCents: 100 });
+    await changed(b, grp.id, { intent: 'join_group' });
+    expect(await claims(grp.id)).toEqual([]);
+    expect(await query('select 1 from grabs where item_id = $1', [grp.id])).toEqual([]);
+    expect(await view(b, grp.id)).toMatchObject({ mode: 'solo', claim: 'none' });
   });
 
   it('only the solo grabber can turn a reservation into a group gift (others 404); note and row carry over', async () => {
@@ -338,7 +375,7 @@ describe('v0.12: givers choose the gift type', () => {
     expect(conv.status).toBe(200);
     expect(conv.json).toMatchObject({ id: mine.id, state: 'reserved', note: 'got it', amountCents: 3000 });
     expect(await view(b, item.id)).toMatchObject({ mode: 'group', targetCents: 8000, viewer: 'member', contributors: 1, funded: 'open' });
-    expect((await grab(b, item.id, { amountCents: 5000 })).status).toBe(201);
+    expect((await grab(b, item.id, { intent: 'join_group', amountCents: 5000 })).status).toBe(201);
     expect(await view(a, item.id)).toMatchObject({ mode: 'group', viewer: 'contributor', funded: 'funded' });
     expect((await call(grabsRoute.GET, a, { path: '/api/grabs?mine' })).json[0].item.mode).toBe('group');
     expect((await patch(outsider, item.id, { targetCents: 1 })).status).toBe(404);
@@ -357,8 +394,9 @@ describe('v0.12: givers choose the gift type', () => {
     const gid = await group(owner, a, b);
     for (let n = 0; n < 5; n++) {
       const item = await newItem(owner, { groupIds: [gid] });
-      const [ra, rb] = await Promise.all([grab(a, item.id), grab(b, item.id, { targetCents: 5000, amountCents: 100 })]);
+      const [ra, rb] = await Promise.all([grab(a, item.id), grab(b, item.id, { intent: 'start_group', targetCents: 5000, amountCents: 100 })]);
       expect([ra.status, rb.status].sort()).toEqual([201, 409]);
+      expect([ra, rb].find((r) => r.status === 409)!.json.error.code).toBe('claim_changed');
       const grabs = await query<{ mode: string }>('select mode from grabs where item_id = $1', [item.id]);
       expect(grabs).toHaveLength(1);
       expect(await claims(item.id)).toEqual([{ mode: ra.status === 201 ? 'solo' : 'group', target_cents: ra.status === 201 ? null : 5000 }]);
@@ -367,9 +405,10 @@ describe('v0.12: givers choose the gift type', () => {
     for (let n = 0; n < 5; n++) {
       const item = await newItem(owner, { groupIds: [gid] });
       await grab(a, item.id);
-      const [conv, chip] = await Promise.all([patch(a, item.id, { targetCents: 5000 }), grab(b, item.id, { amountCents: 100 })]);
+      const [conv, chip] = await Promise.all([patch(a, item.id, { targetCents: 5000 }), grab(b, item.id, { intent: 'join_group', amountCents: 100 })]);
       expect(conv.status).toBe(200);
       expect([201, 409]).toContain(chip.status);
+      if (chip.status === 409) expect(chip.json.error.code).toBe('claim_changed');
       const grabs = await query<{ mode: string }>('select mode from grabs where item_id = $1', [item.id]);
       expect(grabs.map((g) => g.mode)).toEqual(chip.status === 201 ? ['group', 'group'] : ['group']);
       expect(await claims(item.id)).toEqual([{ mode: 'group', target_cents: 5000 }]);
