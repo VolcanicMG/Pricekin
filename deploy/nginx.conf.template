@@ -69,6 +69,8 @@ http {
     default                 $binary_remote_addr;
   }
   limit_req_zone  $ip_prefix zone=perip:10m rate=10r/s;
+  # Content-hashed static assets: ~15 per cold page load, so their own looser bucket (still bounded).
+  limit_req_zone  $ip_prefix zone=static:10m rate=50r/s;
   limit_conn_zone $ip_prefix zone=connip:10m;
   limit_req_status 429;
   limit_conn_status 429;
@@ -183,6 +185,7 @@ http {
 
     # proxy.ts's matcher skips these, so the edge adds the two headers that still matter.
     location ~ ^/(_next/static/|_next/image$|favicon\.ico$) {
+      limit_req zone=static burst=200 nodelay;
       proxy_pass http://app:3000;
       add_header Strict-Transport-Security "max-age=63072000; includeSubDomains" always;
       add_header X-Content-Type-Options "nosniff" always;
