@@ -155,11 +155,20 @@ async function openStored(name: SecretName): Promise<{ value: string; updatedAt:
   return value === null ? null : { value, updatedAt: row.updated_at };
 }
 
-const envValue = (name: SecretName): string | null => {
+/**
+ * C6 env fallback. `AI_API_KEY` counts only while `AI_PROVIDER` names the configured provider (N5), so
+ * flipping the provider in the admin UI can never ship the operator's key to the other vendor.
+ */
+async function envValue(name: SecretName): Promise<string | null> {
   const env = ENV_FALLBACK[name];
   const v = env ? process.env[env] : undefined;
-  return v ? v : null;
-};
+  if (!v) return null;
+  if (name === 'ai_key') {
+    const bound = process.env.AI_PROVIDER?.trim();
+    if ((bound !== 'anthropic' && bound !== 'openai') || (await aadFor('ai_key')) !== `ai_key|${bound}`) return null;
+  }
+  return v;
+}
 
 /**
  * Plaintext of a secret, in-process only (C4): never log, return or embed it in errors.
@@ -169,7 +178,7 @@ const envValue = (name: SecretName): string | null => {
  */
 export async function getSecret(name: SecretName): Promise<string | null> {
   if (!NAMES.includes(name)) return null;
-  return (await openStored(name))?.value ?? envValue(name);
+  return (await openStored(name))?.value ?? (await envValue(name));
 }
 
 /** Audit context and optional transaction for secret writes. */
@@ -221,10 +230,11 @@ export async function secretStatus(): Promise<SecretStatus[]> {
   const out: SecretStatus[] = [];
   for (const name of NAMES) {
     const db = await openStored(name);
+    const env = !db && (await envValue(name)) !== null;
     out.push(
       db
         ? { name, configured: true, source: 'db', updatedAt: db.updatedAt.toISOString() }
-        : { name, configured: envValue(name) !== null, source: envValue(name) !== null ? 'env' : null, updatedAt: null },
+        : { name, configured: env, source: env ? 'env' : null, updatedAt: null },
     );
   }
   return out;

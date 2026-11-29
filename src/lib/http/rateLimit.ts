@@ -15,6 +15,8 @@ export const TIERS: Record<RateTier | PreTier, { cap: number; windowMs: number }
 type Bucket = { tokens: number; at: number };
 type Store = { map: Map<string, Bucket>; max: number; lastSweep: number };
 // User-id buckets live apart from IP-prefix ones, so an IP-key flood can't evict them (review #3).
+// The IP store evicts least-recently-used when full (N1): dropping one only resets a prefix an attacker
+// could rotate anyway, while refusing new prefixes would let a flood lock everyone out.
 const users: Store = { map: new Map(), max: 200_000, lastSweep: 0 };
 const ips: Store = { map: new Map(), max: 100_000, lastSweep: 0 };
 const SWEEP_EVERY_MS = 1000;
@@ -34,8 +36,8 @@ function sweep(s: Store, now: number): void {
 
 /**
  * Takes one token from `tier`'s bucket for `key` (H2): `'ip'` is the cheap pre-session bucket keyed
- * by IP prefix; the others are keyed by user id when signed in, else IP prefix. Live buckets are never
- * dropped: when a store is full of them, new keys are refused (fail closed).
+ * by IP prefix; the others are keyed by user id when signed in, else IP prefix. User buckets are never
+ * dropped (a full user store refuses new keys); a full IP store drops its least recently used bucket.
  * @throws HttpError 429 `rate_limited` with `Retry-After` (seconds until one token is back).
  */
 export function take(tier: RateTier | PreTier, key: string): void {
@@ -47,12 +49,16 @@ export function take(tier: RateTier | PreTier, key: string): void {
   const b = s.map.get(k);
   if (!b && s.map.size >= s.max) {
     sweep(s, now);
-    if (s.map.size >= s.max) throw new HttpError('rate_limited', 429, 'too many requests, slow down', { 'Retry-After': '1' });
+    if (s.map.size >= s.max) {
+      if (s === users) throw new HttpError('rate_limited', 429, 'too many requests, slow down', { 'Retry-After': '1' });
+      ips.map.delete(ips.map.keys().next().value!);
+    }
   }
   const tokens = b ? Math.min(cap, b.tokens + (now - b.at) * perMs) : cap;
   if (tokens < 1) {
     throw new HttpError('rate_limited', 429, 'too many requests, slow down', { 'Retry-After': String(Math.max(1, Math.ceil((1 - tokens) / perMs / 1000))) });
   }
+  s.map.delete(k); // re-insert so Map order is least-recently-used first
   s.map.set(k, { tokens: tokens - 1, at: now });
 }
 

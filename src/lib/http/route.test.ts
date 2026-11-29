@@ -44,27 +44,19 @@ describe('rate limits (H2)', () => {
     expect(() => take('auth', 'u')).toThrow(HttpError);
   });
 
-  it('memory is bounded and fails closed: a flood of fresh IP keys never resets live buckets', () => {
+  it('N1: a flood of fresh IP keys never locks out a new prefix nor resets an exhausted user bucket', () => {
     vi.useFakeTimers({ now: 1_000_000 });
     const user = '6f9619ff-8b86-4011-b42d-00c04fc964ff';
     for (let i = 0; i < 20; i++) take('expensive', user);
-    for (let i = 0; i < 10; i++) take('auth', '203.0.113.7/32');
     const v6 = (i: number) => `2001:db8:${(i >> 16).toString(16)}:${(i & 0xffff).toString(16)}::/64`;
-    let refused = 0;
-    for (let i = 0; i < 100_050; i++) {
-      try {
-        take('auth', v6(i));
-      } catch {
-        refused++;
-      }
-    }
-    expect(refused).toBeGreaterThan(0); // store full of live buckets → new IP keys get 429
+    for (let i = 0; i < 100_050; i++) take('auth', v6(i)); // never refused: the IP store evicts LRU
     expect(__bucketCount()).toBeLessThanOrEqual(100_001);
-    expect(() => take('expensive', user)).toThrow(HttpError); // user bucket untouched by IP pressure
-    expect(() => take('auth', '203.0.113.7/32')).toThrow(HttpError); // exhausted IP bucket not reset
-    // Once flood buckets refill they are swept and new keys are accepted again.
-    vi.advanceTimersByTime(5 * 60_000);
-    expect(() => take('auth', '192.0.2.250/32')).not.toThrow();
+    expect(() => take('ip', '203.0.113.9/32')).not.toThrow(); // a new client still gets in
+    expect(() => take('expensive', user)).toThrow(HttpError); // user store is never evicted
+    // A live IP bucket that keeps being used is not the LRU one, so it stays exhausted under the flood.
+    for (let i = 0; i < 10; i++) take('auth', '198.51.100.7/32');
+    for (let i = 0; i < 1000; i++) take('auth', v6(200_000 + i));
+    expect(() => take('auth', '198.51.100.7/32')).toThrow(HttpError);
   });
 
   it('route() returns 429 + Retry-After per tier, keyed by user when signed in', async () => {

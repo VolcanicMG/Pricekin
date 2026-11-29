@@ -45,7 +45,7 @@ export async function login(
   await clearFailures(subject, ctx.ipPrefix);
   return tx(async (c) => {
     // A reset, password change, suspension or TOTP enable that landed during the hash wins.
-    await assertUserUnchanged({ id: live.id, password_hash: live.password_hash!, totp_enabled: live.totp_enabled }, c, invalid);
+    await assertUserUnchanged({ id: live.id, password_hash: live.password_hash!, totp_enabled: live.totp_enabled, totp_secret_enc: live.totp_secret_enc }, c, invalid);
     await rememberPrefix(live.id, ctx.ipPrefix, c);
     const s = await rotateSession(req, live.id, { ipPrefix: ctx.ipPrefix, totpPending: live.role === 'admin' && !live.totp_enabled }, c);
     await audit({ action: recovery ? 'auth.login_recovery' : 'auth.login', actorId: live.id, ipPrefix: ctx.ipPrefix, target: live.id }, c);

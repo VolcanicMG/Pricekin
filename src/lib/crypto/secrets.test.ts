@@ -26,8 +26,18 @@ beforeEach(async () => {
   await query('delete from app_secrets');
   await query("delete from app_settings where key = 'ai'");
   delete process.env.AI_API_KEY;
+  delete process.env.AI_PROVIDER;
 });
 afterAll(() => pool.end());
+
+/** Configures `provider` in app_settings.ai and binds the env key to `envProvider` (N5). */
+async function bindEnv(provider: string | null, envProvider?: string) {
+  await query("insert into app_settings (key, value) values ('ai', $1) on conflict (key) do update set value = excluded.value", [
+    { provider, model: 'm', dailyPerUser: 30, dailyGlobal: 500 },
+  ]);
+  if (envProvider === undefined) delete process.env.AI_PROVIDER;
+  else process.env.AI_PROVIDER = envProvider;
+}
 
 describe('envelope (C1)', () => {
   it('round-trips with a fresh IV and the v1 layout', () => {
@@ -148,6 +158,7 @@ describe('rotation (C3)', () => {
 describe('write-only secrets (C4-C6)', () => {
   it('set/get/delete with env fallback, audited without the value', async () => {
     const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    await bindEnv('anthropic', 'anthropic');
     process.env.AI_API_KEY = 'from-env';
     expect(await getSecret('ai_key')).toBe('from-env');
     await setSecret('ai_key', 'from-db-value', null);
@@ -181,6 +192,7 @@ describe('write-only secrets (C4-C6)', () => {
 
   it('secretStatus reports configured/source/updatedAt and never a value', async () => {
     vi.spyOn(console, 'log').mockImplementation(() => {});
+    await bindEnv('openai', 'openai');
     process.env.AI_API_KEY = 'env-ai-value';
     process.env.EBAY_CLIENT_ID = 'ignored-now';
     await setSecret('vapid_private_key', 'db-vapid-value', null);
@@ -192,6 +204,21 @@ describe('write-only secrets (C4-C6)', () => {
     expect(await getSecret('ebay_client_id' as unknown as SecretName)).toBeNull(); // no env fallback any more
     delete process.env.EBAY_CLIENT_ID;
     expect(JSON.stringify(status)).not.toMatch(/value/);
+  });
+
+  it('N5: AI_API_KEY counts only when AI_PROVIDER names the configured provider', async () => {
+    process.env.AI_API_KEY = 'env-ai-value';
+    await bindEnv('anthropic', 'anthropic');
+    expect(await getSecret('ai_key')).toBe('env-ai-value');
+    await bindEnv('openai', 'anthropic'); // a hijacked admin flips the provider
+    expect(await getSecret('ai_key')).toBeNull();
+    expect((await secretStatus()).find((s) => s.name === 'ai_key')).toEqual({ name: 'ai_key', configured: false, source: null, updatedAt: null });
+    await bindEnv('anthropic'); // AI_PROVIDER unset
+    expect(await getSecret('ai_key')).toBeNull();
+    await bindEnv(null, 'none'); // AI off can't be "matched"
+    expect(await getSecret('ai_key')).toBeNull();
+    await bindEnv('openai', ' openai ');
+    expect(await getSecret('ai_key')).toBe('env-ai-value');
   });
 
   it('ai_key is bound to the provider: a provider change means not configured', async () => {

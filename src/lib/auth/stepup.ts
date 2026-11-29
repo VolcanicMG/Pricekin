@@ -13,16 +13,21 @@ export type CredUser = { id: string; email: string; role: 'admin' | 'member'; pa
 
 /**
  * Race guard for anything verified against a row read before a slow hash: inside the session/change
- * transaction, locks the user and requires the same status, password hash and TOTP state.
+ * transaction, locks the user and requires the same status, password hash and TOTP state + secret (N7).
  * @throws `err` (the caller's generic failure) when the account changed meanwhile.
  */
-export async function assertUserUnchanged(u: { id: string; password_hash: string; totp_enabled: boolean }, c: Db, err: () => HttpError): Promise<void> {
-  const [now] = await query<{ status: string; password_hash: string | null; totp_enabled: boolean }>(
-    'select status, password_hash, totp_enabled from users where id = $1 for update',
+export async function assertUserUnchanged(
+  u: { id: string; password_hash: string; totp_enabled: boolean; totp_secret_enc: Buffer | null },
+  c: Db,
+  err: () => HttpError,
+): Promise<void> {
+  const [now] = await query<{ status: string; password_hash: string | null; totp_enabled: boolean; totp_secret_enc: Buffer | null }>(
+    'select status, password_hash, totp_enabled, totp_secret_enc from users where id = $1 for update',
     [u.id],
     c,
   );
-  if (!now || now.status !== 'active' || now.password_hash !== u.password_hash || now.totp_enabled !== u.totp_enabled) throw err();
+  const sameSecret = now?.totp_secret_enc && u.totp_secret_enc ? now.totp_secret_enc.equals(u.totp_secret_enc) : !now?.totp_secret_enc && !u.totp_secret_enc;
+  if (!now || now.status !== 'active' || now.password_hash !== u.password_hash || now.totp_enabled !== u.totp_enabled || !sameSecret) throw err();
 }
 
 /**

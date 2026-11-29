@@ -9,10 +9,15 @@ import { GET as settingsGET, PATCH as settingsPATCH } from '@/app/api/admin/sett
 import { POST as resetLinkPOST } from '@/app/api/admin/users/[id]/reset-link/route';
 import { GET as userGET, PATCH as userPATCH } from '@/app/api/admin/users/[id]/route';
 import { GET as usersGET } from '@/app/api/admin/users/route';
+import { audit } from '@/lib/audit/audit';
 import { mintInvite } from '@/lib/auth/invites';
 import { createSession } from '@/lib/auth/session';
-import { pool, query } from '@/lib/db';
+import { pool, query, tx } from '@/lib/db';
 import { __resetRateLimitsForTests } from '@/lib/http/rateLimit';
+import { GET as aiModelsGET } from '@/app/api/admin/ai/models/route';
+import { GET as aiGET } from '@/app/api/admin/ai/route';
+import { POST as aiTestPOST } from '@/app/api/admin/ai/test/route';
+import { listAudit } from './auditLog';
 import { normalizeRetailer } from './settings';
 
 const ORIGIN = process.env.APP_ORIGIN!;
@@ -62,6 +67,12 @@ describe('admin gate (v0.3/H4d)', () => {
     expect((await call(settingsGET, fresh)).status).toBe(200);
     const r = await call(settingsPATCH, fresh, { method: 'PATCH', body: { registrationMode: 'approval' } });
     expect((await json(r)).error).toMatchObject({ code: 'step_up_required' });
+    // N4: secret/AI reads and the AI test are admin + stepUp too.
+    for (const [h, method] of [[secretsGET, 'GET'], [aiGET, 'GET'], [aiModelsGET, 'GET'], [aiTestPOST, 'POST']] as const) {
+      const res = await call(h as Handler, fresh, { method });
+      expect(res.status).toBe(403);
+      expect((await json(res)).error).toMatchObject({ code: 'step_up_required' });
+    }
   });
 });
 
@@ -114,6 +125,11 @@ describe('users', () => {
     const gp = await mkUser({ status: 'pending', invitedVia: Buffer.from(row.id, 'hex') });
     expect((await call(userPATCH, a.cookie, { method: 'PATCH', params: { id: gp }, body: { status: 'active' } })).status).toBe(400);
     expect((await query<{ status: string }>('select status from users where id = $1', [gp]))[0]!.status).toBe('pending');
+    // N3: a revoked invite still approves the account but no longer grants the group (no joinGroup call).
+    await query("update invites set revoked_at = now() where token_hash = decode($1, 'hex')", [row.id]);
+    expect(await json(await call(userPATCH, a.cookie, { method: 'PATCH', params: { id: gp }, body: { status: 'active' } }))).toMatchObject({ status: 'active' });
+    const [log] = await query<{ meta: Record<string, unknown> }>("select meta from audit_log where action = 'admin.user_approve' and target = $1", [gp]);
+    expect(log!.meta).toEqual({ viaGroupInvite: true, joinedGroup: false });
   });
 
   it('suspend kills sessions and revokes the user invites in one tx with its audit row', async () => {
@@ -175,7 +191,29 @@ describe('invites, audit, secrets, push', () => {
     expect(p2.rows.map((r) => r.id)).not.toContain(p1.rows[0]!.id);
     expect(BigInt(p2.rows[0]!.id) < BigInt(p1.rows[1]!.id)).toBe(true);
     expect((await call(auditGET, a.cookie, { qs: '?before=garbage' })).status).toBe(400);
+    const huge = Buffer.from('1|99999999999999999999').toString('base64url');
+    expect((await call(auditGET, a.cookie, { qs: `?before=${huge}` })).status).toBe(400);
+    const hugeTs = Buffer.from('9999999999999999999|1').toString('base64url');
+    expect((await call(auditGET, a.cookie, { qs: `?before=${hugeTs}` })).status).toBe(400);
     expect((await call(auditGET, a.cookie, { qs: '?limit=201' })).status).toBe(400);
+  });
+
+  it('N2: rows sharing one transaction timestamp all appear when paged one at a time', async () => {
+    const tag = `settings.page_probe_${Date.now()}`;
+    await tx(async (c) => {
+      for (let i = 0; i < 3; i++) await audit({ action: tag as `settings.${string}`, actorId: null }, c);
+    });
+    const seen: string[] = [];
+    let before: string | undefined;
+    for (let guard = 0; guard < 10; guard++) {
+      const p = await listAudit({ before, limit: 1 });
+      if (p.rows[0]?.action !== tag) {
+        if (seen.length) break;
+      } else seen.push(p.rows[0].id);
+      if (!p.nextCursor) break;
+      before = p.nextCursor;
+    }
+    expect(seen).toHaveLength(3);
   });
 
   it('secrets: status only; PUT/DELETE ai_key with step-up, audited without the value; other names 404', async () => {

@@ -74,10 +74,14 @@ export async function updateUser(actorId: string, id: string, p: { status?: 'act
     if (p.status === 'active') {
       if (u.status === 'pending') {
         if (!u.fresh) throw new HttpError('conflict', 409, 'this sign-up expired (older than 7 days)');
-        const [inv] = u.invited_via ? await query<{ group_id: string | null }>('select group_id from invites where token_hash = $1', [u.invited_via], c) : [];
-        if (inv?.group_id) await joinGroup(id, inv.group_id, c);
+        const [inv] = u.invited_via
+          ? await query<{ group_id: string | null; revoked: boolean }>('select group_id, revoked_at is not null as revoked from invites where token_hash = $1', [u.invited_via], c)
+          : [];
+        // A revoked invite still lets the account in, but no longer grants the group (N3).
+        const join = !!inv?.group_id && !inv.revoked;
+        if (join) await joinGroup(id, inv!.group_id!, c);
         await query("update users set status = 'active' where id = $1", [id], c);
-        await log('user_approve', { group: !!inv?.group_id });
+        await log('user_approve', { viaGroupInvite: !!inv?.group_id, joinedGroup: join });
       } else if (u.status === 'suspended') {
         await query("update users set status = 'active' where id = $1", [id], c);
         await log('user_unsuspend');

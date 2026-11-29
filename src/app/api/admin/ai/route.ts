@@ -10,7 +10,7 @@ const Put = obj({
   dailyGlobal: int({ min: 0, max: 1_000_000 }),
 });
 
-export const GET = route({ auth: 'admin', rate: 'read' }, async () => getAiConfig());
+export const GET = route({ auth: 'admin', rate: 'read', stepUp: true }, async () => getAiConfig());
 
 export const PUT = route({ auth: 'admin', rate: 'write', stepUp: true }, async (req, ctx) => {
   const b = await body(req, Put);

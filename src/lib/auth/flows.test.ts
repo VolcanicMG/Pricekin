@@ -20,6 +20,7 @@ import { audit } from '@/lib/audit/audit';
 import { pool, query, tx } from '@/lib/db';
 import { __resetRateLimitsForTests } from '@/lib/http/rateLimit';
 import { issueResetToken } from './account';
+import { assertUserUnchanged } from './stepup';
 import { mintInvite } from './invites';
 import { __setScryptCostForTests, hashPassword } from './password';
 import { createSession } from './session';
@@ -412,6 +413,18 @@ describe('review fixes (round 1) + P11-1', () => {
     });
     expect(res.status).toBe(401);
     expect(await query('select 1 from sessions where user_id = $1', [u.id])).toHaveLength(0);
+  });
+
+  it('N7: a TOTP secret swapped during the hash (re-enroll) fails the re-check', async () => {
+    const u = await mkUser();
+    const [row] = await query<{ password_hash: string }>('select password_hash from users where id = $1', [u.id]);
+    const seen = { id: u.id, password_hash: row!.password_hash, totp_enabled: true, totp_secret_enc: Buffer.from('aa', 'hex') };
+    await query("update users set totp_enabled = true, totp_secret_enc = decode('aa', 'hex') where id = $1", [u.id]);
+    await expect(tx((c) => assertUserUnchanged(seen, c, () => new Error('changed') as never))).resolves.toBeUndefined();
+    await query("update users set totp_secret_enc = decode('bb', 'hex') where id = $1", [u.id]);
+    await expect(tx((c) => assertUserUnchanged(seen, c, () => new Error('changed') as never))).rejects.toThrow('changed');
+    await query('update users set totp_secret_enc = null where id = $1', [u.id]);
+    await expect(tx((c) => assertUserUnchanged(seen, c, () => new Error('changed') as never))).rejects.toThrow('changed');
   });
 
   it('#4: invite signups answer identically for taken, deleted and free emails, and spend the use each time', async () => {
