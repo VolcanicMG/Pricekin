@@ -22,6 +22,8 @@ export type WorkerOpts = {
   concurrency?: number;
   idleMs?: number;
   graceMs?: number;
+  /** Per-job time box; defaults to JOB_TIMEOUT_MS. */
+  jobTimeoutMs?: number;
   /** Listing check; defaults to `checkListing`. */
   check?: (listingId: string, signal: AbortSignal) => Promise<void>;
 };
@@ -29,17 +31,18 @@ export type WorkerOpts = {
 /**
  * Claims one due job (or one whose lock went stale). A job already at MAX_ATTEMPTS (its runner
  * died mid-job) is parked as dead (`run_at = infinity`) instead of run again.
+ * @param exclude Ids still running in this process (a hung handler must not be re-run concurrently).
  * @returns The job to run, `'parked'` if one was parked, or null when the queue is idle.
  */
-export async function claimJob(): Promise<Job | 'parked' | null> {
+export async function claimJob(exclude: string[] = []): Promise<Job | 'parked' | null> {
   return tx(async (c) => {
     const { rows } = await c.query<Job>(
       `select id, kind, payload, attempts, dedupe_key from jobs
-        where run_at <= now() and (locked_at is null or locked_at < now() - $1::interval)
+        where run_at <= now() and (locked_at is null or locked_at < now() - $1::interval) and id <> all($2::bigint[])
         order by run_at, id
         limit 1
         for update skip locked`,
-      [STALE_LOCK],
+      [STALE_LOCK, exclude],
     );
     const job = rows[0];
     if (!job) return null;
@@ -82,11 +85,27 @@ export async function claimListings(n: number, busy: string[]): Promise<{ id: st
 }
 
 /** Runs one job under a time box: delete on success; back off or park on failure; on shutdown release it unspent. */
-async function runJob(job: Job, registry: Readonly<JobHandlers>, recurring: Recurring, signal: AbortSignal, released: { done: boolean }): Promise<void> {
+async function runJob(job: Job, registry: Readonly<JobHandlers>, recurring: Recurring, signal: AbortSignal, released: { done: boolean }, timeoutMs: number, running: Set<string>): Promise<void> {
   const handler = registry[job.kind];
+  const ctl = new AbortController();
+  const onAbort = () => ctl.abort();
+  signal.addEventListener('abort', onAbort, { once: true });
+  let timer: NodeJS.Timeout | undefined;
   try {
     if (!handler) throw new Error(`no handler for job kind "${job.kind}"`);
-    await handler(job.payload, AbortSignal.any([signal, AbortSignal.timeout(JOB_TIMEOUT_MS)]));
+    // race the handler against the time box: one that ignores its signal still frees the slot
+    const work = Promise.resolve().then(() => handler(job.payload, ctl.signal));
+    running.add(job.id);
+    void work.catch(() => {}).finally(() => running.delete(job.id));
+    await Promise.race([
+      work,
+      new Promise<never>((_, rej) => {
+        timer = setTimeout(() => {
+          ctl.abort();
+          rej(new Error(`job timed out after ${timeoutMs} ms`));
+        }, timeoutMs);
+      }),
+    ]);
     const every = job.dedupe_key ? recurring.find((r) => r.kind === job.kind)?.everyMs : undefined;
     // recurring: re-enqueue in place (always exactly one pending row); otherwise the job is done
     if (every) {
@@ -115,6 +134,9 @@ async function runJob(job: Job, registry: Readonly<JobHandlers>, recurring: Recu
       [job.id, message, attempts, MAX_ATTEMPTS],
     );
     console.error(JSON.stringify({ msg: 'job failed', id: job.id, kind: job.kind, attempts, error: message }));
+  } finally {
+    clearTimeout(timer);
+    signal.removeEventListener('abort', onAbort);
   }
 }
 
@@ -140,6 +162,8 @@ export async function runWorker(signal: AbortSignal, o: WorkerOpts = {}): Promis
   const concurrency = o.concurrency ?? WORKER_CONCURRENCY;
   const idleMs = o.idleMs ?? WORKER_IDLE_MS;
   const grace = o.graceMs ?? SHUTDOWN_GRACE_MS;
+  const jobTimeout = o.jobTimeoutMs ?? JOB_TIMEOUT_MS;
+  const running = new Set<string>();
   const check = o.check ?? ((id, s) => checkListing(id, s));
 
   const inflight = new Set<Promise<void>>();
@@ -164,12 +188,12 @@ export async function runWorker(signal: AbortSignal, o: WorkerOpts = {}): Promis
         await ensureRecurring(recurring);
       }
       while (inflight.size < concurrency && !signal.aborted) {
-        const job = await claimJob();
+        const job = await claimJob([...running]);
         if (!job) break;
         claimed++;
         if (job === 'parked') continue;
         const flag = { done: false };
-        start(runJob(job, registry, recurring, signal, flag), async () => {
+        start(runJob(job, registry, recurring, signal, flag, jobTimeout, running), async () => {
           if (flag.done) return;
           flag.done = true;
           await pool.query('update jobs set locked_at = null, attempts = greatest(attempts - 1, 0) where id = $1', [job.id]);

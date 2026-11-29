@@ -66,11 +66,39 @@ describe('jobs', () => {
 
   it('C2-4: jobs.last_error never contains a query string or key', async () => {
     const id = await enqueue('test.leak');
-    const registry = { 'test.leak': async () => { throw new Error('fetch https://api.bestbuy.com/v1/p.json?apiKey=SECRETKEY failed'); } };
+    const registry = { 'test.leak': async () => { throw new Error('fetch https://api.example.com/v1/p.json?apiKey=SECRETKEY failed'); } };
     await withWorker({ registry }, async () => (await job(id))?.last_error !== null);
     const e = (await job(id))!.last_error!;
     expect(e).not.toContain('SECRETKEY');
     expect(e).not.toContain('?');
+  });
+
+  it('R-3: a handler that ignores its signal is timed out, frees the slot and is never re-run concurrently', async () => {
+    let hung = 0;
+    let ok = 0;
+    const hungId = await enqueue('test.hung');
+    const registry = {
+      'test.hung': () => new Promise<void>(() => void hung++),
+      'test.ok': async () => void ok++,
+    };
+    const okId = await enqueue('test.ok');
+    let rearmedAt = 0;
+    await withWorker({ registry, concurrency: 1, jobTimeoutMs: 100 }, async () => {
+      if (!rearmedAt) {
+        if (ok === 1 && (await job(hungId))?.last_error) {
+          // due again while the first handler is still hung in this process
+          await query('update jobs set run_at = now() where id = $1', [hungId]);
+          rearmedAt = Date.now();
+        }
+        return false;
+      }
+      return Date.now() - rearmedAt > 600;
+    });
+    expect(hung).toBe(1);
+    const j = (await job(hungId))!;
+    expect(j.last_error).toMatch(/timed out/);
+    expect(j.locked_at).toBeNull();
+    expect(await job(okId)).toBeUndefined();
   });
 
   it('parks a job whose attempts are exhausted by a dead runner', async () => {
