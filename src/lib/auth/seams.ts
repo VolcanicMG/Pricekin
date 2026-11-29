@@ -18,3 +18,11 @@ export const removeAllItemsForUser: RemoveAllItemsForUser = async () => {};
 
 /** Shim: no-op until catalog's `deleteSavedSearchesForUser` exists (C10-1). */
 export const deleteSavedSearchesForUser: DeleteSavedSearchesForUser = async () => {};
+
+// TODO(catalog merge): `import { CATEGORIES } from '@/lib/search/categories'` (this mirrors catalog's branch list).
+/** Shim of catalog's `ParsedQuery.category` enum for the AI output validator. */
+export const CATEGORIES = [
+  'tv', 'laptops', 'phones', 'headphones', 'audio', 'cameras', 'gaming', 'storage', 'computers',
+  'appliances', 'kitchen', 'home', 'furniture', 'tools', 'toys', 'books', 'clothing', 'shoes',
+  'sports', 'outdoors', 'beauty', 'health', 'grocery', 'pets', 'automotive', 'office',
+] as const;
