@@ -102,6 +102,8 @@ test('admin approves (step-up), seeing the invite provenance', async () => {
   await expect(user).toContainText(`via group invite · The Family · minted by ${admin.name}`);
   await axe(adminPage);
   await user.getByRole('button', { name: 'Approve' }).click();
+  // The dialog opens only after the PATCH comes back 403; stepUp's isVisible() alone would race it.
+  await expect(adminPage.getByRole('dialog', { name: "Confirm it's you" })).toBeVisible();
   await stepUp(adminPage);
   await expect(user).toContainText('active');
 });
