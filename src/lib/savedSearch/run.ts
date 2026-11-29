@@ -1,7 +1,7 @@
 import 'server-only';
 import { query, tx } from '@/lib/db';
 import { trackUrl } from '@/lib/ingest/track';
-import { search } from '@/lib/search/search';
+import { searchWith } from '@/lib/search/search';
 import { seams } from './seams';
 
 /** Max new tracks AI discovery may create per search per day (counted in the DB). */
@@ -12,7 +12,7 @@ export const MAX_NEW_MATCHES_PER_RUN = 20;
 export type DueSearch = { id: string; user_id: string; q: string; max_cents: number | null; ai_discovery: boolean };
 
 /** Discovery step: track AI-suggested URLs as the owner; returns how many new trackers were created. */
-async function discover(s: DueSearch, started: Date, signal?: AbortSignal): Promise<number> {
+async function discover(s: DueSearch, signal?: AbortSignal): Promise<number> {
   const found = await seams.discoverProducts(s.q, s.user_id);
   if (!found) return 0; // AI off or capped: skip quietly, matching still runs
   let created = 0;
@@ -27,8 +27,7 @@ async function discover(s: DueSearch, started: Date, signal?: AbortSignal): Prom
     if (!slot.length) break;
     let fresh = false;
     try {
-      const tracked = await trackUrl(url, s.user_id);
-      fresh = (await query('select 1 from listing_trackers where listing_id = $1 and user_id = $2 and created_at >= $3', [tracked.listingId, s.user_id, started])).length > 0;
+      fresh = (await trackUrl(url, s.user_id)).created;
     } catch {
       // bad URL, user cap, global cap: release and try the next one
     }
@@ -38,6 +37,12 @@ async function discover(s: DueSearch, started: Date, signal?: AbortSignal): Prom
   return created;
 }
 
+/** L2-1: an aborted run must not wait a day for its next try: make it due again. */
+async function abandon(s: DueSearch, newMatches = 0): Promise<{ newMatches: number }> {
+  await query('update saved_searches set next_run_at = now() where id = $1', [s.id]);
+  return { newMatches };
+}
+
 /**
  * Runs one saved search now: optional AI discovery (≤5 new tracks/day), then `search()` as the owner (A7 visibility),
  * then for each match not yet in `saved_search_hits` (≤20 per run) inserts the hit, upserts a watch and notifies, in one tx.
@@ -45,12 +50,12 @@ async function discover(s: DueSearch, started: Date, signal?: AbortSignal): Prom
  * @returns How many new matches were recorded.
  */
 export async function runSavedSearch(s: DueSearch, signal?: AbortSignal): Promise<{ newMatches: number }> {
-  const started = new Date();
-  if (s.ai_discovery) await discover(s, started, signal);
+  if (s.ai_discovery) await discover(s, signal);
+  if (signal?.aborted) return abandon(s);
 
-  const { results } = await search({ q: s.q, limit: 50 }, s.user_id);
+  const { results } = await searchWith({ q: s.q, limit: 50 }, s.user_id, { maxCents: s.max_cents });
   const seen = new Set((await query<{ product_id: string }>('select product_id from saved_search_hits where saved_search_id = $1', [s.id])).map((r) => r.product_id));
-  const fresh = results.filter((r) => !seen.has(r.productId) && (s.max_cents === null || (r.best !== null && r.best.cents <= s.max_cents))).slice(0, MAX_NEW_MATCHES_PER_RUN);
+  const fresh = results.filter((r) => !seen.has(r.productId)).slice(0, MAX_NEW_MATCHES_PER_RUN);
 
   let newMatches = 0;
   for (const r of fresh) {
@@ -64,6 +69,7 @@ export async function runSavedSearch(s: DueSearch, signal?: AbortSignal): Promis
     });
     if (added) newMatches++;
   }
+  if (signal?.aborted) return abandon(s, newMatches);
   await query("update saved_searches set last_run_at = now(), next_run_at = now() + interval '1 day' where id = $1", [s.id]);
   return { newMatches };
 }

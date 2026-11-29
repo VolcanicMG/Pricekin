@@ -5,6 +5,7 @@ import { GET as list, POST as create } from '@/app/api/saved-searches/route';
 import { DELETE as del, PATCH as patch } from '@/app/api/saved-searches/[id]/route';
 import { POST as runNow } from '@/app/api/saved-searches/[id]/run/route';
 import { jobs as ingestJobs } from '@/lib/ingest/jobs';
+import { trackUrl } from '@/lib/ingest/track';
 import { runSavedSearch, type DueSearch } from './run';
 import { deleteSavedSearchesForUser } from './searches';
 import { seams } from './seams';
@@ -188,7 +189,7 @@ describe('C10 inactive users and discovery slots', () => {
     expect(Number(t!.c)).toBeLessThanOrEqual(5);
     expect(row!.discovered_count).toBeLessThanOrEqual(5);
     // Both runs share one URL list: a run that only joins the other's tracker releases its slot, so count tracks reality.
-    expect(row!.discovered_count).toBeGreaterThanOrEqual(Number(t!.c));
+    expect(row!.discovered_count).toBe(Number(t!.c)); // L2-3: `created` is DB-decided, so the count is exact
   });
 });
 
@@ -214,5 +215,54 @@ describe('catalog.saved_search job', () => {
     await handler({}, ac.signal);
     const [due] = await query<{ ran: boolean }>('select last_run_at is not null as ran from saved_searches where id = $1', [s2.id]);
     expect(due!.ran).toBe(false);
+  });
+});
+
+describe('round 2 (L2)', () => {
+  const dueAll = () => query("update saved_searches set next_run_at = now() + interval '1 day'"); // park leftovers from other tests
+
+  it('L2-1: an abort mid-run leaves the aborted and the unclaimed searches due, not pushed a day out', async () => {
+    const o = await user();
+    await dueAll();
+    const [a, b, c] = [await saved(o.id, 'l2one', { ai: true }), await saved(o.id, 'l2two'), await saved(o.id, 'l2three')];
+    for (const [i, x] of [a, b, c].entries()) await query("update saved_searches set next_run_at = now() - make_interval(hours => $2::int) where id = $1", [x!.id, 3 - i]);
+    const ac = new AbortController();
+    vi.spyOn(seams, 'discoverProducts').mockImplementation(async () => {
+      ac.abort();
+      return null;
+    });
+    await ingestJobs['catalog.saved_search']!({}, ac.signal);
+    const rows = await query<{ id: string; due: boolean; ran: boolean }>('select id, next_run_at <= now() as due, last_run_at is not null as ran from saved_searches where id = any($1::uuid[])', [[a.id, b.id, c.id]]);
+    expect(rows.every((r) => r.due && !r.ran)).toBe(true);
+  });
+
+  it('L2-2: max_cents applies inside search, so a cheap match ranked past the first 50 is still found', async () => {
+    const o = await user();
+    for (let i = 0; i < 55; i++) await prod(`Capzor aaa ${String(i).padStart(2, '0')}`, 9000);
+    const cheap = await prod('Capzor zzz', 1000);
+    const s = await saved(o.id, 'capzor', { maxCents: 5000 });
+    const upsert = vi.spyOn(seams, 'upsertWatch');
+    expect(await runSavedSearch(s)).toEqual({ newMatches: 1 });
+    expect(upsert).toHaveBeenCalledWith(o.id, cheap.id, 5000, s.id, expect.anything());
+  });
+
+  it('L2-3: trackUrl reports created from the DB: true once per user, false when already tracking', async () => {
+    const a = await user();
+    const b = await user();
+    const url = `https://l2track${++n}.example/product/1`;
+    expect((await trackUrl(url, a.id)).created).toBe(true);
+    expect((await trackUrl(url, a.id)).created).toBe(false);
+    expect((await trackUrl(url, b.id)).created).toBe(true);
+  });
+
+  it('L2-3: discovery releases the slot for a URL the owner already tracks', async () => {
+    const o = await user();
+    const url = `https://l2known${++n}.example/product/1`;
+    await trackUrl(url, o.id);
+    vi.spyOn(seams, 'discoverProducts').mockResolvedValue({ urls: [url] });
+    const s = await saved(o.id, 'nomatchl2knownzzz', { ai: true });
+    await runSavedSearch(s);
+    const [row] = await query<{ discovered_count: number }>('select discovered_count from saved_searches where id = $1', [s.id]);
+    expect(row!.discovered_count).toBe(0);
   });
 });
