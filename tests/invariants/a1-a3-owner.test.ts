@@ -63,10 +63,11 @@ describe('A1 owner reads are identical for 0, 1, N grabs', () => {
 
       expect(one).toEqual(zero);
       expect(many).toEqual(zero);
-      for (const text of Object.values(zero)) {
+      for (const [path, text] of Object.entries(zero)) {
         const body = JSON.parse(text.slice(text.indexOf(' ') + 1) || 'null');
         expect(deepKeys(body).filter((k) => GRAB_KEYS.test(k))).toEqual([]);
-        for (const gb of grabbers) expect(text).not.toContain(gb.displayName);
+        // Group member lists name everyone by design (access model); elsewhere a grabber's name is a leak.
+        if (!path.startsWith('/api/groups')) for (const gb of grabbers) expect(text).not.toContain(gb.displayName);
       }
     });
   }
