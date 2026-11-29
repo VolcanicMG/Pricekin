@@ -7,6 +7,6 @@ const Mint = obj({ email: opt(email), maxUses: opt(int({ min: 1, max: 25 })), tt
 
 export const GET = route({ auth: 'admin', rate: 'read' }, async () => listAccountInvites());
 
-export const POST = route({ auth: 'admin', rate: 'write', stepUp: true }, async (req, ctx) =>
+export const POST = route({ auth: 'admin', rate: 'expensive', stepUp: true }, async (req, ctx) =>
   mintAccountInvite(ctx.session.userId, ctx.ipPrefix, await body(req, Mint)),
 );

@@ -208,6 +208,8 @@ describe('discoverProducts (v0.8)', () => {
     const body = JSON.parse(fetchMock.mock.calls[0]![1]!.body as string);
     expect(body.tools).toEqual([{ type: 'web_search_20250305', name: 'web_search', max_uses: 3 }]);
     expect(body.messages).toEqual([{ role: 'user', content: 'oled tv 65' }]);
+    // F4: web search alone gets 1 MB; rewriteQuery keeps 256 KB (asserted above).
+    expect(fetchMock.mock.calls[0]![1]).toMatchObject({ redirect: 'error', timeoutMs: 10_000, maxBytes: 1024 * 1024 });
   });
 
   it('openai web_search: URLs from citations and search sources; nothing valid → null', async () => {
