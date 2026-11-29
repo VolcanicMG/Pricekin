@@ -3,9 +3,7 @@ import { query } from '@/lib/db';
 import type { DealStats, GetDealStats } from '@/lib/types';
 import { scoreDeal, T } from './score';
 
-/** A7: SQL predicate for listing alias `l`; `v` is the viewer-id placeholder . */
-export const visibleListing = (v: string): string =>
-  `(l.created_at <= now() - interval '30 days' or l.created_by = ${v}::uuid or exists (select 1 from listing_trackers t where t.listing_id = l.id and t.user_id = ${v}::uuid))`;
+import { visibleListing } from './visibility';
 
 /** L-8: ok listings, plus failed ('error') ones while their last point is fresh; `d` is the max-age-days placeholder. Needs aliases `l`, `pp`. */
 export const PRICEABLE = (d: string): string =>

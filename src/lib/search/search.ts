@@ -1,5 +1,6 @@
 import 'server-only';
-import { PRICEABLE, getDealStatsBatch, visibleListing } from '@/lib/deals/stats';
+import { PRICEABLE, getDealStatsBatch } from '@/lib/deals/stats';
+import { visibleListing } from '@/lib/deals/visibility';
 import { query } from '@/lib/db';
 import type { ParsedQuery, Search, Verdict } from '@/lib/types';
 import { rewriteQuery } from './ai';
