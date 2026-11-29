@@ -143,8 +143,8 @@ function MemberItemCard({ item, onChange }: { item: MemberItem; onChange: () => 
       <div className="row-between">
         <Trunc as="strong" text={item.title} className="grow" />
         {item.mode === 'solo'
-          ? <span className="badge">{CLAIM[item.claim]}</span>
-          : <span className="badge">{FUNDED[item.funded]}</span>}
+          ? <span className={`badge claim claim-${item.claim}`}>{CLAIM[item.claim]}</span>
+          : <span className={`badge claim claim-${item.funded}`}>{FUNDED[item.funded]}</span>}
       </div>
       <p className="small muted wl-meta">
         <span className="mono">Priority {item.priority}/5</span>

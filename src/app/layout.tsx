@@ -2,7 +2,9 @@ import type { ReactNode } from 'react';
 import type { Metadata, Viewport } from 'next';
 import localFont from 'next/font/local';
 import { SwRegister } from '@/components/SwRegister';
+import { ThemeSwitch } from '@/components/ThemeSwitch';
 import '@/styles/globals.css';
+import '@/styles/themes.css';
 
 // Vendored OFL fonts (public/fonts): no network at build or runtime.
 const display = localFont({
@@ -15,6 +17,19 @@ const display = localFont({
 });
 const body = localFont({ src: '../../public/fonts/hanken-grotesk-var.woff2', weight: '400 700', variable: '--f-body' });
 const mono = localFont({ src: '../../public/fonts/jetbrains-mono-var.woff2', weight: '400 600', variable: '--f-mono' });
+// Dev-only theme mockups (ThemeSwitch); not preloaded, so production never downloads them.
+const receipt = localFont({
+  src: [
+    { path: '../../public/fonts/ibm-plex-mono-400.woff2', weight: '400' },
+    { path: '../../public/fonts/ibm-plex-mono-600.woff2', weight: '600' },
+  ],
+  variable: '--f-receipt',
+  preload: false,
+});
+const tag = localFont({ src: '../../public/fonts/nunito-var.woff2', weight: '500 900', variable: '--f-tag', preload: false });
+const almanacDisplay = localFont({ src: '../../public/fonts/fraunces-var.woff2', weight: '400 700', variable: '--f-alm-display', preload: false });
+const almanacBody = localFont({ src: '../../public/fonts/source-serif-4-var.woff2', weight: '400 600', variable: '--f-alm-body', preload: false });
+const fontVars = [display, body, mono, receipt, tag, almanacDisplay, almanacBody].map((f) => f.variable).join(' ');
 
 export const metadata: Metadata = {
   title: { default: 'Pricekin', template: '%s · Pricekin' },
@@ -28,10 +43,11 @@ export const dynamic = 'force-dynamic';
 
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (
-    <html lang="en" className={`${display.variable} ${body.variable} ${mono.variable}`}>
+    <html lang="en" className={fontVars}>
       <body>
         {children}
         <SwRegister />
+        <ThemeSwitch />
       </body>
     </html>
   );

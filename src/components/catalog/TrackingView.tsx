@@ -1,8 +1,7 @@
 'use client';
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
-import type { MyListingRow } from '@/lib/types';
-import type { WatchV08 as Watch } from '../v08';
+import type { MyListingRow, Watch } from '@/lib/types';
 import { api, ApiFailure, errorText, money, useApi, when } from '../api';
 import { ConfirmButton, Note, useAction } from '../forms';
 import { Empty, ExtLink, Panel, Status } from '../ui';

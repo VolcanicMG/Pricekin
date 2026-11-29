@@ -3,7 +3,6 @@ import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import type { Notification as Notif, VapidKey } from '@/lib/types';
 import { api, ApiFailure, money, useApi, when } from '../api';
-import type { SearchMatch } from '../v08';
 import { Note, useAction } from '../forms';
 import { Empty, Panel } from '../ui';
 
@@ -50,7 +49,7 @@ export function Notifications() {
   );
 }
 
-function Body({ n }: { n: Notif | SearchMatch }) {
+function Body({ n }: { n: Notif }) {
   switch (n.kind) {
     case 'search_match':
       return <span>Your saved search <strong>“{n.payload.q}”</strong> found <Link href={`/products/${encodeURIComponent(n.payload.productId)}`}><strong>{n.payload.title}</strong></Link>. It&apos;s now on your <Link href="/tracking">watches</Link>.</span>;
