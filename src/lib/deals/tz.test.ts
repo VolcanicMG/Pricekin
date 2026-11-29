@@ -2,8 +2,8 @@ import { afterAll, describe, expect, it } from 'vitest';
 import { pool, query } from '@/lib/db';
 import { getDealStats } from './stats';
 
-// Force every pooled connection into a far-off zone before the first query.
-pool.on('connect', (c) => void c.query("set timezone = 'Pacific/Kiritimati'"));
+// Force every pooled connection into a far-off zone as a startup parameter (a connect-hook query races the first one).
+pool.options.options = '-c timezone=Pacific/Kiritimati';
 afterAll(() => pool.end());
 
 describe('L-14 UTC day bucketing', () => {
