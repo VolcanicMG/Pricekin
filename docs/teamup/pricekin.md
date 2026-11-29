@@ -1,4 +1,4 @@
-# Pricekin — team contract (v0.4)
+# Pricekin — team contract (v0.5)
 
 Owner: `pricekin-lead`. Roles never edit this file; ask the lead. Changes are committed on `main` and announced to every role. Rule IDs (A/C/H/S/N/R) are what reviewers cite.
 
@@ -19,7 +19,7 @@ Pricekin tracks prices and says, with visible math, whether a price is good. Sea
 | Role | Owns |
 |---|---|
 | lead | `docs/**`, `db/**`, `scripts/migrate.ts`, `src/lib/db.ts`, `src/lib/types.ts`, `worker/registry.ts`, root config (`package.json`, lockfile, `tsconfig.json`, `next.config.*`, `eslint.config.*`, `Dockerfile`, `docker-compose.yml`, `.env.example`), `README.md`, `CLAUDE.md` |
-| platform | `src/lib/auth/**`, `src/lib/crypto/**`, `src/lib/http/**` (route envelope, rate limits, CSRF, client IP, validation, errors, safeHref), `src/lib/net/**` (safeFetch), `src/lib/admin/**`, `src/lib/ai/**`, `src/lib/audit/**`, `src/proxy.ts` (Next 16's renamed middleware), `src/app/api/{auth,admin,setup,invites,me}/**`, `scripts/{unlock,reset-totp,rekey,reset-password}.ts`, `deploy/**` |
+| platform | `src/instrumentation.ts` (boot hook), `src/lib/auth/**`, `src/lib/crypto/**`, `src/lib/http/**` (route envelope, rate limits, CSRF, client IP, validation, errors, safeHref), `src/lib/net/**` (safeFetch), `src/lib/admin/**`, `src/lib/ai/**`, `src/lib/audit/**`, `src/proxy.ts` (Next 16's renamed middleware), `src/app/api/{auth,admin,setup,invites,me}/**`, `scripts/{unlock,reset-totp,rekey,reset-password}.ts`, `deploy/**` |
 | catalog | `worker/**` (except `registry.ts`), `src/lib/{ingest,search,deals,embed,images}/**`, `src/app/api/{track,listings,products,search,images}/**`, `docs/deal-score.md` (content; lead commits) |
 | wishlist | `src/lib/{wishlist,alerts,notify}/**`, `src/app/api/{groups,items,grabs,reveals,occasions,notifications,watches}/**` |
 | web | `src/app/**` except `src/app/api/**` (all pages incl. setup, admin, account), `src/components/**`, `src/styles/**`, `public/**` |
@@ -153,7 +153,7 @@ Grabbers are anonymous to everyone except fellow contributors on group items. A 
 
 - **A1.** Owner-facing reads contain **no** grab data: no rows, counts, states, booleans, timestamps, notes or identities, and identical JSON for 0, 1 or N grabs. Two separate query functions: `ownerItems()` never touches `grabs`; `memberItems()` excludes the viewer's own items. Never UI hiding.
 - **A2.** Only exception: `display_name_snapshot` of grabbers who answered `accepted`. Declines are never shown ("no answer"). An accepter can withdraw consent. One open reveal request per item, ≤1 per 30 d, identical response regardless of grabber count.
-- **A3.** Owner actions behave identically regardless of grab state (same responses, same timing class; test |Δp50| < 5 ms across 0/1/N). Items are soft-deleted only. `mode` is immutable. Unsharing or leaving a group always succeeds the same way; existing grabs persist. Grabber notifications (item removed, unshared, owner left) go into `jobs` in the same transaction and are sent by the worker. Owner transactions never lock on grab rows; grab transactions only `SELECT … FOR SHARE` the item.
+- **A3.** Owner actions behave identically regardless of grab state (same responses, same timing class; test |Δp50| < 5 ms across 0/1/N). Items are soft-deleted only. `mode` is immutable. Unsharing or leaving a group always succeeds the same way; existing grabs persist. Grabber notifications (item removed, unshared, owner left) go into `jobs` in the same transaction and are sent by the worker. Owner transactions never lock on grab rows; grab transactions take only `FOR KEY SHARE` on the item (never `FOR SHARE`, which would block owner updates and leak timing) and re-check `status='active'` + visibility in the insert statement itself.
 - **A4.** Grab state is visible only per the view matrix. Items shared to zero groups are private drafts (not grabbable).
 - **A5.** Group items: contributors see each other to coordinate; any contributor can mark the gift bought (sets all rows `bought`); `target_cents` is optional.
 - **A6.** Occasion lifecycle (`runOccasionLifecycle`, a wishlist job): at `on_date + 1 day` in the owner's `tz`, **every** item on that occasion moves to `past` identically, in one set-based statement that never reads `grabs`. The owner gets one "re-list any of these?" prompt; re-listing clones the item into a fresh row with no grabs. Yearly occasions roll `on_date` forward. Items without an occasion stay until removed.
@@ -250,6 +250,48 @@ Subscription endpoints must be `https:`, port 443, host in an allowlist (`fcm.go
 - **Search without AI** (catalog, `search()`, same signature): the rule parser (price caps, specs, category) plus Postgres full-text (`tsvector` generated column on title/brand/model/category, `websearch_to_tsquery`), plus `pg_trgm` similarity for typos and partial words, plus a small hand-curated synonym map (`src/lib/search/synonyms.ts`, e.g. "tv"→"television", "earbuds"→"in-ear headphones"). Ranking = text relevance, then deal stats (R1). The search response's `matchReason` says which of these matched.
 - **AI providers = podstead's pattern, cloud only.** `anthropic` (Messages API, fixed `https://api.anthropic.com`) and `openai` (Responses API, fixed `https://api.openai.com`). There's no custom base URL, no openai-compatible provider, and no local servers, so **the private-address exception is deleted**: AI calls go through `safeFetch`'s dispatcher like everything else (with `redirect:'error'`, 10 s, 256 KB). The admin picks a model from the provider's own model list (`GET /v1/models`, fetched server-side) and stores it in `app_settings.ai`. The `ai_key` AAD = `ai_key|<provider>`.
 - **Install scripts:** onnxruntime-node and protobufjs leave with transformers. The `esbuild` install script may be approved if a build or test genuinely needs it (Ethan OK'd it; we've used it before).
+
+## v0.5 amendments (seams, ops hardening, request shapes)
+**Module paths for cross-domain functions** (owner builds the real module at this path; until it lands, callers keep a tiny local shim typed from `src/lib/types.ts` and swap the import when the owner's branch merges):
+| Function (type in types.ts) | Path | Owner |
+|---|---|---|
+| `route` | `@/lib/http/route` | platform |
+| `getSession`, `requireSession`, `hashToken`, `createSession`, `destroySession` | `@/lib/auth/session` | platform |
+| `mintInvite` (MintInvite), `revokeInvitesBy` (RevokeInvitesBy) | `@/lib/auth/invites` | platform |
+| `safeFetch`, `getVettedDispatcher` | `@/lib/net/safeFetch` | platform |
+| `safeHref` | `@/lib/http/safeHref` | platform |
+| `getSecret`, `assertAppKey` (AssertAppKey) | `@/lib/crypto/secrets` | platform |
+| `rewriteQuery` | `@/lib/ai/rewrite` | platform |
+| `audit` | `@/lib/audit/audit` | platform |
+| `cleanUrl` (CleanUrl) | `@/lib/ingest/cleanUrl` | catalog |
+| `trackUrl` | `@/lib/ingest/track` | catalog |
+| `getDealStats` | `@/lib/deals/stats` | catalog |
+| `search` | `@/lib/search/search` | catalog |
+| `CATEGORIES` | `@/lib/search/categories` | catalog |
+| `onPriceChange` | `@/lib/alerts/onPriceChange` | wishlist |
+| `joinGroup(userId, groupId, db?)`, `leaveAllGroups` | `@/lib/wishlist/groups` | wishlist |
+| `removeAllItemsForUser` | `@/lib/wishlist/items` | wishlist |
+- **Invites:** wishlist's `POST /api/groups/:id/invites` checks group-admin then calls platform's `mintInvite`. Platform's redeem calls wishlist's `joinGroup` for active users; admin approval of a group-invite signup also calls it. Wishlist's leave/remove calls `revokeInvitesBy({createdBy, groupId}, client)` inside its transaction (platform owns the `invites` table).
+- **Recurring jobs:** `worker/registry.ts` (lead) exports `RECURRING = [{ kind:'platform.sweep', everyMs: 3600000 }, { kind:'wishlist.occasion_lifecycle', everyMs: 3600000 }]`. catalog's worker loop keeps exactly one pending row per recurring kind (`jobs.dedupe_key` unique, migration 002) and re-enqueues after each run. wishlist exposes `runOccasionLifecycle` as the `wishlist.occasion_lifecycle` handler in its `jobs.ts`; platform exports `jobs` from `src/lib/auth/jobs.ts` (registered by the lead).
+- **Boot:** platform owns `src/instrumentation.ts` (calls `assertAppKey()` and `ensureSetupToken()`, nodejs runtime only). catalog's `worker/index.ts` calls `assertAppKey()` at startup.
+- **VAPID:** platform's Admin → integrations "Enable push" generates the keypair (`web-push.generateVAPIDKeys`): private key → `app_secrets.vapid_private_key`, public → `app_settings.push = { vapidPublicKey }`. wishlist reads both; `GET /api/notifications/vapid-key` returns 404 until set. VAPID subject = `APP_ORIGIN`.
+- **Catalog limits:** global listing cap 5000 (const in `src/lib/ingest/caps.ts`), worker fetch concurrency 4, per-host 1 req/5 s in-process.
+- **Request/response shapes** (web's defaults confirmed):
+  - `POST /api/setup {token,email,displayName,password}` → sets a `totp_pending` session cookie.
+  - `POST /api/auth/login {email,password,code?}`: a TOTP-enabled user with no or bad code gets **401 `totp_code_required`** (new ErrorCode), so the form shows the code field. Locked → 423 `locked`.
+  - `POST /api/auth/totp` (no body) → `{otpauthUri, secret}`; `POST /api/auth/totp {code}` → `{recoveryCodes}`; `DELETE /api/auth/totp` (members only, step-up); `POST /api/auth/recovery-codes` (step-up) → `{recoveryCodes}`; `POST /api/auth/recovery {email,password,recoveryCode}`.
+  - `POST /api/auth/signup {email,displayName,password,inviteToken?}`; `POST /api/invites/redeem {token}` → `{kind, groupName?, needsAccount}`.
+  - Reset: page `/reset#<token>`, `POST /api/auth/password {token,newPassword}`; logged-in change `POST /api/auth/password {currentPassword,newPassword,code?}`.
+  - `GET /api/admin/settings` → `{registrationMode}`; `GET /api/admin/ai/models` → `{models: string[]}` (uses the stored key server-side).
+  - `GET /api/items/:id/reveal` → `OwnerRevealView | null` (owner only).
+  - Mint responses → `{ invite: InviteRow, url }` with `url = APP_ORIGIN/invite#<token>`, shown once. `PATCH /api/admin/users/:id {status?|role?}`; reset-link → `{url}`.
+- **Fonts:** vendored woff2 in `public/fonts/` via `next/font/local` (no build-time network). CSP adds `font-src 'self'`.
+- **Ops hardening** (security round 0, lead):
+  - **Env split:** `.env.app` (app + worker: `DATABASE_URL`, `APP_ORIGIN`, `APP_KEY_FILE`, C6 fallbacks) and `.env.db` (db: `POSTGRES_PASSWORD`, role passwords). `migrate` becomes a one-shot compose service (`profiles: [ops]`) with only `DATABASE_URL_MIGRATE`.
+  - **Networks:** `edge` (nginx, app), `app_db` internal (app, db), `worker_db` internal (worker, db), `app_out` (app), `worker_out` (worker). The worker can't reach app; nginx can't reach db.
+  - **Timeouts:** `pricekin_app` gets `statement_timeout 5s` and `idle_in_transaction_session_timeout 10s`; the worker may `set local` longer for known-long jobs.
+  - **Lint:** HTML-sink bans extended (insertAdjacentHTML, document.write, createContextualFragment, `srcDoc`, eval/new Function, `node:process` imports outside crypto).
+- **Tests:** per-run test DB name (`pricekin_test_<pid>`, override `TEST_DB_NAME`) so parallel roles don't collide. globalSetup generates a throwaway `APP_KEY` per run.
 
 ## Definition of done (every role)
 Own colocated tests green, `npm run typecheck` + `npm run lint` clean, gitreach_finish verdict in the `done` message. UI: no text overflow at the longest real string at 320 px wide; axe clean; signature-ui style.

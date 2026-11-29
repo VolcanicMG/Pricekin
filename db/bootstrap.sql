@@ -35,3 +35,7 @@ alter default privileges for role pricekin_migrate in schema public
   grant usage, select on sequences to pricekin_app;
 alter default privileges for role pricekin_migrate in schema public
   grant execute on functions to pricekin_app;
+
+-- Runaway-query guards for the app role; the worker may `set local` longer for known-long jobs.
+alter role pricekin_app set statement_timeout = '5s';
+alter role pricekin_app set idle_in_transaction_session_timeout = '10s';

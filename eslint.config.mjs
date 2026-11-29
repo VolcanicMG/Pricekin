@@ -8,6 +8,13 @@ const banned = [
   { selector: "Property[key.name='dangerouslySetInnerHTML']", message: 'dangerouslySetInnerHTML is banned (S3/H10).' },
   { selector: "Property[key.value='dangerouslySetInnerHTML']", message: 'dangerouslySetInnerHTML is banned (S3/H10).' },
   { selector: "AssignmentExpression[left.property.name=/^(inner|outer)HTML$/]", message: 'innerHTML/outerHTML assignment is banned (S3/H10).' },
+  { selector: "CallExpression[callee.property.name=/^(insertAdjacentHTML|write|writeln|createContextualFragment)$/]", message: 'insertAdjacentHTML/document.write/createContextualFragment are HTML sinks, banned (S0-5).' },
+  { selector: "JSXAttribute[name.name='srcDoc']", message: 'iframe srcDoc is banned (S0-5).' },
+];
+
+// S0-5: node:process (env access) only in src/lib/crypto.
+const processImport = [
+  { selector: "ImportDeclaration[source.value=/^(node:)?process$/]", message: 'Importing process is only allowed in src/lib/crypto (S0-5).' },
 ];
 
 // C2: APP_KEY* is read only inside src/lib/crypto.
@@ -21,7 +28,9 @@ const config = [
   ...nextVitals,
   ...nextTs,
   { ignores: ['.next/**', 'node_modules/**', '.claude/**', 'coverage/**', 'playwright-report/**', 'test-results/**', 'next-env.d.ts'] },
-  { rules: { 'no-restricted-syntax': ['error', ...banned, ...appKey] } },
+  { rules: { 'no-eval': 'error', 'no-implied-eval': 'error', 'no-new-func': 'error', 'no-restricted-syntax': ['error', ...banned, ...appKey, ...processImport] } },
   { files: ['src/lib/crypto/**'], rules: { 'no-restricted-syntax': ['error', ...banned] } },
+  // globalSetup generates the throwaway test APP_KEY.
+  { files: ['tests/globalSetup.ts'], rules: { 'no-restricted-syntax': ['error', ...banned, ...processImport] } },
 ];
 export default config;
