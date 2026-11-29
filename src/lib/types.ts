@@ -374,7 +374,8 @@ export type GetSecret = (name: SecretName) => Promise<string | null>;
 export type RewriteQuery = (q: string, userId: string) => Promise<ParsedQuery | null>;
 export type Audit = (e: AuditEvent) => Promise<void>;
 export type TrackUrl = (url: string, userId: string) => Promise<{ productId: string; listingId: string }>;
-export type GetDealStats = (productId: string) => Promise<DealStats>;
+/** A7: stats are viewer-relative — listings another user created <30 d ago (and not tracked by the viewer) are invisible. */
+export type GetDealStats = (productId: string, viewerId: string) => Promise<DealStats>;
 export type Search = (q: SearchQuery, userId: string) => Promise<SearchResult>;
 export type OnPriceChange = (e: PriceChange) => Promise<void>;
 export type RunOccasionLifecycle = (now: Date) => Promise<void>;

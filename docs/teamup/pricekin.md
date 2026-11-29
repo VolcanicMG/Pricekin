@@ -1,4 +1,4 @@
-# Pricekin — team contract (v0.5)
+# Pricekin — team contract (v0.6)
 
 Owner: `pricekin-lead`. Roles never edit this file; ask the lead. Changes are committed on `main` and announced to every role. Rule IDs (A/C/H/S/N/R) are what reviewers cite.
 
@@ -292,6 +292,18 @@ Subscription endpoints must be `https:`, port 443, host in an allowlist (`fcm.go
   - **Timeouts:** `pricekin_app` gets `statement_timeout 5s` and `idle_in_transaction_session_timeout 10s`; the worker may `set local` longer for known-long jobs.
   - **Lint:** HTML-sink bans extended (insertAdjacentHTML, document.write, createContextualFragment, `srcDoc`, eval/new Function, `node:process` imports outside crypto).
 - **Tests:** per-run test DB name (`pricekin_test_<pid>`, override `TEST_DB_NAME`) so parallel roles don't collide. globalSetup generates a throwaway `APP_KEY` per run.
+
+## v0.6 amendments
+- **Best Buy / eBay = live price only (Ethan, 11-28).** These API-sourced listings never feed history, windows, percentile, fakeSale, seasonal or the verdict; they show only as a live "current price at <retailer>, checked Xh ago" in `current`/`otherRetailers`.
+  - **Retention:** their `price_points` are purged after 72 h (Best Buy) or 6 h (eBay), and eBay listings are deleted when the listing ends.
+  - **Attribution:** Best Buy's conspicuous attribution + logo wherever its data shows; eBay data older than 6 h is labelled with its age.
+  - **No eBay Partner Network links.** Opt out of eBay's Marketplace Account Deletion notifications (we store no eBay user data).
+  - The admin integrations page and `docs/deal-score.md` explain why.
+  - Product identity comes from the page's JSON-LD where robots.txt allows; the API supplies only the price.
+- **A7 is viewer-relative.** `getDealStats(productId, viewerId)` (types.ts updated), plus catalog-internal `getProductPage`/`getPriceHistory`; `search()` already has `userId`. One listing-visibility predicate everywhere a product's listings or points are read: `l.created_by = $viewer OR l.created_at <= now() - interval '30 days' OR exists(listing_trackers where listing_id = l.id and user_id = $viewer)`. `had_affiliate_tag` is set only when a listing is created.
+- **GTIN trust (anti-placement).** Cross-retailer GTIN merges are trusted only when the GTIN comes from an API adapter or from an admin-allowlisted retailer (`app_settings.trusted_retailers`). A page-scraped GTIN from any other domain matches only within the same retailer (`retailer, external_id`).
+- **trackUrl input:** reject non-global IP-literal hosts, ports other than 80/443 and single-label hosts up front (`bad_request`, no row). Platform exports a typed `UnsafeTargetError` from `@/lib/net/safeFetch`; catalog maps it to `bad_request` with no row written.
+- **e2e price tracking:** seed listings + price_points directly in the DB; there's no test-only fetch allowlist (no security knob that could leak into prod). Ingest is covered by catalog's adapter fixture tests.
 
 ## Definition of done (every role)
 Own colocated tests green, `npm run typecheck` + `npm run lint` clean, gitreach_finish verdict in the `done` message. UI: no text overflow at the longest real string at 320 px wide; axe clean; signature-ui style.
