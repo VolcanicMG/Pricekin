@@ -49,11 +49,11 @@ export function Status({ label, tone = 'accent', live }: { label: string; tone?:
 }
 
 /** External link for any stored/scraped URL: only via safeHref (H10), never followed for ranking. */
-export function ExtLink({ url, children, className }: { url: string | null; children: ReactNode; className?: string }) {
+export function ExtLink({ url, children, className, title }: { url: string | null; children: ReactNode; className?: string; title?: string }) {
   const href = url ? safeHref(url) : null;
-  if (!href) return <span className={className}>{children}</span>;
+  if (!href) return <span className={className} title={title}>{children}</span>;
   return (
-    <a href={href} target="_blank" rel="noopener noreferrer nofollow ugc" className={className}>
+    <a href={href} target="_blank" rel="noopener noreferrer nofollow ugc" className={className} title={title}>
       {children}
     </a>
   );

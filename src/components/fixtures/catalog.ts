@@ -1,7 +1,7 @@
 import { ApiFailure } from '../api';
 import type { MyListingRow, PriceHistory, SearchResult } from '@/lib/types';
 import { LONG, type FixtureRoute } from './types';
-import type { ProductPageV08, SavedSearch, WatchV08 } from '../v08';
+import type { ProductPage, SavedSearch, Watch } from '@/lib/types';
 
 const DAY = 86_400_000;
 const NOW = Date.now();
@@ -29,7 +29,7 @@ const HISTORY: Record<string, PriceHistory['points']> = {
 };
 const last = (id: string) => HISTORY[id === 'l4' ? 'p2' : id === 'l5' ? 'p3' : 'p1']!.filter((p) => p.listingId === id).at(-1)!.cents;
 
-const PRODUCTS: Record<string, ProductPageV08> = {
+const PRODUCTS: Record<string, ProductPage> = {
   p1: {
     externalHistory: { label: 'camelcamelcamel', url: 'https://camelcamelcamel.com/product/B0DXYZ1234' },
     id: 'p1', title: LONG.title, brand: 'Sony', category: 'headphones', gtin: '0027242923782', model: 'WH1000XM6/B', unitQty: null, unitKind: null, imageId: null,
@@ -93,11 +93,31 @@ const PRODUCTS: Record<string, ProductPageV08> = {
   },
 };
 
+// Stress product for theme mockups: 300-char title, prices scaled so `current` is $1,234,567.89.
+const TITLE_300 = `${LONG.title} — Bundle with Hard Carrying Case, Airplane Adapter, USB-C Cable and Two-Year Extended Warranty Coverage Plan`.slice(0, 300);
+const K = 123_456_789 / PRODUCTS.p1!.deal.current!.cents;
+const big = (c: number) => Math.round(c * K);
+HISTORY.p4 = HISTORY.p1!.map((p) => ({ ...p, cents: big(p.cents) }));
+PRODUCTS.p4 = {
+  ...PRODUCTS.p1!,
+  id: 'p4',
+  title: TITLE_300,
+  listings: PRODUCTS.p1!.listings.map((l) => ({ ...l, currentCents: l.currentCents === null ? null : big(l.currentCents) })),
+  deal: {
+    ...PRODUCTS.p1!.deal,
+    productId: 'p4',
+    current: { ...PRODUCTS.p1!.deal.current!, cents: 123_456_789 },
+    listCents: big(PRODUCTS.p1!.deal.listCents!),
+    windows: PRODUCTS.p1!.deal.windows.map((w) => ({ ...w, lowCents: big(w.lowCents), medianCents: big(w.medianCents), highCents: big(w.highCents) })),
+    otherRetailers: PRODUCTS.p1!.deal.otherRetailers.map((o) => ({ ...o, cents: big(o.cents) })),
+  },
+};
+
 let saved: SavedSearch[] = [
   { id: 's1', q: '4k oled tv under $1000', maxCents: 100_000, aiDiscovery: true, lastRunAt: iso(5 * 3_600_000), nextRunAt: new Date(Date.now() + 19 * 3_600_000).toISOString(), createdAt: iso(20 * DAY), matchCount: 3 },
   { id: 's2', q: LONG.title, maxCents: null, aiDiscovery: false, lastRunAt: null, nextRunAt: new Date(Date.now() + 3_600_000).toISOString(), createdAt: iso(DAY), matchCount: 0 },
 ];
-let watches: WatchV08[] = [
+let watches: Watch[] = [
   { productId: 'p1', title: LONG.title, imageId: null, targetPriceCents: 29_900, armed: true, createdAt: iso(30 * DAY), sourceSearchId: null },
   { productId: 'p2', title: PRODUCTS.p2!.title, imageId: null, targetPriceCents: null, armed: false, createdAt: iso(10 * DAY), sourceSearchId: 's1' },
 ];
@@ -107,7 +127,7 @@ let mine: MyListingRow[] = PRODUCTS.p1!.listings.slice(0, 2).concat(PRODUCTS.p3!
   return { listingId: l.id, productId: p.id, title: p.title, retailer: l.retailer, url: l.url, status: l.status, currentCents: l.currentCents, trackedAt: iso(40 * DAY), lastCheckedAt: l.lastCheckedAt };
 });
 
-function product(id: string): ProductPageV08 {
+function product(id: string): ProductPage {
   const p = PRODUCTS[id];
   if (!p) throw new ApiFailure('not_found', 'Not found.', 404);
   return p;
@@ -130,7 +150,7 @@ function search(q: string, ai: boolean): SearchResult {
 }
 
 export const routes: FixtureRoute[] = [
-  { method: 'GET', path: /^\/api\/search$/, handle: ({ query }) => search(query.get('q') ?? '', query.get('ai') === '1') },
+  { method: 'GET', path: /^\/api\/search$/, handle: ({ query }) => search(query.get('q') ?? '', query.get('ai') === 'true') },
   { method: 'GET', path: /^\/api\/products\/(?<id>[^/]+)$/, handle: ({ params }) => product(params.id!) },
   {
     method: 'GET', path: /^\/api\/products\/(?<id>[^/]+)\/history$/,
@@ -169,7 +189,7 @@ export const routes: FixtureRoute[] = [
     method: 'PUT', path: /^\/api\/watches\/(?<id>[^/]+)$/,
     handle: ({ params, body }) => {
       const p = product(params.id!);
-      const w: WatchV08 = { sourceSearchId: watches.find((x) => x.productId === p.id)?.sourceSearchId ?? null, productId: p.id, title: p.title, imageId: p.imageId, targetPriceCents: (body as { targetPriceCents: number | null }).targetPriceCents, armed: true, createdAt: iso(0) };
+      const w: Watch = { sourceSearchId: watches.find((x) => x.productId === p.id)?.sourceSearchId ?? null, productId: p.id, title: p.title, imageId: p.imageId, targetPriceCents: (body as { targetPriceCents: number | null }).targetPriceCents, armed: true, createdAt: iso(0) };
       watches = [...watches.filter((x) => x.productId !== p.id), w];
       return w;
     },

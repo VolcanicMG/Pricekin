@@ -1,5 +1,4 @@
 import type { Group, GroupDetail, MemberItem, MyGrab, Notification, Occasion, OwnerItem, OwnerRevealView, OwnGrab, RevealRequestForGrabber } from '@/lib/types';
-import type { SearchMatch } from '../v08';
 import { LONG, type FixtureRoute } from './types';
 
 const T = '2026-11-20T15:04:00.000Z';
@@ -63,7 +62,7 @@ const reveals: RevealRequestForGrabber[] = [
   { id: 'r-3', item: { id: 'm-3', title: 'Board game', owner: ana }, createdAt: T, myAnswer: 'declined' },
 ];
 
-const notifications: (Notification | SearchMatch)[] = [
+const notifications: Notification[] = [
   { id: 'n-sm', kind: 'search_match', payload: { searchId: 's1', q: '4k oled tv under $1000', productId: 'p2', title: 'LG 65" C5 OLED evo 4K Smart TV' }, createdAt: T, readAt: null },
   { id: 'n-1', kind: 'price_drop', payload: { productId: 'p-1', title: LONG.title, listingId: 'l-1', retailer: 'crutchfield.com', cents: 27999, previousCents: 34999, targetCents: 30000 }, createdAt: T, readAt: null },
   { id: 'n-2', kind: 'item_removed', payload: { itemId: 'm-7', title: 'Bike lights' }, createdAt: T, readAt: null },

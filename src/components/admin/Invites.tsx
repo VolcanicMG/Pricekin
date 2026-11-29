@@ -25,7 +25,7 @@ export function Invites() {
             void run(async () => {
               const r = await api<{ invite: InviteRow; url: string }>('/api/admin/invites', {
                 method: 'POST',
-                body: { ...(email ? { email } : {}), maxUses: Number(f.get('maxUses')), expiresDays: Number(f.get('expiresDays')) },
+                body: { ...(email ? { email } : {}), maxUses: Number(f.get('maxUses')), ttlDays: Number(f.get('expiresDays')) },
               });
               setMinted(r.url);
               form.reset();
@@ -44,7 +44,7 @@ export function Invites() {
         </form>
       </Panel>
       <Panel title="Invites">
-        <Note error={list.error} />
+        <Note error={list.error} retry={list.reload} />
         {list.data?.length === 0 && <Empty>No invites yet.</Empty>}
         <ul className="list">
           {list.data?.map((i) => {

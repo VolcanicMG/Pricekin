@@ -24,7 +24,7 @@ export function Users() {
   const pending = users.filter((u) => u.status === 'pending');
   return (
     <Panel title={`Users${pending.length ? ` · ${pending.length} pending` : ''}`}>
-      <Note error={list.error ?? error} ok={ok} />
+      <Note error={list.error ?? error} ok={ok} retry={list.error ? list.reload : undefined} />
       {list.data && users.length === 0 && <Empty>No users.</Empty>}
       <ul className="list">
         {[...pending, ...users.filter((u) => u.status !== 'pending')].map((u) => (
@@ -54,7 +54,7 @@ export function Users() {
                 {u.status === 'pending' && (
                   <>
                     <button type="button" className="btn btn-sm" disabled={busy} onClick={() => patch(u, { status: 'active' }, 'Approved.')}>Approve</button>
-                    <ConfirmButton confirm="Reject" disabled={busy} onConfirm={() => patch(u, { status: 'suspended' }, 'Rejected.')}>Reject</ConfirmButton>
+                    <ConfirmButton confirm="Reject (suspend)" disabled={busy} onConfirm={() => patch(u, { status: 'suspended' }, 'Rejected: the account is suspended.')}>Reject (suspend)</ConfirmButton>
                   </>
                 )}
                 {u.status === 'active' && (

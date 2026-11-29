@@ -4,7 +4,7 @@ import { useState } from 'react';
 import { api, ApiFailure, money, toCents, useApi, when } from '../api';
 import { ConfirmButton, Field, Note, useAction } from '../forms';
 import { Empty, Panel, Status, Trunc } from '../ui';
-import type { SavedSearch } from '../v08';
+import type { SavedSearch } from '@/lib/types';
 
 const MAX = 20;
 
@@ -31,7 +31,7 @@ export function SavedSearches() {
           ) : (
             <ul className="list">
               {list.data.map((s) => (
-                <li key={s.id} className="stack-sm">
+                <li key={s.id}><article className="stack-sm" aria-label={`Saved search: ${s.q}`}>
                   {editing === s.id ? (
                     <SearchForm initial={s} onDone={() => { setEditing(null); void list.reload(); }} onCancel={() => setEditing(null)} />
                   ) : (
@@ -59,7 +59,7 @@ export function SavedSearches() {
                       </div>
                     </>
                   )}
-                </li>
+                </article></li>
               ))}
             </ul>
           )}

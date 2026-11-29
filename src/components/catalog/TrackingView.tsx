@@ -1,8 +1,7 @@
 'use client';
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
-import type { MyListingRow } from '@/lib/types';
-import type { WatchV08 as Watch } from '../v08';
+import type { MyListingRow, Watch } from '@/lib/types';
 import { api, ApiFailure, errorText, money, useApi, when } from '../api';
 import { ConfirmButton, Note, useAction } from '../forms';
 import { Empty, ExtLink, Panel, Status } from '../ui';
@@ -88,7 +87,7 @@ export function TrackingView() {
                   </div>
                   <div className="row-between small">
                     <span className="row" style={{ gap: 8, minWidth: 0 }}>
-                      <ExtLink url={l.url} className="trunc muted"><span title={l.retailer}>{l.retailer}</span></ExtLink>
+                      <ExtLink url={l.url} className="trunc muted" title={l.retailer}>{l.retailer}</ExtLink>
                       <ListingStatus status={l.status} />
                       {l.lastCheckedAt ? <span className="dim mono">checked {when(l.lastCheckedAt, true)}</span> : <Status label="Checking…" tone="accent" live />}
                     </span>
@@ -111,7 +110,7 @@ export function TrackingView() {
           ) : (
             <ul className="list">
               {watches.data.map((w) => (
-                <li key={w.productId} className="stack-sm">
+                <li key={w.productId}><article className="stack-sm" aria-label={`Watch: ${w.title}`}>
                   <div className="row-between" style={{ flexWrap: 'nowrap' }}>
                     <Link href={`/products/${w.productId}`} className="trunc grow" title={w.title}>{w.title}</Link>
                     {w.sourceSearchId && <Link href="/saved-searches" className="badge badge-accent" style={{ flex: 'none' }}>from saved search</Link>}
@@ -121,7 +120,7 @@ export function TrackingView() {
                     <summary className="small muted">Target <span className="mono">{w.targetPriceCents === null ? 'any drop' : money(w.targetPriceCents)}</span> · edit</summary>
                     <WatchEditor key={`${w.productId}-${w.targetPriceCents}`} productId={w.productId} watch={w} onChange={watches.reload} />
                   </details>
-                </li>
+                </article></li>
               ))}
             </ul>
           )}

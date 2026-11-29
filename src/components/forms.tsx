@@ -2,8 +2,12 @@
 import { useRef, useState, type ReactNode } from 'react';
 import { api, ApiFailure, errorText } from './api';
 
-/** Inline error/success note with a live region so screen readers hear it. */
-export function Note({ error, ok }: { error?: unknown; ok?: string | null }) {
+/**
+ * Inline error/success note with a live region so screen readers hear it. With `retry`, a
+ * `step_up_required` error (e.g. an admin GET) offers the step-up dialog, then retries.
+ */
+export function Note({ error, ok, retry }: { error?: unknown; ok?: string | null; retry?: () => unknown }) {
+  if (retry && error instanceof ApiFailure && error.code === 'step_up_required') return <StepUpPrompt retry={retry} />;
   if (error) return <p role="alert" className="note note-error">{errorText(error)}</p>;
   if (ok) return <p role="status" className="note note-ok">{ok}</p>;
   return null;
@@ -77,7 +81,8 @@ function StepUpDialog({ onDone, onCancel }: { onDone: () => Promise<void>; onCan
           const f = new FormData(e.currentTarget);
           setBusy(true);
           try {
-            await api('/api/auth/step-up', { method: 'POST', body: { password: f.get('password'), code: f.get('code') } });
+            const totp = String(f.get('totp') ?? '').trim();
+            await api('/api/auth/step-up', { method: 'POST', body: { password: f.get('password'), ...(totp ? { totp } : {}) } });
             ref.current?.close();
             await onDone();
           } catch (err) {
@@ -90,7 +95,7 @@ function StepUpDialog({ onDone, onCancel }: { onDone: () => Promise<void>; onCan
         <h2 id="stepup-title">Confirm it&apos;s you</h2>
         <p className="muted small">Sensitive changes need your password and an authenticator code. Valid for 5 minutes.</p>
         <Field label="Password" name="password" type="password" autoComplete="current-password" required autoFocus />
-        <Field label="Authenticator code" name="code" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} required className="input input-mono" />
+        <Field label="Authenticator code" name="totp" hint="Leave empty if you haven't set up two-factor." inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} className="input input-mono" />
         <Note error={error} />
         <div className="row" style={{ justifyContent: 'flex-end' }}>
           <button type="button" className="btn" onClick={() => { ref.current?.close(); onCancel(); }}>Cancel</button>
@@ -111,5 +116,17 @@ export function ConfirmButton({ children, confirm, onConfirm, className = 'btn b
     </span>
   ) : (
     <button type="button" className={className} onClick={() => setArmed(true)} disabled={disabled}>{children}</button>
+  );
+}
+
+/** "Confirm it's you" for a page whose data needs a fresh step-up. */
+function StepUpPrompt({ retry }: { retry: () => unknown }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div role="alert" className="note stack-sm">
+      <span>This page needs you to confirm your password and authenticator code.</span>
+      <button type="button" className="btn btn-primary btn-sm" style={{ alignSelf: 'flex-start' }} onClick={() => setOpen(true)}>Confirm it&apos;s you</button>
+      {open && <StepUpDialog onDone={async () => { setOpen(false); await retry(); }} onCancel={() => setOpen(false)} />}
+    </div>
   );
 }

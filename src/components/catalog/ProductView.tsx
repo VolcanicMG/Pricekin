@@ -1,6 +1,5 @@
 'use client';
-import type { DealStats as Deal, Watch } from '@/lib/types';
-import type { ProductPageV08 as ProductPage } from '../v08';
+import type { DealStats as Deal, ProductPage, Watch } from '@/lib/types';
 import { ApiFailure, money, useApi, when } from '../api';
 import { Note } from '../forms';
 import { Empty, ExtLink, Panel, ProductImage, Status, Trunc, VerdictBadge } from '../ui';
@@ -50,11 +49,11 @@ function DealPanel({ deal }: { deal: Deal }) {
   const c = deal.current;
   const off = c && deal.listCents && deal.listCents > c.cents ? Math.round((1 - c.cents / deal.listCents) * 100) : null;
   return (
-    <Panel title="Deal" focal>
+    <Panel title="Deal" focal className="deal">
       <div className="stack">
         <div className="row-between" style={{ alignItems: 'flex-start' }}>
           <div className="stack-sm" style={{ gap: 4, minWidth: 0 }}>
-            <span className="mono deal-price">{money(c?.cents, cur)}</span>
+            <BigPrice cents={c?.cents} currency={cur} />
             {c && (
               <span className="row small" style={{ gap: 10 }}>
                 <Trunc text={c.retailer} className="muted" />
@@ -128,7 +127,7 @@ function Listings({ product }: { product: ProductPage }) {
     return (
       <li key={l.id} className={`stack-sm listing ${cheaper ? 'listing-cheaper' : ''}`} style={{ gap: 4 }}>
         <div className="row-between" style={{ flexWrap: 'nowrap' }}>
-          <ExtLink url={l.url} className="trunc grow"><span title={l.retailer}>{l.retailer}</span></ExtLink>
+          <ExtLink url={l.url} className="trunc grow" title={l.retailer}>{l.retailer}</ExtLink>
           <span className="mono nowrap">{money(l.currentCents, deal.currency)}</span>
         </div>
         <div className="row small" style={{ gap: 6 }}>
@@ -148,7 +147,7 @@ function Listings({ product }: { product: ProductPage }) {
     );
   };
   return (
-    <Panel title="Retailers">
+    <Panel title="Retailers" className="retailers">
       <ul className="list">{product.listings.map(row)}</ul>
       {product.externalHistory && (
         <p className="small" style={{ margin: '12px 0 0' }}>
@@ -172,5 +171,18 @@ function HowScored() {
         <p>Another store 5% cheaper, or being out of stock, never rates above <em>Fair</em>. A discount off an inflated list price is flagged.</p>
       </div>
     </details>
+  );
+}
+
+/** Current price; the cents are a separate span so the gift tag can set them small (screen readers get one string). */
+function BigPrice({ cents, currency }: { cents: number | undefined; currency: string }) {
+  const text = money(cents, currency);
+  const m = /^(.*?)([.,]\d{2})$/.exec(text);
+  return (
+    <span className="mono deal-price">
+      <span className="sr-only">{text}</span>
+      <span aria-hidden>{m ? m[1] : text}</span>
+      {m && <span className="deal-cents" aria-hidden>{m[2]}</span>}
+    </span>
   );
 }

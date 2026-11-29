@@ -15,7 +15,7 @@ export function SearchView({ initialQ, initialAi }: { initialQ: string; initialA
   const [q, setQ] = useState(initialQ);
   const [aiDown, setAiDown] = useState(false);
   const useAi = ai && !aiDown;
-  const { data, error, loading } = useApi<SearchResult>(q ? `/api/search?q=${encodeURIComponent(q)}${useAi ? '&ai=1' : ''}` : null);
+  const { data, error, loading } = useApi<SearchResult>(q ? `/api/search?q=${encodeURIComponent(q)}${useAi ? '&ai=true' : ''}` : null);
   // AI hard-failed: retry with the rule parser and say so.
   if (useAi && error instanceof ApiFailure && error.code === 'ai_unavailable') setAiDown(true);
 

@@ -13,7 +13,7 @@ export function Ai() {
   const key = secrets.data?.find((s) => s.name === 'ai_key');
   return (
     <div className="stack">
-      <Note error={cfg.error ?? secrets.error} />
+      <Note error={cfg.error ?? secrets.error} retry={() => Promise.all([cfg.reload(), secrets.reload()])} />
       {cfg.data && <AiForm initial={cfg.data} keySet={!!key?.configured} onSaved={cfg.reload} />}
       <Panel title="API key">
         <p className="small muted">The key is sealed to the selected provider: after changing provider, enter the key again.</p>
@@ -65,7 +65,7 @@ function AiForm({ initial, keySet, onSaved }: { initial: AiConfig; keySet: boole
               <option value="">{canList ? (models.loading ? 'Loading models…' : 'Choose a model') : 'Save provider and key first'}</option>
               {modelOptions.map((m) => <option key={m} value={m}>{m}</option>)}
             </select>
-            {models.error ? <Note error={models.error} /> : null}
+            {models.error ? <Note error={models.error} retry={models.reload} /> : null}
           </div>
         )}
         <div className="pk-2col">

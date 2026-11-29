@@ -54,7 +54,11 @@ const audit = (from: number): AuditRow[] =>
 const codes = Array.from({ length: 10 }, (_, i) => `${(0x1a2b3 + i * 7919).toString(36)}-${(0x9f8e7 + i * 104729).toString(36)}`.toUpperCase());
 const ok = {};
 
+let vapidPublicKey: string | null = 'BEl62iUYgUivxIkv69yViEuiBIa-Ib9-SkvMeAtA3LFgDzkrxZJjSgSnfckjBJuBkr3qBUYIHBQFLXYp5Nksh8U';
 export const routes: FixtureRoute[] = [
+  { method: 'GET', path: /^\/api\/admin\/push$/, handle: () => ({ vapidPublicKey }) },
+  { method: 'POST', path: /^\/api\/admin\/push$/, handle: () => ({ vapidPublicKey: (vapidPublicKey = `BK${Date.now()}`) }) },
+  { method: 'DELETE', path: /^\/api\/admin\/push$/, handle: () => void (vapidPublicKey = null) },
   { method: 'GET', path: /^\/api\/setup\/status$/, handle: (): SetupStatus => ({ needsSetup: true }) },
   { method: 'POST', path: /^\/api\/setup$/, handle: () => ok },
   { method: 'POST', path: /^\/api\/auth\/login$/, handle: ({ body }) => {
@@ -109,5 +113,9 @@ export const routes: FixtureRoute[] = [
   { method: 'PUT', path: /^\/api\/admin\/ai$/, handle: ({ body }) => (ai = body as AiConfig) },
   { method: 'GET', path: /^\/api\/admin\/ai\/models$/, handle: () => ({ models: ['claude-sonnet-5-5', 'claude-opus-5-5', 'claude-haiku-5-5', 'claude-a-very-long-model-identifier-2026-11-01-preview-extended-context'] }) },
   { method: 'POST', path: /^\/api\/admin\/ai\/test$/, handle: () => ({ ok: false, error: 'Provider returned 401: invalid x-api-key. Check the key and that it belongs to the selected provider.' }) },
-  { method: 'GET', path: /^\/api\/admin\/audit$/, handle: ({ query }) => audit(query.get('before') ? Number(query.get('before')) - 1 : 45) },
+  { method: 'GET', path: /^\/api\/admin\/audit$/, handle: ({ query }) => {
+    const rows = audit(query.get('before') ? Number(query.get('before')) - 1 : 45);
+    const last = rows.at(-1);
+    return { rows, nextCursor: last && Number(last.id) > 1 ? last.id : null };
+  } },
 ];

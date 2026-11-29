@@ -69,7 +69,7 @@ export function PriceChart({ product }: { product: ProductPage }) {
   }
 
   return (
-    <section className="panel stack-sm" aria-labelledby="chart-h">
+    <section className="panel stack-sm chart-panel" aria-labelledby="chart-h">
       <div className="row-between">
         <h2 id="chart-h" className="label" style={{ margin: 0 }}>Price history</h2>
         <div className="row" role="group" aria-label="Range" style={{ gap: 4 }}>
@@ -100,7 +100,7 @@ export function PriceChart({ product }: { product: ProductPage }) {
                 {styled.map((s) => <path key={s.l.id} d={step(s)} fill="none" stroke={s.color} strokeDasharray={s.dash} className="chart-line" />)}
                 {cursor !== null && <line className="chart-cross" x1={x(cursor)} x2={x(cursor)} y1={0} y2={1000} />}
               </svg>
-              {yTicks.map((c, k) => <span key={k} className="chart-y mono" style={{ top: `${y(c) / 10}%` }}>{money(c, cur).replace(/\.00$/, '')}</span>)}
+              {yTicks.map((c, k) => <span key={k} className="chart-y mono" style={{ top: `${y(c) / 10}%` }}>{axisMoney(c, cur)}</span>)}
               {median !== undefined && <span className="chart-tag mono" style={{ top: `${y(median) / 10}%` }}>median</span>}
               {low && <span className="chart-low" title={`Low ${money(low.cents, cur)}`} style={{ left: `${x(Date.parse(low.at)) / 10}%`, top: `${y(low.cents) / 10}%` }} />}
               {cursor !== null && (
@@ -150,4 +150,10 @@ export function PriceChart({ product }: { product: ProductPage }) {
       )}
     </section>
   );
+}
+
+/** Axis labels: compact above $10k ("$1.48M") so big prices fit the label gutter. */
+function axisMoney(cents: number, currency: string): string {
+  if (cents < 1_000_000) return money(cents, currency).replace(/\.00$/, '');
+  return new Intl.NumberFormat(undefined, { style: 'currency', currency, notation: 'compact', maximumFractionDigits: 2 }).format(cents / 100);
 }
