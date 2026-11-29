@@ -303,7 +303,8 @@ h1, h2, h3, .brand { line-height: var(--lh-display); }
 /* price on a gift tag */
 .deal-price {
   display: inline-block;
-  font: 400 clamp(1.5rem, 7.2vw, 2.7rem)/1.1 var(--font-display);
+  font: 700 clamp(1.5rem, 7.2vw, 2.7rem)/1.1 var(--font-body);
+  font-variant-numeric: lining-nums tabular-nums;
   color: var(--pine);
   padding: 8px 18px 8px 34px;
   max-width: 100%;

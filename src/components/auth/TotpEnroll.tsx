@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { api } from '../api';
 import { Field, Note, useAction } from '../forms';
 import { RecoveryCodes } from './CopyButton';
+import { QrCode } from '../ui/QrCode';
 
 /**
  * Forced/voluntary TOTP enrollment (H4c): start → otpauth URI + secret → confirm code → recovery codes once.
@@ -46,6 +47,10 @@ export function TotpEnroll({ next }: { next: string }) {
         void run(async () => setCodes((await api<{ recoveryCodes: string[] }>('/api/auth/totp', { method: 'POST', body: { code } })).recoveryCodes));
       }}
     >
+      <div className="stack-sm">
+        <p className="muted">Scan this code with your authenticator app, or enter the setup key below manually if scanning isn&apos;t possible.</p>
+        <QrCode uri={start.otpauthUri} />
+      </div>
       <div className="stack-sm">
         <span className="label">Setup key</span>
         <code className="pk-secret mono" data-testid="totp-secret">{start.secret.match(/.{1,4}/g)?.join(' ')}</code>
