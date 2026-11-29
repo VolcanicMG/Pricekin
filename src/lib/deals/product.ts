@@ -2,7 +2,8 @@ import 'server-only';
 import { query } from '@/lib/db';
 import { HttpError } from '@/lib/http/errors';
 import type { PriceHistory, ProductPage } from '@/lib/types';
-import { getDealStats, resolveProductId, visibleListing } from './stats';
+import { getDealStats, resolveProductId } from './stats';
+import { visibleListing } from './visibility';
 
 const AMAZON = new Set(['amazon.com', 'amazon.ca', 'amazon.co.uk', 'amazon.de', 'amazon.fr', 'amazon.it', 'amazon.es', 'amazon.nl', 'amazon.se', 'amazon.pl', 'amazon.co.jp', 'amazon.in', 'amazon.com.au', 'amazon.com.mx', 'amazon.com.br', 'amazon.sg', 'amazon.ae', 'amazon.sa']);
 const ASIN = /^[A-Z0-9]{10}$/;

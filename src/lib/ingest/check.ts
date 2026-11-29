@@ -27,7 +27,7 @@ export function backoff(failCount: number): number {
  * failures are recorded, not thrown; only an abort (worker shutdown) or a DB error throws.
  * @param listingId Listing to check.
  * @param signal Worker shutdown signal; combined with the extract time box.
- * @param deps `notify` defaults to the wishlist shim.
+ * @param deps `notify` overrides `notifyPriceChange` (which delegates to wishlist's `onPriceChange`); tests inject it.
  */
 export async function checkListing(listingId: string, signal: AbortSignal, deps: { notify?: OnPriceChange } = {}): Promise<void> {
   const [l] = await query<Row>('select id, product_id, retailer, url, external_id, status, fail_count from listings where id = $1', [listingId]);
