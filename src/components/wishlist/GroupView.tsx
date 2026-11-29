@@ -98,7 +98,7 @@ function AdminTools({ gid, name, onChange }: { gid: string; name: string; onChan
           <p className="small muted">Invite links are single-use. New people need an admin to approve their account.</p>
           {url ? (
             <>
-              <Field label="Invite link (shown once)" name="invite" readOnly value={url} className="input mono" onFocus={(e) => e.currentTarget.select()} />
+              <Field label="Invite link (shown once)" name="invite" readOnly value={url} className="input mono" data-testid="invite-link" onFocus={(e) => e.currentTarget.select()} />
               <button type="button" className="btn btn-sm wl-self-start" onClick={() => void navigator.clipboard.writeText(url).then(() => setCopied(true))}>
                 {copied ? 'Copied' : 'Copy link'}
               </button>
@@ -139,7 +139,7 @@ function MemberItemCard({ item, onChange }: { item: MemberItem; onChange: () => 
   const p = `g-${item.id}`;
 
   return (
-    <div className="wl-item">
+    <article className="wl-item" aria-label={item.title}>
       <div className="row-between">
         <Trunc as="strong" text={item.title} className="grow" />
         {item.mode === 'solo'
@@ -253,6 +253,6 @@ function MemberItemCard({ item, onChange }: { item: MemberItem; onChange: () => 
       )}
       <Note error={error} ok={ok} />
       {dialog}
-    </div>
+    </article>
   );
 }

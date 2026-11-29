@@ -79,7 +79,7 @@ function OwnerItemRow({ item, ctx, onChange }: { item: OwnerItem; ctx: Ctx; onCh
     );
   }
   return (
-    <div className="wl-item">
+    <article className="wl-item" aria-label={item.title}>
       <div className="row-between">
         <Trunc as="h3" text={item.title} className="grow wl-title" />
         <span className="row" style={{ gap: 6 }}>
@@ -107,7 +107,7 @@ function OwnerItemRow({ item, ctx, onChange }: { item: OwnerItem; ctx: Ctx; onCh
       <Note error={error} />
       {dialog}
       <RevealBox itemId={item.id} />
-    </div>
+    </article>
   );
 }
 
