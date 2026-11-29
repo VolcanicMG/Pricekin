@@ -170,7 +170,12 @@ describe('C10 inactive users and discovery slots', () => {
     const s = await saved(o.id, 'wipezilla');
     await runSavedSearch(s);
     expect(await query('select 1 from saved_search_hits where saved_search_id = $1', [s.id])).toHaveLength(1);
-    await query('insert into watches (user_id, product_id, source_search_id) values ($1, $2, $3)', [o.id, p.id, s.id]);
+    // The real upsertWatch may already have created this row; the shim doesn't.
+    await query(
+      `insert into watches (user_id, product_id, source_search_id) values ($1, $2, $3)
+       on conflict (user_id, product_id) do update set source_search_id = excluded.source_search_id`,
+      [o.id, p.id, s.id],
+    );
     await deleteSavedSearchesForUser(o.id, pool);
     expect(await query('select 1 from saved_searches where user_id = $1', [o.id])).toHaveLength(0);
     expect(await query('select 1 from saved_search_hits where saved_search_id = $1', [s.id])).toHaveLength(0);
