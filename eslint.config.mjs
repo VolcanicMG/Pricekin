@@ -24,12 +24,18 @@ const appKey = [
   "VariableDeclarator[init.object.name='process'][init.property.name='env'] > ObjectPattern > Property[key.name=/^APP_KEY/]",
 ].map((selector) => ({ selector, message: 'process.env.APP_KEY* is only readable in src/lib/crypto (C2).' }));
 
+// P3-3: safeFetch's injectable test seam is importable only from tests.
+const testSeam = [
+  { selector: "ImportSpecifier[imported.name='_createSafeFetch']", message: '_createSafeFetch is a test-only seam (P3-3).' },
+];
+
 const config = [
   ...nextVitals,
   ...nextTs,
   { ignores: ['.next/**', 'node_modules/**', '.claude/**', 'coverage/**', 'playwright-report/**', 'test-results/**', 'next-env.d.ts'] },
-  { rules: { 'no-eval': 'error', 'no-implied-eval': 'error', 'no-new-func': 'error', 'no-restricted-syntax': ['error', ...banned, ...appKey, ...processImport] } },
-  { files: ['src/lib/crypto/**'], rules: { 'no-restricted-syntax': ['error', ...banned] } },
+  { rules: { 'no-eval': 'error', 'no-implied-eval': 'error', 'no-new-func': 'error', 'no-restricted-syntax': ['error', ...banned, ...appKey, ...processImport, ...testSeam] } },
+  { files: ['src/lib/crypto/**'], rules: { 'no-restricted-syntax': ['error', ...banned, ...testSeam] } },
+  { files: ['**/*.test.ts', 'tests/**'], rules: { 'no-restricted-syntax': ['error', ...banned, ...appKey, ...processImport] } },
   // globalSetup generates the throwaway test APP_KEY.
   { files: ['tests/globalSetup.ts'], rules: { 'no-restricted-syntax': ['error', ...banned, ...processImport] } },
 ];

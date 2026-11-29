@@ -378,7 +378,8 @@ export type GetVettedDispatcher = () => Dispatcher;
 export type SafeHref = (url: string) => string | null;
 export type GetSecret = (name: SecretName) => Promise<string | null>;
 export type RewriteQuery = (q: string, userId: string) => Promise<ParsedQuery | null>;
-export type Audit = (e: AuditEvent) => Promise<void>;
+/** H11. Pass the transaction client so the audit row commits atomically with the change it records (P3-2). */
+export type Audit = (e: AuditEvent, db?: import('pg').Pool | import('pg').PoolClient) => Promise<void>;
 export type TrackUrl = (url: string, userId: string) => Promise<{ productId: string; listingId: string }>;
 /** A7: stats are viewer-relative — listings another user created <30 d ago (and not tracked by the viewer) are invisible. */
 export type GetDealStats = (productId: string, viewerId: string) => Promise<DealStats>;
