@@ -4,6 +4,30 @@ import { HttpError } from '@/lib/http/errors';
 import type { PriceHistory, ProductPage } from '@/lib/types';
 import { getDealStats, resolveProductId, visibleListing } from './stats';
 
+const AMAZON = new Set(['amazon.com', 'amazon.ca', 'amazon.co.uk', 'amazon.de', 'amazon.fr', 'amazon.it', 'amazon.es', 'amazon.nl', 'amazon.se', 'amazon.pl', 'amazon.co.jp', 'amazon.in', 'amazon.com.au', 'amazon.com.mx', 'amazon.com.br', 'amazon.sg', 'amazon.ae', 'amazon.sa']);
+const ASIN = /^[A-Z0-9]{10}$/;
+const ASIN_PATH = /\/(?:dp|gp\/product)\/([A-Za-z0-9]{10})(?:[/?#]|$)/;
+
+/**
+ * camelcamelcamel link for the first Amazon listing with a valid ASIN (from `external_id`, else the URL path).
+ * Plain outbound link only; Pricekin never fetches it. Callers pass only listings visible to the viewer (A7).
+ */
+export function externalHistoryFor(listings: { retailer: string; url: string; external_id: string | null }[]): ProductPage['externalHistory'] {
+  for (const l of listings) {
+    if (!AMAZON.has(l.retailer)) continue;
+    let asin = l.external_id?.toUpperCase() ?? '';
+    if (!ASIN.test(asin)) {
+      try {
+        asin = ASIN_PATH.exec(new URL(l.url).pathname)?.[1]?.toUpperCase() ?? '';
+      } catch {
+        asin = '';
+      }
+    }
+    if (ASIN.test(asin)) return { label: 'camelcamelcamel', url: `https://camelcamelcamel.com/product/${asin}` };
+  }
+  return null;
+}
+
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** Validates a path id; anything that is not a uuid is a 404 (never leaks existence rules). */
@@ -20,8 +44,8 @@ export async function getProductPage(requested: string, viewerId: string): Promi
     [id],
   );
   if (!p) throw new HttpError('not_found');
-  const ls = await query<{ id: string; retailer: string; url: string; status: 'ok' | 'blocked' | 'gone' | 'error'; had_affiliate_tag: boolean; price_cents: number | null; in_stock: boolean | null; last_checked_at: Date | null }>(
-    `select l.id, l.retailer, l.url, l.status, l.had_affiliate_tag, pp.price_cents, pp.in_stock, l.last_checked_at
+  const ls = await query<{ id: string; retailer: string; url: string; external_id: string | null; status: 'ok' | 'blocked' | 'gone' | 'error'; had_affiliate_tag: boolean; price_cents: number | null; in_stock: boolean | null; last_checked_at: Date | null }>(
+    `select l.id, l.retailer, l.url, l.external_id, l.status, l.had_affiliate_tag, pp.price_cents, pp.in_stock, l.last_checked_at
        from listings l left join lateral (
          select price_cents, in_stock from price_points where listing_id = l.id order by observed_at desc limit 1) pp on true
       where l.product_id = $1 and ${visibleListing('$2')} order by l.retailer, l.created_at, l.id`,
@@ -34,6 +58,7 @@ export async function getProductPage(requested: string, viewerId: string): Promi
       id: l.id, retailer: l.retailer, url: l.url, status: l.status, hadAffiliateTag: l.had_affiliate_tag,
       currentCents: l.price_cents, inStock: l.in_stock, lastCheckedAt: l.last_checked_at?.toISOString() ?? null,
     })),
+    externalHistory: externalHistoryFor(ls),
     deal: await getDealStats(id, viewerId),
   };
 }
