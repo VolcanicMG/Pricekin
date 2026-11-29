@@ -8,7 +8,9 @@ const banned = [
   { selector: "Property[key.name='dangerouslySetInnerHTML']", message: 'dangerouslySetInnerHTML is banned (S3/H10).' },
   { selector: "Property[key.value='dangerouslySetInnerHTML']", message: 'dangerouslySetInnerHTML is banned (S3/H10).' },
   { selector: "AssignmentExpression[left.property.name=/^(inner|outer)HTML$/]", message: 'innerHTML/outerHTML assignment is banned (S3/H10).' },
-  { selector: "CallExpression[callee.property.name=/^(insertAdjacentHTML|write|writeln|createContextualFragment)$/]", message: 'insertAdjacentHTML/document.write/createContextualFragment are HTML sinks, banned (S0-5).' },
+  { selector: "CallExpression[callee.property.name=/^(insertAdjacentHTML|createContextualFragment)$/]", message: 'insertAdjacentHTML/createContextualFragment are HTML sinks, banned (S0-5).' },
+  { selector: "CallExpression[callee.object.name='document'][callee.property.name=/^(write|writeln)$/]", message: 'document.write is an HTML sink, banned (S0-5).' },
+  { selector: "CallExpression[callee.object.property.name='document'][callee.property.name=/^(write|writeln)$/]", message: 'document.write is an HTML sink, banned (S0-5).' },
   { selector: "JSXAttribute[name.name='srcDoc']", message: 'iframe srcDoc is banned (S0-5).' },
 ];
 
