@@ -13,3 +13,13 @@ export type Extracted = {
   unitQty: number | null;
   unitKind: string | null;
 };
+
+import type { PoliteFetch } from '../politeFetch';
+
+/** One retailer source. `extract` throws BlockedError/GoneError/Error; never follows redirects itself. */
+export type Adapter = {
+  name: 'jsonld' | 'shopify' | 'bestbuy' | 'ebay';
+  enabled(): Promise<boolean>;
+  matches(u: URL): boolean;
+  extract(u: URL, f: PoliteFetch, signal: AbortSignal): Promise<Extracted>;
+};

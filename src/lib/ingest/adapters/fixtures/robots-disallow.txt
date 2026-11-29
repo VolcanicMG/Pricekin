@@ -1,0 +1,7 @@
+User-agent: *
+Disallow: /cart
+Disallow: /private/
+Allow: /private/ok$
+
+User-agent: Googlebot
+Disallow: /

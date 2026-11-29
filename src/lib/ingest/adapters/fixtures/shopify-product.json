@@ -1,0 +1,4 @@
+{"product":{"id":7654321,"title":"Cold Brew Kit","vendor":"Bean Co","product_type":"Coffee",
+ "handle":"cold-brew-kit","images":[{"src":"https://cdn.shopify.com/s/files/cold-brew.jpg"}],
+ "variants":[{"id":111,"title":"Small","sku":"CB-S","barcode":"0123456789012","price":"24.00","compare_at_price":"30.00","available":true},
+             {"id":222,"title":"Large","sku":"CB-L","barcode":"","price":"39.50","compare_at_price":null,"available":false}]}}
