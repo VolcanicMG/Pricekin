@@ -207,6 +207,14 @@ describe('invites, audit, secrets, push', () => {
     expect((await call(inviteDELETE, a.cookie, { method: 'DELETE', params: { id: 'zz' } })).status).toBe(404);
   });
 
+  it('F7: admin invite mint is on the expensive tier (20/h per admin)', async () => {
+    const a = await admin();
+    for (let i = 0; i < 20; i++) expect((await call(invitesPOST, a.cookie, { method: 'POST', body: {} })).status).toBe(200);
+    const r = await call(invitesPOST, a.cookie, { method: 'POST', body: {} });
+    expect(r.status).toBe(429);
+    expect(Number(r.headers.get('retry-after'))).toBeGreaterThan(0);
+  });
+
   it('audit log pages by keyset cursor; bad cursor 400', async () => {
     const a = await admin();
     for (let i = 0; i < 3; i++) await call(invitesPOST, a.cookie, { method: 'POST', body: {} });

@@ -4,15 +4,16 @@ import { safeFetch, SafeFetchError } from '@/lib/net/safeFetch';
 import type { AiProvider } from '@/lib/types';
 import { MODEL_ID } from './config';
 
-// v0.4/v0.7: fixed hosts, safeFetch S1b, redirect:'error', 10 s, 256 KB.
+// v0.4/v0.7: fixed hosts, safeFetch S1b, redirect:'error', 10 s, 256 KB (1 MB for web search: results carry citations).
 const BASE: Record<AiProvider, string> = { anthropic: 'https://api.anthropic.com', openai: 'https://api.openai.com' };
 const OPTS = { redirect: 'error', timeoutMs: 10_000, maxBytes: 256 * 1024 } as const;
+const WEB_SEARCH_MAX_BYTES = 1024 * 1024;
 const MAX_MODELS = 200;
 
 const unavailable = () => new HttpError('ai_unavailable', 503, 'AI is unavailable');
 
 /** One provider call. Logs only a reason code or status, never the key, request or response body. */
-async function call(p: AiProvider, path: string, key: string, payload?: unknown): Promise<unknown> {
+async function call(p: AiProvider, path: string, key: string, payload?: unknown, maxBytes: number = OPTS.maxBytes): Promise<unknown> {
   const headers: Record<string, string> =
     p === 'anthropic' ? { 'x-api-key': key, 'anthropic-version': '2023-06-01' } : { authorization: `Bearer ${key}` };
   if (payload !== undefined) headers['content-type'] = 'application/json';
@@ -20,6 +21,7 @@ async function call(p: AiProvider, path: string, key: string, payload?: unknown)
   try {
     res = await safeFetch(`${BASE[p]}${path}`, {
       ...OPTS,
+      maxBytes,
       method: payload === undefined ? 'GET' : 'POST',
       headers,
       ...(payload === undefined ? {} : { body: JSON.stringify(payload) }),
@@ -85,7 +87,7 @@ export async function webSearch(p: AiProvider, key: string, model: string, syste
     p === 'anthropic'
       ? { model, max_tokens: maxTokens, system, messages: [{ role: 'user', content: user }], tools: [{ type: 'web_search_20250305', name: 'web_search', max_uses: 3 }] }
       : { model, instructions: system, input: user, max_output_tokens: maxTokens, store: false, tools: [{ type: 'web_search' }] };
-  return parse(p, await call(p, p === 'anthropic' ? '/v1/messages' : '/v1/responses', key, payload));
+  return parse(p, await call(p, p === 'anthropic' ? '/v1/messages' : '/v1/responses', key, payload, WEB_SEARCH_MAX_BYTES));
 }
 
 /**
