@@ -37,7 +37,7 @@ export function SavedSearches() {
                   ) : (
                     <>
                       <div className="row-between" style={{ flexWrap: 'nowrap' }}>
-                        <Link href={`/search?q=${encodeURIComponent(s.q)}`} className="grow" style={{ minWidth: 0 }}><Trunc text={s.q} as="strong" /></Link>
+                        <Link prefetch={false} href={`/search?q=${encodeURIComponent(s.q)}`} className="grow" style={{ minWidth: 0 }}><Trunc text={s.q} as="strong" /></Link>
                         <span className="badge badge-accent" style={{ flex: 'none' }}>{s.matchCount} match{s.matchCount === 1 ? '' : 'es'}</span>
                       </div>
                       <div className="row small dim" style={{ gap: 8 }}>

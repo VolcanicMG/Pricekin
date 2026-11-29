@@ -57,7 +57,7 @@ export function SearchView({ initialQ, initialAi }: { initialQ: string; initialA
             <ul className="list panel" style={{ padding: '4px 8px' }}>
               {data.results.map((r) => (
                 <li key={r.productId} style={{ padding: 0 }}>
-                  <Link href={`/products/${r.productId}`} className="card-link result-row">
+                  <Link prefetch={false} href={`/products/${r.productId}`} className="card-link result-row">
                     <ProductImage imageId={r.imageId} size={56} />
                     <div className="grow stack-sm" style={{ gap: 4 }}>
                       <span className="clamp-2" title={r.title}>{r.title}</span>
@@ -99,7 +99,7 @@ function Parsed({ parsed, usedAi }: { parsed: ParsedQuery; usedAi: boolean }) {
 /** v0.8: save the current query; it runs daily and turns new matches into watches. */
 function SaveSearch({ q, maxCents }: { q: string; maxCents: number | null }) {
   const { run, busy, error, ok } = useAction();
-  if (ok) return <span className="small" role="status">Saved · <Link href="/saved-searches">manage</Link></span>;
+  if (ok) return <span className="small" role="status">Saved · <Link prefetch={false} href="/saved-searches">manage</Link></span>;
   return (
     <span className="stack-sm" style={{ alignItems: 'flex-end', gap: 4 }}>
       <button type="button" className="btn btn-ghost btn-sm" disabled={busy} title="Runs daily; new matches become watches"
