@@ -63,7 +63,7 @@ export type RouteHandler<A extends AuthLevel = AuthLevel> = (req: Request, ctx: 
 // ───────────── platform ─────────────
 
 /** Names in `app_secrets` (C1-C6). `ai_key`'s AAD is `ai_key|<provider>` (v0.4). */
-export type SecretName = 'bestbuy_api_key' | 'ebay_client_id' | 'ebay_client_secret' | 'ai_key' | 'vapid_private_key';
+export type SecretName = 'ai_key' | 'vapid_private_key';
 
 /**
  * One audit_log row to write (H11). The action namespace excludes grabs and reveals by type (A8).
@@ -209,6 +209,8 @@ export type ProductPage = {
   imageId: string | null;
   listings: { id: string; retailer: string; url: string; status: 'ok' | 'blocked' | 'gone' | 'error'; hadAffiliateTag: boolean; currentCents: number | null; inStock: boolean | null; lastCheckedAt: string | null }[];
   deal: DealStats;
+  /** v0.8: plain outbound link to camelcamelcamel for Amazon listings with an ASIN; never fetched. */
+  externalHistory: { label: 'camelcamelcamel'; url: string } | null;
 };
 
 /** GET /api/products/:id/history?days=. */
@@ -230,7 +232,10 @@ export type MyListingRow = {
 // ───────────── wishlist ─────────────
 
 /** GET /api/watches row. Explicit watches only; implicit grabber watches are never shown (price alerts). */
-export type Watch = { productId: string; title: string; imageId: string | null; targetPriceCents: number | null; armed: boolean; createdAt: string };
+export type Watch = { productId: string; title: string; imageId: string | null; targetPriceCents: number | null; armed: boolean; createdAt: string; sourceSearchId: string | null };
+
+/** v0.8 saved search (catalog). `aiDiscovery` sends `q` to the admin-connected AI provider. */
+export type SavedSearch = { id: string; q: string; maxCents: number | null; aiDiscovery: boolean; lastRunAt: string | null; nextRunAt: string; createdAt: string; matchCount: number };
 
 export type ItemMode = 'solo' | 'group';
 export type ItemStatus = 'active' | 'past' | 'removed';
@@ -336,6 +341,8 @@ export type NotificationPayloads = {
   member_joined: { groupId: string; groupName: string; member: UserRef };
   /** To admins. */
   approval_needed: { userId: string; email: string; displayName: string };
+  /** v0.8: a saved search found a new match and started watching it. */
+  search_match: { searchId: string; q: string; productId: string; title: string };
 };
 
 export type NotificationKind = keyof NotificationPayloads;
@@ -406,6 +413,12 @@ export type LeaveAllGroups = (userId: string, db: DbClient) => Promise<void>;
 export type RemoveAllItemsForUser = (userId: string, db: DbClient) => Promise<void>;
 /** C2 fail-closed boot check (platform, `@/lib/crypto/secrets`); throws when APP_KEY / APP_KEY_OLD are missing or malformed. */
 export type AssertAppKey = () => void;
+/** v0.8 AI web lookup (platform, `@/lib/ai/discover`): ≤10 validated product-page URLs, or null when AI is off/invalid. */
+export type DiscoverProducts = (q: string, userId: string) => Promise<{ urls: string[] } | null>;
+/** v0.8 (wishlist, `@/lib/wishlist/watches`): create or update a watch; saved searches pass their id. */
+export type UpsertWatch = (userId: string, productId: string, targetCents: number | null, sourceSearchId?: string | null, db?: DbClient) => Promise<void>;
+/** v0.8 (wishlist, `@/lib/notify/notify`): insert a notification (and queue push) for one user. */
+export type Notify = <K extends NotificationKind>(userId: string, kind: K, payload: NotificationPayloads[K], db?: DbClient) => Promise<void>;
 
 // A1 by type: adding any grab-derived key to OwnerItem breaks the build.
 type GrabKey = 'claim' | 'contributors' | 'funded' | 'myGrab' | 'grabbed' | 'grabs' | 'grabCount' | 'viewer';

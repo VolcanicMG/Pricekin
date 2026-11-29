@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { pool, query } from '@/lib/db';
+import type { SecretName } from '@/lib/types';
 import {
   __resetKeyringForTests, assertAppKey, deleteSecret, getSecret, hmac, hmacAll, open, rekey, seal, secretStatus, setSecret,
 } from './secrets';
@@ -171,8 +172,9 @@ describe('write-only secrets (C4-C6)', () => {
   it('rejects empty, oversized and unknown secrets', async () => {
     await expect(setSecret('ai_key', '', null)).rejects.toMatchObject({ code: 'bad_request' });
     await expect(setSecret('ai_key', 'x'.repeat(8193), null)).rejects.toMatchObject({ code: 'bad_request' });
-    for (const dropped of ['bestbuy_api_key', 'ebay_client_id', 'ebay_client_secret'] as const) {
-      await expect(setSecret(dropped, 'x', null)).rejects.toMatchObject({ code: 'bad_request' });
+    // Untrusted names can still arrive from a route; the dropped v0.8 names must be refused.
+    for (const dropped of ['bestbuy_api_key', 'ebay_client_id', 'ebay_client_secret']) {
+      await expect(setSecret(dropped as unknown as SecretName, 'x', null)).rejects.toMatchObject({ code: 'bad_request' });
     }
     await expect(setSecret('nope' as never, 'x', null)).rejects.toThrow();
   });
@@ -187,7 +189,7 @@ describe('write-only secrets (C4-C6)', () => {
     for (const s of status) expect(Object.keys(s).sort()).toEqual(['configured', 'name', 'source', 'updatedAt']);
     expect(status.find((s) => s.name === 'vapid_private_key')).toMatchObject({ configured: true, source: 'db' });
     expect(status.find((s) => s.name === 'ai_key')).toEqual({ name: 'ai_key', configured: true, source: 'env', updatedAt: null });
-    expect(await getSecret('ebay_client_id')).toBeNull(); // no env fallback any more
+    expect(await getSecret('ebay_client_id' as unknown as SecretName)).toBeNull(); // no env fallback any more
     delete process.env.EBAY_CLIENT_ID;
     expect(JSON.stringify(status)).not.toMatch(/value/);
   });
