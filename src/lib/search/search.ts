@@ -21,10 +21,18 @@ const likeEsc = (s: string): string => s.replace(/[\\%_]/g, '\\$&');
  * `word_similarity` (typos/partials), AND category and price filters on the current best price.
  * Ranking: text relevance (quarter-point buckets), then deal verdict (R1: no paid ranking). All values are SQL params (S3).
  */
-export const search: Search = async ({ q, ai, limit }, userId) => {
+export const search: Search = (q, userId) => searchWith(q, userId, {});
+
+/** Internal `search` with extra caps (saved searches pass their `maxCents`; the lower of it and the parsed cap wins). */
+export async function searchWith(
+  { q, ai, limit }: Parameters<Search>[0],
+  userId: string,
+  opts: { maxCents?: number | null },
+): Promise<Awaited<ReturnType<Search>>> {
   const lim = Math.min(Math.max(Math.trunc(limit ?? 20), 1), 50);
   const aiParsed = ai ? await rewriteQuery(q, userId) : null;
-  const parsed: ParsedQuery = aiParsed ?? parseQuery(q);
+  const parsed: ParsedQuery = { ...(aiParsed ?? parseQuery(q)) };
+  if (opts.maxCents != null) parsed.maxCents = Math.min(parsed.maxCents ?? opts.maxCents, opts.maxCents);
   const usedAi = aiParsed !== null;
 
   const text = parsed.terms.join(' ');
@@ -92,4 +100,4 @@ export const search: Search = async ({ q, ai, limit }, userId) => {
       matchReason: reasonOf(r),
     })),
   };
-};
+}
