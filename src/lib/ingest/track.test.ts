@@ -4,7 +4,7 @@ import { pool, query } from '@/lib/db';
 import { POST as track } from '@/app/api/track/route';
 import { GET as mine } from '@/app/api/listings/route';
 import { DELETE as untrack } from '@/app/api/listings/[id]/track/route';
-import { MAX_LISTINGS_GLOBAL, MAX_TRACKED_PER_USER } from './caps';
+import { MAX_LISTINGS_GLOBAL, MAX_NEW_LISTINGS_PER_USER_DAY, MAX_TRACKED_PER_USER } from './caps';
 import { ingestDeps } from './deps';
 
 afterAll(() => pool.end());
@@ -134,15 +134,67 @@ describe('POST /api/track', () => {
     await query("delete from listings where retailer = 'bulk.test'");
   });
 
-  it('enforces the global listing cap (503)', async () => {
-    const u = await signedIn();
+  /** Fills the table with `k` bulk listings, optionally tracked by `by`. */
+  async function bulk(k: number, tag: string, by?: string) {
     const [p] = await query<{ id: string }>("insert into products (title) values ('bulk') returning id");
     await query(
-      `insert into listings (product_id, retailer, url) select $1, 'cap.test', 'https://cap.test/' || g from generate_series(1, greatest(0, $2::int - (select count(*)::int from listings))) g`,
-      [p!.id, MAX_LISTINGS_GLOBAL],
+      `with l as (insert into listings (product_id, retailer, url) select $1, $2, 'https://' || $2 || '/' || g from generate_series(1, $3::int) g returning id)
+       insert into listing_trackers (listing_id, user_id) select id, $4 from l where $4::uuid is not null`,
+      [p!.id, tag, k, by ?? null],
     );
+  }
+  const clearBulk = (tag: string) => query('delete from listings where retailer = $1', [tag]);
+  const globalTracked = async () => Number((await query<{ n: string }>('select count(*) n from listings l where exists (select 1 from listing_trackers t where t.listing_id = l.id)'))[0]!.n);
+
+  it('enforces the global cap on TRACKED listings (503)', async () => {
+    const u = await signedIn();
+    const filler = await signedIn();
+    await bulk(Math.max(0, MAX_LISTINGS_GLOBAL - (await globalTracked())), 'cap.test', filler.id);
     expect((await post(u.cookie, { url: U() })).status).toBe(503);
-    await query("delete from listings where retailer = 'cap.test'");
+    await clearBulk('cap.test');
+  });
+
+  it('R-2a: untracked listings do not count toward the global cap', async () => {
+    const u = await signedIn();
+    await bulk(MAX_LISTINGS_GLOBAL + 10, 'orphan.test');
+    expect((await post(u.cookie, { url: U() })).status).toBe(200);
+    await clearBulk('orphan.test');
+  });
+
+  it('R-2b: a per-user daily cap on created listings stops track/untrack churn', async () => {
+    const u = await signedIn();
+    const [p] = await query<{ id: string }>("insert into products (title) values ('bulk') returning id");
+    await query("insert into listings (product_id, retailer, url, created_by) select $1, 'churn.test', 'https://churn.test/' || g, $2 from generate_series(1, $3::int) g", [p!.id, u.id, MAX_NEW_LISTINGS_PER_USER_DAY]);
+    expect((await post(u.cookie, { url: U() })).status).toBe(409);
+    // tracking an already-existing listing is not "creating"
+    const other = await signedIn();
+    const url = U();
+    await post(other.cookie, { url });
+    expect((await post(u.cookie, { url })).status).toBe(200);
+    await clearBulk('churn.test');
+  });
+
+  it('R-2c: concurrent tracks cannot overshoot the global cap', async () => {
+    const filler = await signedIn();
+    const us = await Promise.all([signedIn(), signedIn(), signedIn()]);
+    await bulk(MAX_LISTINGS_GLOBAL - 1 - (await globalTracked()), 'race.test', filler.id);
+    const rs = await Promise.all(us.map((u) => post(u.cookie, { url: U() })));
+    expect(rs.map((r) => r.status).sort()).toEqual([200, 503, 503]);
+    await clearBulk('race.test');
+  });
+
+  it('R-6: two users tracking the same new URL concurrently both succeed on one listing', async () => {
+    const a = await signedIn();
+    const b = await signedIn();
+    const url = U();
+    const [ra, rb] = await Promise.all([post(a.cookie, { url }), post(b.cookie, { url })]);
+    expect([ra.status, rb.status]).toEqual([200, 200]);
+    const ia = await ra.json();
+    const ib = await rb.json();
+    expect(ia.listingId).toBe(ib.listingId);
+    expect(await query("select 1 from listings where url = $1", [url])).toHaveLength(1);
+    expect(await query('select 1 from listing_trackers where listing_id = $1', [ia.listingId])).toHaveLength(2);
+    expect(await query('select 1 from products where id = $1', [ia.productId])).toHaveLength(1);
   });
 });
 

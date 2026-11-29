@@ -65,9 +65,15 @@ describe('retailerOf', () => {
   it.each([
     ['https://www.bestbuy.com/x', 'bestbuy.com'],
     ['https://WWW.EBAY.com/itm/1', 'ebay.com'],
-    ['https://shop.example.com/p', 'example.com'],
+    ['https://shop.example.com/p', 'shop.example.com'],
     ['https://www.amazon.co.uk/dp/1', 'amazon.co.uk'],
     ['https://foo.myshopify.com/products/a', 'foo.myshopify.com'],
     ['http://127.0.0.1/x', '127.0.0.1'],
   ])('%s', (u, r) => expect(retailerOf(u)).toBe(r));
+
+  it('R-1: stores on a shared platform are distinct retailers', () => {
+    expect(retailerOf('https://evil.square.site/p/1')).not.toBe(retailerOf('https://victim.square.site/p/1'));
+    expect(retailerOf('https://a.co.kr/p')).not.toBe(retailerOf('https://b.co.kr/p'));
+    expect(retailerOf('https://smile.amazon.com/dp/1')).not.toBe(retailerOf('https://www.amazon.com/dp/1'));
+  });
 });

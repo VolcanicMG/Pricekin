@@ -97,22 +97,12 @@ export function cleanUrl(raw: string): { url: string; stripped: boolean } {
   return { url: u.href, stripped };
 }
 
-// Second-level suffixes where the registrable domain has three labels.
-const MULTI_SUFFIX = new Set([
-  'co.uk', 'org.uk', 'me.uk', 'com.au', 'net.au', 'co.nz', 'co.jp', 'com.br', 'com.mx', 'com.sg', 'com.tr',
-  'co.in', 'co.za', 'com.hk', 'com.tw', 'com.cn', 'com.ar', 'myshopify.com',
-]);
-
 /**
- * The store's lowercase registrable domain (`www.` and subdomains dropped), per the v0.3 enum.
+ * The store key: the lowercase hostname without a leading `www.`. Deliberately not a registrable
+ * domain: stores on shared platforms (e.g. `x.square.site`, `x.myshopify.com`) must stay distinct.
  * @param url An http(s) URL.
- * @returns e.g. `bestbuy.com`, `amazon.co.uk`; IP hosts are returned as-is.
+ * @returns e.g. `bestbuy.com`, `shop.example.com`, `amazon.co.uk`.
  */
 export function retailerOf(url: string): string {
-  const host = new URL(url).hostname.toLowerCase().replace(/\.$/, '');
-  if (/^[\d.]+$/.test(host) || host.includes(':')) return host;
-  const labels = host.split('.');
-  if (labels.length <= 2) return host;
-  const take = MULTI_SUFFIX.has(labels.slice(-2).join('.')) ? 3 : 2;
-  return labels.slice(-take).join('.');
+  return new URL(url).hostname.toLowerCase().replace(/\.$/, '').replace(/^www\./, '');
 }

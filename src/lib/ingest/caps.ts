@@ -2,7 +2,9 @@
 
 /** Per-user tracked-listing cap. */
 export const MAX_TRACKED_PER_USER = 200;
-/** Global listing cap. */
+/** New listings one user may create per day (untracking can't be used to churn the table). */
+export const MAX_NEW_LISTINGS_PER_USER_DAY = 50;
+/** Global cap on listings that have at least one tracker. */
 export const MAX_LISTINGS_GLOBAL = 5000;
 
 /** Healthy listing recheck interval (jittered ±20 %). */
