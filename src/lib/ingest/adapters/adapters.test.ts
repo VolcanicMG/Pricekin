@@ -56,21 +56,72 @@ describe('jsonld', () => {
 });
 
 describe('shopify', () => {
-  const json = 'https://store.example.com/products/cold-brew-kit.json';
-  it('reads the first variant, or ?variant=', async () => {
-    const { f } = net({ [json]: { body: fx('shopify-product.json') } });
+  const js = 'https://store.example.com/products/cold-brew-kit.js';
+  it('L-12: reads the .js endpoint (integer cents, per-variant availability), first variant or ?variant=', async () => {
+    const { f, calls } = net({ [js]: { body: fx('shopify-product-js.json') } });
     const u = new URL('https://store.example.com/products/cold-brew-kit');
     expect((await pickAdapter(u)).name).toBe('shopify');
     const a = await extract(u, f, sig());
-    expect(a).toMatchObject({ title: 'Cold Brew Kit', brand: 'Bean Co', gtin: '0123456789012', priceCents: 2400, listPriceCents: 3000, inStock: true, externalId: '7654321:111' });
+    expect(a).toMatchObject({ title: 'Cold Brew Kit', brand: 'Bean Co', category: 'Coffee', gtin: '0123456789012', priceCents: 2400, listPriceCents: 3000, inStock: true, externalId: '7654321:111', imageUrl: 'https://cdn.shopify.com/s/files/cold-brew.jpg' });
     const b = await extract(new URL(u.href + '?variant=222'), f, sig());
     expect(b).toMatchObject({ priceCents: 3950, listPriceCents: null, inStock: false, gtin: null, externalId: '7654321:222' });
+    expect(calls.some((c) => c.url.endsWith('.json'))).toBe(false);
   });
 
-  it('falls back to JSON-LD when the .json is not a Shopify product', async () => {
+  it('falls back to JSON-LD when the .js is not a Shopify product', async () => {
     const u = new URL('https://shop.example.com/products/trail-runner-2');
     const { f } = net({ [u.href]: { body: fx('product-jsonld.html') } });
     expect((await extract(u, f, sig())).title).toBe('Acme Trail Runner 2');
+  });
+});
+
+describe('jsonld product selection', () => {
+  const at = async (file: string, url: string) => {
+    const u = new URL(url);
+    return extract(u, net({ [u.href]: { body: fx(file) } }).f, sig());
+  };
+
+  it('L-1: walks Products in document order and prefers the one matching the page URL', async () => {
+    expect((await at('multi-product.html', 'https://shop.example.com/p/speaker')).title).toBe('Main Speaker');
+    expect((await at('multi-product.html', 'https://shop.example.com/p/cable')).title).toBe('Related Cable');
+    // no URL match: the FIRST product with an offer, not the last
+    expect((await at('multi-product.html', 'https://shop.example.com/p/unknown')).title).toBe('Related Cable');
+  });
+
+  it('L-3: takes the cheapest IN-STOCK offer, not the cheapest overall', async () => {
+    const r = await at('multi-product.html', 'https://shop.example.com/p/speaker');
+    expect(r).toMatchObject({ priceCents: 7900, inStock: true });
+  });
+
+  it('L-3: falls back to the cheapest overall only when nothing is in stock', async () => {
+    const html = `<script type="application/ld+json">{"@type":"Product","name":"X","offers":[{"price":"30","availability":"https://schema.org/OutOfStock"},{"price":"20","availability":"https://schema.org/SoldOut"}]}</script>`;
+    const u = new URL('https://shop.example.com/p/x');
+    expect(await extract(u, net({ [u.href]: { body: html } }).f, sig())).toMatchObject({ priceCents: 2000, inStock: false });
+  });
+
+  it('L-10: availability is case-insensitive, scheme-agnostic, bare or an @id object', async () => {
+    const stock = async (a: string) => {
+      const html = `<script type="application/ld+json">{"@type":"Product","name":"X","offers":{"price":"10","availability":${a}}}</script>`;
+      const u = new URL('https://shop.example.com/p/x');
+      return (await extract(u, net({ [u.href]: { body: html } }).f, sig())).inStock;
+    };
+    expect(await stock('"https://schema.org/InStock"')).toBe(true);
+    expect(await stock('"http://schema.org/instock"')).toBe(true);
+    expect(await stock('"InStock"')).toBe(true);
+    expect(await stock('{"@id":"https://schema.org/InStock"}')).toBe(true);
+    expect(await stock('{"@id":"https://schema.org/OutOfStock"}')).toBe(false);
+    expect(await stock('"https://schema.org/OutOfStock"')).toBe(false);
+    expect(await stock('{"foo":"bar"}')).toBe(false);
+  });
+
+  it('L-11: descends into ProductGroup.hasVariant; prefers the variant named by the URL, else cheapest in stock', async () => {
+    const byUrl = await at('product-group.html', 'https://shop.example.com/p/jacket?variant=3');
+    expect(byUrl).toMatchObject({ title: 'Trail Jacket L', priceCents: 13000, externalId: 'TJ-L', brand: 'Acme' });
+    const bySku = await at('product-group.html', 'https://shop.example.com/p/jacket?variant=TJ-S');
+    expect(bySku.externalId).toBe('TJ-S');
+    // no variant named: cheapest IN-STOCK (M is cheaper but out of stock)
+    const dflt = await at('product-group.html', 'https://shop.example.com/p/jacket');
+    expect(dflt).toMatchObject({ externalId: 'TJ-S', priceCents: 12000, inStock: true });
   });
 });
 
@@ -94,8 +145,8 @@ describe('R-4: foreign-currency prices are never stored as instance cents', () =
   });
   it('R-4: shopify rejects an exposed foreign currency', async () => {
     const u = new URL('https://store.example.com/products/cold-brew-kit');
-    const body = JSON.stringify({ product: { id: 1, title: 'x', variants: [{ id: 2, price: '24.00', currency: 'EUR' }] } });
-    const f = net({ 'https://store.example.com/products/cold-brew-kit.json': { body }, [u.href]: { body: '<html></html>' } }).f;
+    const body = JSON.stringify({ id: 1, title: 'x', variants: [{ id: 2, price: 2400, currency: 'EUR' }] });
+    const f = net({ 'https://store.example.com/products/cold-brew-kit.js': { body }, [u.href]: { body: '<html></html>' } }).f;
     await expect(extract(u, f, sig(), 'USD')).rejects.toThrow();
   });
 });

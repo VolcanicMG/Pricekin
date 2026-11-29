@@ -151,7 +151,7 @@ export function createPoliteFetch(
     if (res.ok) return res;
     void res.body?.cancel().catch(() => {});
     const where = `${u.host}${u.pathname}`;
-    if (res.status === 403 || res.status === 429) throw new BlockedError(`${res.status} from ${where}`);
+    if (res.status === 401 || res.status === 403 || res.status === 429) throw new BlockedError(`${res.status} from ${where}`);
     if (res.status === 404 || res.status === 410) throw new GoneError(`${res.status} from ${where}`);
     throw new Error(`HTTP ${res.status} from ${where}`);
   };

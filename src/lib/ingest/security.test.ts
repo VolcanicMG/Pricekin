@@ -74,6 +74,18 @@ describe('C2-1b: robots decision has a shared step budget', () => {
   });
 });
 
+describe('L-15: robots 401', () => {
+  it('L-15: a 401 robots.txt blocks the origin like a 403', async () => {
+    const calls: string[] = [];
+    const f = createPoliteFetch(async (url) => {
+      calls.push(url);
+      return new Response('', { status: url.endsWith('robots.txt') ? 401 : 200 });
+    }, { hostIntervalMs: 0 });
+    await expect(f('https://auth.test/p')).rejects.toBeInstanceOf(BlockedError);
+    expect(calls).toEqual(['https://auth.test/robots.txt']);
+  });
+});
+
 describe('C2-6: robots hygiene', () => {
   it('C2-6: UA group needs an exact token match, not a substring', () => {
     const r = parseRobots('User-agent: r\nDisallow: /\n\nUser-agent: *\nDisallow: /cart');

@@ -36,7 +36,7 @@ export function ldJsonBlocks(html: string): string[] {
   return out;
 }
 
-/** Flattens ld+json blocks (arrays, @graph) into candidate nodes. */
+/** Flattens ld+json blocks (arrays, @graph) into candidate nodes, in document order. */
 function nodes(html: string): J[] {
   const out: J[] = [];
   for (const block of ldJsonBlocks(html)) {
@@ -49,7 +49,7 @@ function nodes(html: string): J[] {
     const stack = [data];
     while (stack.length) {
       const n = stack.pop();
-      if (Array.isArray(n)) stack.push(...n);
+      if (Array.isArray(n)) for (let i = n.length - 1; i >= 0; i--) stack.push(n[i]);
       else if (isObj(n)) {
         out.push(n);
         if (n['@graph']) stack.push(n['@graph']);
@@ -59,13 +59,21 @@ function nodes(html: string): J[] {
   return out;
 }
 
-const IN_STOCK = /(InStock|LimitedAvailability|OnlineOnly|InStoreOnly)$/;
+const IN_STOCK = /(^|[/#])(instock|limitedavailability|onlineonly|instoreonly)$/i;
+type Offer = { price: number; list: number | null; inStock: boolean };
 
-/** Picks the lowest-priced offer of a Product node. */
-function bestOffer(p: J, currency: string): { price: number; list: number | null; inStock: boolean } | null {
+/** `availability` may be a string or `{ "@id": … }`; match case-insensitively. Missing = in stock. */
+function availableOf(a: unknown): boolean {
+  if (a === undefined || a === null) return true;
+  const v = typeof a === 'string' ? a : isObj(a) ? a['@id'] : null;
+  return typeof v === 'string' && IN_STOCK.test(v.trim());
+}
+
+/** The cheapest in-stock offer of a node in the instance currency, else the cheapest overall. */
+function bestOffer(p: J, currency: string): Offer | null {
   const offers: J[] = [];
   for (const o of arr(p.offers)) if (isObj(o)) offers.push(o, ...arr(o.offers).filter(isObj));
-  let best: { price: number; list: number | null; inStock: boolean } | null = null;
+  const found: Offer[] = [];
   for (const o of offers) {
     const spec = arr(o.priceSpecification).filter(isObj);
     // missing currency is accepted (most pages omit it); a different one is not a price we can store
@@ -74,11 +82,61 @@ function bestOffer(p: J, currency: string): { price: number; list: number | null
     const price = toCents(o.price ?? o.lowPrice ?? spec.find((s) => !/list|strike/i.test(String(s.priceType ?? '')))?.price);
     if (price === null) continue;
     const listSpec = toCents(spec.find((s) => /list|strike/i.test(String(s.priceType ?? '')))?.price);
-    const list = listSpec !== null && listSpec > price ? listSpec : null;
-    const inStock = o.availability === undefined ? true : IN_STOCK.test(String(o.availability));
-    if (!best || price < best.price) best = { price, list, inStock };
+    found.push({ price, list: listSpec !== null && listSpec > price ? listSpec : null, inStock: availableOf(o.availability) });
   }
-  return best;
+  const cheapest = (l: Offer[]) => l.reduce<Offer | null>((m, o) => (!m || o.price < m.price ? o : m), null);
+  return cheapest(found.filter((o) => o.inStock)) ?? cheapest(found);
+}
+
+/** Normalizes a URL for page matching (no hash, no trailing slash); null if unparseable. */
+function norm(v: unknown, base: URL): string | null {
+  if (typeof v !== 'string') return null;
+  try {
+    const x = new URL(v, base);
+    x.hash = '';
+    return x.href.replace(/\/$/, '');
+  } catch {
+    return null;
+  }
+}
+
+/** A ProductGroup's variants (inheriting the group's fields), or the node itself. */
+function leaves(p: J): J[] {
+  const vs = arr(p.hasVariant).filter(isObj);
+  if (!vs.length) return [p];
+  const { hasVariant: _drop, offers: _o, ...group } = p;
+  void _drop;
+  void _o;
+  return vs.slice(0, 200).map((v) => ({ ...group, ...v }));
+}
+
+/**
+ * Picks the product and offer this page is about: the Product whose url/@id is the page URL, else
+ * the first (document order) with a usable offer; within a variant group prefer the variant named
+ * by `?variant=`/url/sku, else the cheapest in-stock one.
+ */
+function choose(all: J[], u: URL, currency: string): { node: J; offer: Offer } | null {
+  const page = norm(u.href, u);
+  const want = u.searchParams.get('variant');
+  const products = all.filter((n) => typeOf(n).some((t) => t === 'Product' || t === 'ProductGroup'));
+  const pick = (p: J): { node: J; offer: Offer } | null => {
+    const cands = leaves(p).map((node) => ({ node, offer: bestOffer(node, currency) })).filter((c): c is { node: J; offer: Offer } => c.offer !== null);
+    const named = cands.find((c) => {
+      const url = norm(c.node.url, u) ?? norm(c.node['@id'], u);
+      return (want && (String(c.node.sku) === want || String(c.node.productID) === want || norm(c.node.url, u)?.endsWith(`variant=${want}`))) || (url !== null && url === page);
+    });
+    if (named) return named;
+    const stocked = cands.filter((c) => c.offer.inStock);
+    return (stocked.length ? stocked : cands).reduce<{ node: J; offer: Offer } | null>((m, c) => (!m || c.offer.price < m.offer.price ? c : m), null);
+  };
+  const matching = products.find((p) => [p.url, p['@id']].some((x) => norm(x, u) === page));
+  const m = matching ? pick(matching) : null;
+  if (m) return m;
+  for (const p of products) {
+    const r = pick(p);
+    if (r) return r;
+  }
+  return null;
 }
 
 /** schema.org Product/Offer JSON-LD from any page. */
@@ -88,11 +146,13 @@ export const jsonld: Adapter = {
   matches: () => true,
   async extract(u, f, signal, currency) {
     const html = await readText(await f(u.href, { signal }));
-    const p = nodes(html).find((n) => typeOf(n).includes('Product'));
-    if (!p) throw new Error('no schema.org Product found');
-    const offer = bestOffer(p, currency);
-    const title = cleanText(p.name, 300);
-    if (!offer || !title) throw new Error('Product has no usable name/price');
+    const all = nodes(html);
+    if (!all.some((n) => typeOf(n).some((t) => t === 'Product' || t === 'ProductGroup'))) throw new Error('no schema.org Product found');
+    const chosen = choose(all, u, currency);
+    const p = chosen?.node;
+    const title = cleanText(p?.name, 300);
+    if (!chosen || !p || !title) throw new Error('Product has no usable name/price');
+    const offer = chosen.offer;
     const brand = isObj(p.brand) ? p.brand.name : p.brand;
     const category = Array.isArray(p.category) ? p.category[0] : p.category;
     const img = Array.isArray(p.image) ? p.image[0] : p.image;
@@ -100,7 +160,7 @@ export const jsonld: Adapter = {
       title,
       brand: cleanText(brand, 120),
       category: cleanText(isObj(category) ? category.name : category, 120),
-      gtin: pickGtin(p.gtin13, p.gtin12, p.gtin14, p.gtin8, p.gtin, p.gtin),
+      gtin: pickGtin(p.gtin13, p.gtin12, p.gtin14, p.gtin8, p.gtin),
       model: cleanText(p.model && isObj(p.model) ? p.model.name : (p.model ?? p.mpn), 120),
       externalId: cleanText(p.sku ?? p.productID, 120),
       priceCents: offer.price,

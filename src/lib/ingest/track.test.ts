@@ -183,6 +183,15 @@ describe('POST /api/track', () => {
     await clearBulk('race.test');
   });
 
+  it('L-4: parallel tracks at the per-user edge admit exactly one', async () => {
+    const u = await signedIn();
+    await bulk(MAX_TRACKED_PER_USER - 1, 'useredge.test', u.id);
+    const rs = await Promise.all([post(u.cookie, { url: U() }), post(u.cookie, { url: U() }), post(u.cookie, { url: U() })]);
+    expect(rs.map((r) => r.status).sort()).toEqual([200, 409, 409]);
+    expect((await query<{ n: string }>('select count(*) n from listing_trackers where user_id = $1', [u.id]))[0]!.n).toBe(String(MAX_TRACKED_PER_USER));
+    await clearBulk('useredge.test');
+  });
+
   it('R-6: two users tracking the same new URL concurrently both succeed on one listing', async () => {
     const a = await signedIn();
     const b = await signedIn();
