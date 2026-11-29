@@ -14,7 +14,7 @@ How Pricekin decides whether a price is good. Code: `src/lib/deals/score.ts` (pu
 
 - **Viewer visibility (A7).** A listing counts for viewer V only if `created_by = V`, or V tracks it, or it is ≥ 30 days old. A shopper's fresh listing therefore never changes what anyone else sees about a product for 30 days.
 - **Merged products.** A placeholder product merged into another (`products.merged_into`) shows the target's stats.
-- **Same product.** A trusted GTIN (from an API adapter or an admin-allowlisted retailer) or the same `(retailer, external_id)`. A page-scraped GTIN never merges products across retailers (v0.6 GTIN trust), so `otherRetailers` can't be spoofed by a page claiming a GTIN.
+- **Same product.** A trusted GTIN (from an admin-allowlisted retailer) or the same `(retailer, external_id)`. A page-scraped GTIN never merges products across retailers (v0.6 GTIN trust), so `otherRetailers` can't be spoofed by a page claiming a GTIN.
 
 ## Windows
 
@@ -70,12 +70,13 @@ How Pricekin decides whether a price is good. Code: `src/lib/deals/score.ts` (pu
 - It is out of stock right now, so this price may not be available.
 - The list price of $X is N% above what it usually sells for (median $Y over N days), so the discount looks inflated.
 - Usually cheapest in <Month> (about N% below the yearly average).
-- <retailer> price shown live; its history isn't stored (retailer terms).
 - Not enough information to call this a good or bad price yet.
 
-## Best Buy and eBay: live price only (licence check, 2026-11-28)
+## Retailer APIs (dropped)
 
-Both APIs forbid the long-term storage our history model needs, so their listings are **live price only** (v0.6, Ethan's decision).
+The 2026-11-28 licence check found that both the Best Buy and eBay APIs forbid storing price history: Best Buy caps caching at 72 h, and eBay requires deletion once the data is no longer needed and forbids modelling prices. v1 therefore has **no retailer API integration**. It watches retailer pages only, via JSON-LD/Shopify, where robots.txt allows. Amazon and Walmart pages usually block automated checks. For Amazon, the product page links out to camelcamelcamel's price history (a plain link: Pricekin never fetches it, since camelcamelcamel has no API and its terms forbid automated collection).
+
+Record of the terms checked:
 
 | | Best Buy (developer.bestbuy.com/legal, updated 2021-02-23) | eBay (API License Agreement, dated 2025-09-03) |
 |---|---|---|
@@ -84,14 +85,4 @@ Both APIs forbid the long-term storage our history model needs, so their listing
 | Pricing use | No use "for the purposes of analyzing … Best Buy pricing" on behalf of third parties | §9 item 5: may not "use eBay Content … to suggest or model prices"; §8.1(a)(4): derivations need prior written permission |
 | Display | "clearly and conspicuously attribute"; the Best Buy logo wherever the API has a presence; no Best Buy name in the app name | Visually isolate eBay content; no Partner Network/affiliate links (R1) |
 
-What Pricekin does:
-- **Retention.** The worker's retention sweep purges `price_points` for `bestbuy.com` after 72 h and for `ebay.com` after 6 h. Ended eBay listings go `gone` and lose their points. Both are rechecked inside their window.
-- **No history from them.** They are excluded from windows, percentile, fakeSale, seasonal, `historyDays` and the verdict, and appear only as the live `current` / `otherRetailers` price with "checked Xh ago" (labelled with its age past 6 h) and attribution.
-- **Product identity.** Comes from the page's JSON-LD where robots.txt allows; the API supplies only the price.
-- **Off by default.** Both adapters are disabled until an admin sets their keys.
-- **eBay account deletion.** Opt out of eBay's Marketplace Account Deletion notifications in the developer portal: Pricekin stores no eBay user data.
-- **Scraping is not an alternative.** Scraping either site's pages instead runs into their site terms plus bot protection, which Pricekin never evades.
-- **Long-term history needs permission.** Storing their history long-term would need written permission from Best Buy Legal / eBay.
-
-This is a reading of the published terms, not legal advice. Re-check the live pages before relying on it.
-
+This is a reading of the published terms, not legal advice.
