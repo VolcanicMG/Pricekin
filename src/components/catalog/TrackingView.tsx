@@ -87,7 +87,7 @@ export function TrackingView() {
                   </div>
                   <div className="row-between small">
                     <span className="row" style={{ gap: 8, minWidth: 0 }}>
-                      <ExtLink url={l.url} className="trunc muted"><span title={l.retailer}>{l.retailer}</span></ExtLink>
+                      <ExtLink url={l.url} className="trunc muted" title={l.retailer}>{l.retailer}</ExtLink>
                       <ListingStatus status={l.status} />
                       {l.lastCheckedAt ? <span className="dim mono">checked {when(l.lastCheckedAt, true)}</span> : <Status label="Checking…" tone="accent" live />}
                     </span>

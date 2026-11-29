@@ -9,18 +9,21 @@ import { Empty, Panel } from '../ui';
 const metaText = (m: Record<string, unknown>) =>
   Object.entries(m).map(([k, v]) => `${k}=${typeof v === 'string' ? v : JSON.stringify(v)}`).join(' ');
 
-/** Audit log, newest first; "Load older" pages with ?before=<id>. */
+type AuditPage = { rows: AuditRow[]; nextCursor: string | null };
+
+/** Audit log, newest first; "Load older" pages with ?before=<nextCursor>. */
 export function Audit() {
-  const first = useApi<AuditRow[]>('/api/admin/audit');
+  const first = useApi<AuditPage>('/api/admin/audit');
   const [older, setOlder] = useState<AuditRow[]>([]);
-  const [done, setDone] = useState(false);
+  const [cursor, setCursor] = useState<string | null | undefined>(undefined);
   const { run, busy, error } = useAction();
-  const rows = [...(first.data ?? []), ...older];
+  const rows = [...(first.data?.rows ?? []), ...older];
+  const next = cursor === undefined ? first.data?.nextCursor ?? null : cursor;
 
   return (
     <Panel title="Audit log">
-      <Note error={first.error ?? error} />
-      {first.data?.length === 0 && <Empty>No events yet.</Empty>}
+      <Note error={first.error ?? error} retry={first.reload} />
+      {first.data?.rows.length === 0 && <Empty>No events yet.</Empty>}
       {rows.length > 0 && (
         <div className="table-wrap" tabIndex={0} role="region" aria-label="Scrollable table">
           <table className="pk-audit">
@@ -42,16 +45,16 @@ export function Audit() {
           </table>
         </div>
       )}
-      {rows.length > 0 && !done && (
+      {next && (
         <button
           type="button"
           className="btn btn-sm"
           style={{ marginTop: 12 }}
           disabled={busy}
           onClick={() => run(async () => {
-            const page = await api<AuditRow[]>(`/api/admin/audit?before=${encodeURIComponent(rows[rows.length - 1]!.id)}`);
-            if (page.length === 0) setDone(true);
-            setOlder((o) => [...o, ...page]);
+            const page = await api<AuditPage>(`/api/admin/audit?before=${encodeURIComponent(next)}`);
+            setOlder((o) => [...o, ...page.rows]);
+            setCursor(page.nextCursor);
           })}
         >
           Load older

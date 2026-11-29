@@ -4,9 +4,6 @@ import { api, useApi, when } from '../api';
 import { ConfirmButton, Field, Note, useAction } from '../forms';
 import { Panel, Status } from '../ui';
 
-const LABELS: Partial<Record<SecretName, string>> = {
-  vapid_private_key: 'Web push (VAPID) private key',
-};
 
 /** "Configured · db · updated …" / "Set via environment" / "Not set". Values are never readable (C4). */
 export function secretStatusText(s: SecretStatus | undefined): string {
@@ -53,22 +50,33 @@ export function SecretRow({ name, label, status, onChanged }: { name: SecretName
   );
 }
 
-/** Push key (ai_key lives on the AI page). */
+/** Web push (N1): POST /api/admin/push generates the VAPID keypair server-side; the private key is never shown. */
 export function Integrations() {
-  const list = useApi<SecretStatus[]>('/api/admin/secrets');
+  const push = useApi<{ vapidPublicKey: string | null }>('/api/admin/push');
+  const { run, busy, error, ok, dialog } = useAction();
+  const on = !!push.data?.vapidPublicKey;
+  const act = (method: 'POST' | 'DELETE', body: unknown, done: string) =>
+    void run(async () => {
+      await api('/api/admin/push', { method, body });
+      await push.reload();
+    }, done);
   return (
-    <Panel title="Integrations">
-      <p className="small muted">Keys are write-only: once saved they can be replaced or removed, never read back. An environment value applies when no stored key exists.</p>
-      <Note error={list.error} />
-      {list.data && (
-        <ul className="list">
-          {(Object.keys(LABELS) as SecretName[]).map((n) => (
-            <li key={n}>
-              <SecretRow name={n} label={LABELS[n]!} status={list.data?.find((s) => s.name === n)} onChanged={list.reload} />
-            </li>
-          ))}
-        </ul>
+    <Panel title="Push notifications">
+      <p className="small muted">Pricekin generates its own push keys. Turning push on lets members get alerts on their devices; rotating or turning it off signs every device out of push.</p>
+      <Note error={push.error} retry={push.reload} />
+      {push.data && (
+        <div className="stack-sm">
+          <Status label={on ? 'Push is on' : 'Push is off'} tone={on ? 'buy' : 'unknown'} />
+          {on && <span className="trunc mono small dim" title={push.data.vapidPublicKey!}>Public key {push.data.vapidPublicKey}</span>}
+          <div className="row" style={{ gap: 8 }}>
+            {!on && <button type="button" className="btn btn-primary" disabled={busy} onClick={() => act('POST', {}, 'Push is on.')}>Turn on push</button>}
+            {on && <ConfirmButton className="btn btn-sm" confirm="Rotate keys" disabled={busy} onConfirm={() => act('POST', { rotate: true }, 'Keys rotated. Members need to turn push on again.')}>Rotate keys</ConfirmButton>}
+            {on && <ConfirmButton confirm="Turn off push" disabled={busy} onConfirm={() => act('DELETE', undefined, 'Push is off.')}>Turn off</ConfirmButton>}
+          </div>
+        </div>
       )}
+      <Note error={error} ok={ok} />
+      {dialog}
     </Panel>
   );
 }

@@ -18,7 +18,7 @@ export function Notifications() {
           type="button"
           className="btn btn-sm"
           disabled={busy || unread === 0}
-          onClick={() => void run(() => api('/api/notifications/read', { method: 'POST', body: {} })).then((ok) => { if (ok) void notifs.reload(); })}
+          onClick={() => void run(() => api('/api/notifications/read', { method: 'POST', body: { all: true } })).then((ok) => { if (ok) void notifs.reload(); })}
         >
           Mark all read
         </button>

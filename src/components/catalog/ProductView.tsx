@@ -127,7 +127,7 @@ function Listings({ product }: { product: ProductPage }) {
     return (
       <li key={l.id} className={`stack-sm listing ${cheaper ? 'listing-cheaper' : ''}`} style={{ gap: 4 }}>
         <div className="row-between" style={{ flexWrap: 'nowrap' }}>
-          <ExtLink url={l.url} className="trunc grow"><span title={l.retailer}>{l.retailer}</span></ExtLink>
+          <ExtLink url={l.url} className="trunc grow" title={l.retailer}>{l.retailer}</ExtLink>
           <span className="mono nowrap">{money(l.currentCents, deal.currency)}</span>
         </div>
         <div className="row small" style={{ gap: 6 }}>

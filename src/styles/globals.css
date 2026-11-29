@@ -182,7 +182,7 @@ dialog::backdrop { background: rgba(4, 6, 10, 0.7); }
 .result-row { display: flex; align-items: center; gap: 12px; padding: 12px 8px; }
 .result-price { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; flex: 0 0 auto; min-width: 0; max-width: 40%; }
 @media (max-width: 520px) { .result-row { flex-wrap: wrap; } .result-price { flex-direction: row; align-items: center; flex-wrap: wrap; max-width: 100%; width: 100%; } }
-.deal-price { font-size: 2.2rem; line-height: 1.1; color: var(--text); }
+.deal-price { font-size: clamp(1.4rem, 8vw, 2.2rem); line-height: 1.1; white-space: nowrap; color: var(--text); }
 .verdict-lg .badge { font-size: 13px; padding: 4px 12px; }
 .reasons { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; color: var(--text-2); font-size: 14px; }
 .reasons li::marker { color: var(--text-3); }
@@ -211,7 +211,7 @@ dialog::backdrop { background: rgba(4, 6, 10, 0.7); }
 .pk-linkbtn { background: none; border: 0; padding: 4px 0; color: var(--accent); font: inherit; cursor: pointer; text-align: left; }
 .pk-linkbtn:hover { text-decoration: underline; }
 .pk-secret { font-size: 17px; letter-spacing: 0.08em; word-spacing: 0.3em; color: var(--text); }
-.pk-codes { list-style: none; margin: 0; padding: 12px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 16px; background: var(--bg); border: 1px solid var(--line-2); border-radius: var(--r-sm); }
+.pk-codes { list-style: none; margin: 0; padding: 12px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 16px; white-space: nowrap; background: var(--bg); border: 1px solid var(--line-2); border-radius: var(--r-sm); }
 .pk-2col { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .pk-secret-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: end; }
 .pk-subnav { flex: none; border-bottom: 1px solid var(--line); padding-bottom: 8px; }
@@ -262,3 +262,4 @@ details.panel[open] > summary { margin-bottom: 8px; }
 .how-scored summary { cursor: pointer; }
 .how-scored p { margin: 0; }
 .row > .mono, .row-between > .mono { white-space: nowrap; }
+@media (max-width: 360px) { .pk-codes { grid-template-columns: minmax(0, 1fr); } }

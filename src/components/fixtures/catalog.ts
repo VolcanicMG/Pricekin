@@ -150,7 +150,7 @@ function search(q: string, ai: boolean): SearchResult {
 }
 
 export const routes: FixtureRoute[] = [
-  { method: 'GET', path: /^\/api\/search$/, handle: ({ query }) => search(query.get('q') ?? '', query.get('ai') === '1') },
+  { method: 'GET', path: /^\/api\/search$/, handle: ({ query }) => search(query.get('q') ?? '', query.get('ai') === 'true') },
   { method: 'GET', path: /^\/api\/products\/(?<id>[^/]+)$/, handle: ({ params }) => product(params.id!) },
   {
     method: 'GET', path: /^\/api\/products\/(?<id>[^/]+)\/history$/,

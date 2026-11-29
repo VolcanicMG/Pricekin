@@ -16,7 +16,7 @@ export function Settings() {
   return (
     <div className="stack">
     <Panel title="Registration">
-      <Note error={s.error} />
+      <Note error={s.error} retry={s.reload} />
       {s.data && (
         <form
           className="stack"
