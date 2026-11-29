@@ -124,8 +124,11 @@ describe.skipIf(missing('DELETE /api/me'))('Q19-3 account deletion effects', () 
     expect(told.map((n) => n.payload.itemId)).toEqual([mine]);
 
     expect((await api('GET', '/api/me', { as: d })).status).toBe(401);
-    if (!missing('POST /api/auth/login'))
-      for (const email of [d.email, `deleted+${d.id}@invalid`])
-        expect((await api('POST', '/api/auth/login', { body: { email, password: 'anything at all here' }, ip: '192.0.2.191' })).status).toBe(401);
+    if (!missing('POST /api/auth/login')) {
+      const tryLogin = (email: string) => api('POST', '/api/auth/login', { body: { email, password: 'anything at all here' }, ip: '192.0.2.191' });
+      expect((await tryLogin(d.email)).status).toBe(401);
+      // The anonymized address fails email-format validation; 400 is identical for every malformed address.
+      expect([400, 401]).toContain((await tryLogin(`deleted+${d.id}@invalid`)).status);
+    }
   });
 });
