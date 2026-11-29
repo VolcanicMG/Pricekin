@@ -57,6 +57,18 @@ describe('sniff', () => {
   });
 });
 
+describe('I4-1: AVIF dimension decoys', () => {
+  it('I4-1: a small early ispe cannot hide a huge one past 64 KB', () => {
+    const decoy = avif(10, 10);
+    const real = avif(9000, 9000);
+    const b = new Uint8Array(decoy.length + 100_000 + real.length);
+    b.set(decoy);
+    b.set(real, decoy.length + 100_000);
+    expect(sniff(b)).toMatchObject({ width: 9000, height: 9000 });
+    expect(acceptImage(b)).toBeNull();
+  });
+});
+
 describe('acceptImage caps', () => {
   it('rejects > 4096 px, zero dimension and > 2 MB', () => {
     expect(acceptImage(png(4096, 4096))).not.toBeNull();

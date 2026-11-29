@@ -51,9 +51,9 @@ function avif(b: Uint8Array): ImageInfo | null {
   const brands = [ascii(b, 8, 4)];
   for (let i = 16; i + 4 <= end; i += 4) brands.push(ascii(b, i, 4));
   if (!brands.some((x) => x === 'avif' || x === 'avis')) return null;
-  // largest ispe (image spatial extents) in the first 64 KB; cap checks use the biggest claim
+  // largest ispe (image spatial extents) anywhere in the buffer (<= 2 MB, linear): a decoy early can't hide a big one
   let best: { w: number; h: number } | null = null;
-  const lim = Math.min(b.length - 12, 65536);
+  const lim = b.length - 15;
   for (let i = 0; i < lim; i++) {
     if (b[i] === 0x69 && b[i + 1] === 0x73 && b[i + 2] === 0x70 && b[i + 3] === 0x65) {
       const w = u32be(b, i + 8);

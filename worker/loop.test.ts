@@ -64,6 +64,15 @@ describe('jobs', () => {
     expect((await job(unknown))!.last_error).toMatch(/no handler/);
   });
 
+  it('C2-4: jobs.last_error never contains a query string or key', async () => {
+    const id = await enqueue('test.leak');
+    const registry = { 'test.leak': async () => { throw new Error('fetch https://api.bestbuy.com/v1/p.json?apiKey=SECRETKEY failed'); } };
+    await withWorker({ registry }, async () => (await job(id))?.last_error !== null);
+    const e = (await job(id))!.last_error!;
+    expect(e).not.toContain('SECRETKEY');
+    expect(e).not.toContain('?');
+  });
+
   it('parks a job whose attempts are exhausted by a dead runner', async () => {
     const id = await enqueue('test.k');
     await query("update jobs set attempts = 5, locked_at = now() - interval '1 hour' where id = $1", [id]);

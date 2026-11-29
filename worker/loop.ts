@@ -4,6 +4,7 @@ import {
   JOB_TIMEOUT_MS, LISTING_LEASE_MS, SHUTDOWN_GRACE_MS, SWEEP_EVERY_MS, WORKER_CONCURRENCY, WORKER_IDLE_MS,
 } from '@/lib/ingest/caps';
 import { checkListing, sweepRetention } from '@/lib/ingest/check';
+import { safeMessage } from '@/lib/ingest/errors';
 import type { JobHandlers } from '@/lib/types';
 import { RECURRING, registry as defaultRegistry } from './registry';
 
@@ -104,7 +105,7 @@ async function runJob(job: Job, registry: Readonly<JobHandlers>, recurring: Recu
       return;
     }
     const attempts = job.attempts + 1;
-    const message = String((err as Error)?.message ?? err).slice(0, 2000);
+    const message = safeMessage(err, 2000);
     await pool.query(
       `update jobs set locked_at = null, last_error = $2,
               run_at = case when $3::int >= $4::int then (case when dedupe_key is null then 'infinity'::timestamptz else now() + interval '1 hour' end)
@@ -148,7 +149,7 @@ export async function runWorker(signal: AbortSignal, o: WorkerOpts = {}): Promis
   let lastEnsure = 0;
 
   const start = (p: Promise<void>, release: () => Promise<unknown>) => {
-    const t: Promise<void> = p.catch((err: unknown) => console.error('task failed', err)).finally(() => {
+    const t: Promise<void> = p.catch((err: unknown) => console.error('task failed', safeMessage(err))).finally(() => {
       inflight.delete(t);
       held.delete(t);
     });
@@ -192,7 +193,7 @@ export async function runWorker(signal: AbortSignal, o: WorkerOpts = {}): Promis
             check(l.id, signal)
               .catch(async (err: unknown) => {
                 if (signal.aborted) await releaseListing(l.id);
-                else console.error('check failed', l.id, err);
+                else console.error('check failed', l.id, safeMessage(err));
               })
               .finally(done),
             async () => {
@@ -203,7 +204,7 @@ export async function runWorker(signal: AbortSignal, o: WorkerOpts = {}): Promis
         }
       }
     } catch (err) {
-      console.error('claim failed', err);
+      console.error('claim failed', safeMessage(err));
     }
     if (signal.aborted) break;
     if (!claimed || inflight.size >= concurrency) {

@@ -4,7 +4,7 @@ import { FETCH_CONCURRENCY, HOST_INTERVAL_MS, MAX_HTML_BYTES } from './caps';
 import { BlockedError, GoneError } from './errors';
 
 /** Options a polite fetch forwards to `safeFetch`. */
-export type PoliteOpts = { method?: 'GET' | 'POST'; body?: string; headers?: Record<string, string>; maxBytes?: number; signal?: AbortSignal };
+export type PoliteOpts = { method?: 'GET' | 'POST'; body?: string; headers?: Record<string, string>; maxBytes?: number; signal?: AbortSignal; redirect?: 'manual' | 'error' };
 /** Rate-limited, robots-respecting fetch. Resolves only with 2xx; throws BlockedError/GoneError/Error otherwise. */
 export type PoliteFetch = (url: string, opts?: PoliteOpts) => Promise<Response>;
 

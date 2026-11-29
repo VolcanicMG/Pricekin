@@ -5,7 +5,7 @@ import {
   BLOCKED_AFTER, CHECK_INTERVAL_MS, DELETE_ON_GONE, ERROR_BACKOFF_BASE_MS, ERROR_BACKOFF_MAX_MS, EXTRACT_TIMEOUT_MS, RETENTION_HOURS,
 } from './caps';
 import { ingestDeps } from './deps';
-import { BlockedError, GoneError } from './errors';
+import { BlockedError, GoneError, safeMessage } from './errors';
 import { attachProduct, enqueueImage } from './match';
 import { notifyPriceChange } from './priceChange';
 
@@ -72,7 +72,7 @@ export async function checkListing(listingId: string, signal: AbortSignal, deps:
     try {
       await (deps.notify ?? notifyPriceChange)(change);
     } catch (err) {
-      console.error(JSON.stringify({ msg: 'onPriceChange failed', listingId: l.id, error: String((err as Error)?.message ?? err).slice(0, 300) }));
+      console.error(JSON.stringify({ msg: 'onPriceChange failed', listingId: l.id, error: safeMessage(err, 300) }));
     }
   }
 }
@@ -94,7 +94,7 @@ async function recordFailure(l: Row, err: unknown): Promise<void> {
       where id = $1`,
     [l.id, blocked ? 'blocked' : 'error', fails, backoff(fails) / 1000],
   );
-  console.error(JSON.stringify({ msg: 'listing check failed', listingId: l.id, retailer: l.retailer, kind: (err as Error)?.name, error: String((err as Error)?.message ?? err).slice(0, 200) }));
+  console.error(JSON.stringify({ msg: 'listing check failed', listingId: l.id, retailer: l.retailer, kind: (err as Error)?.name, error: safeMessage(err, 200) }));
 }
 
 /** Deletes licence-limited price points older than their retention window (set-based, one statement). */

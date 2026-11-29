@@ -1,7 +1,8 @@
 import { getSecret } from '@/lib/crypto/secrets';
 import { cleanText } from '../clean';
+import { BlockedError, GoneError } from '../errors';
 import type { Adapter } from './types';
-import { imageUrl, parseJson, pickGtin, readText, toCents } from './util';
+import { assertDirect, imageUrl, parseJson, pickGtin, readText, toCents } from './util';
 
 type J = Record<string, unknown>;
 const isObj = (v: unknown): v is J => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -26,7 +27,18 @@ export const bestbuy: Adapter = {
     if (!sku || !key) throw new Error('bestbuy: no sku or key');
     const show = 'sku,name,manufacturer,regularPrice,salePrice,onlineAvailability,upc,modelNumber,image,categoryPath.name';
     const api = `https://api.bestbuy.com/v1/products/${sku}.json?show=${show}&apiKey=${encodeURIComponent(key)}`;
-    const p = parseJson(await readText(await f(api, { signal }), 1024 * 1024));
+    let p: unknown;
+    try {
+      const res = await f(api, { signal, redirect: 'error' });
+      assertDirect(res, 'api.bestbuy.com');
+      p = parseJson(await readText(res, 1024 * 1024));
+    } catch (err) {
+      // the URL carries the key: never let the original message escape (C2-4)
+      if (signal.aborted) throw err;
+      if (err instanceof BlockedError) throw new BlockedError('bestbuy: blocked');
+      if (err instanceof GoneError) throw new GoneError('bestbuy: gone');
+      throw new Error('bestbuy: request failed');
+    }
     if (!isObj(p)) throw new Error('bestbuy: bad response');
     const sale = toCents(p.salePrice);
     const regular = toCents(p.regularPrice);

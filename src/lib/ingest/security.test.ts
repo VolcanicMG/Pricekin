@@ -1,4 +1,8 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
+import type { SafeFetch } from '@/lib/types';
+import { bestbuy } from './adapters/bestbuy';
+import { ebay, resetEbayToken } from './adapters/ebay';
+import { BlockedError, safeMessage } from './errors';
 import { ldJsonBlocks } from './adapters/jsonld';
 import { createPoliteFetch, globMatch, parseRobots, robotsAllows } from './politeFetch';
 
@@ -69,5 +73,55 @@ describe('C2-2: JSON-LD block scan is linear', () => {
     expect(ldJsonBlocks(one)).toEqual(['{"a":1}']);
     expect(ldJsonBlocks('<script type="application/ld+json">{}</script>'.repeat(50))).toHaveLength(30);
     expect(ldJsonBlocks('<script type="text/plain">{}</script>')).toEqual([]);
+  });
+});
+
+describe('C2-4: credentials never leak', () => {
+  afterEach(() => {
+    delete process.env.BESTBUY_API_KEY;
+    delete process.env.EBAY_CLIENT_ID;
+    delete process.env.EBAY_CLIENT_SECRET;
+    resetEbayToken();
+  });
+  const page = new URL('https://www.bestbuy.com/site/x/6535447.p?skuId=6535447');
+  const sig = new AbortController().signal;
+  const polite = (safe: SafeFetch) => createPoliteFetch(safe, { hostIntervalMs: 0 });
+
+  it('C2-4: bestbuy turns ANY failure into a generic error without the key', async () => {
+    process.env.BESTBUY_API_KEY = 'SECRETKEY123';
+    const f = async (url: string) => {
+      if (url.endsWith('robots.txt')) return new Response('', { status: 404 });
+      throw new Error(`connect ECONNRESET ${url}`);
+    };
+    const err = await bestbuy.extract(page, polite(f), sig).catch((e: Error) => e);
+    expect((err as Error).message).toBe('bestbuy: request failed');
+    const blocked = await bestbuy.extract(page, async () => { throw new BlockedError('429 https://api.bestbuy.com/x?apiKey=SECRETKEY123'); }, sig).catch((e: Error) => e);
+    expect(String((blocked as Error).message)).not.toContain('SECRETKEY123');
+    expect(blocked).toBeInstanceOf(BlockedError);
+  });
+
+  it('C2-4: both API adapters request redirect:error and reject a redirected response', async () => {
+    process.env.BESTBUY_API_KEY = 'k';
+    process.env.EBAY_CLIENT_ID = 'i';
+    process.env.EBAY_CLIENT_SECRET = 's';
+    const seen: (string | undefined)[] = [];
+    const redirected = (body: string) => {
+      const r = new Response(body);
+      Object.defineProperty(r, 'redirected', { value: true });
+      return r;
+    };
+    const f = async (url: string, o?: { redirect?: string }) => {
+      if (!url.endsWith('robots.txt')) seen.push(o?.redirect);
+      return url.endsWith('robots.txt') ? new Response('', { status: 404 }) : redirected('{}');
+    };
+    await expect(bestbuy.extract(page, polite(f as SafeFetch), sig)).rejects.toThrow('bestbuy: request failed');
+    await expect(ebay.extract(new URL('https://www.ebay.com/itm/123456789012'), polite(f as SafeFetch), sig)).rejects.toThrow();
+    expect(seen).toEqual(['error', 'error']);
+  });
+
+  it('C2-4: safeMessage strips query strings and redacts credentials', () => {
+    const m = safeMessage(new Error('HTTP 500 from https://api.bestbuy.com/v1/p.json?show=a&apiKey=SECRET and apikey=SECRET2 Bearer abc.def-1 token=xyz'));
+    expect(m).not.toMatch(/SECRET|abc\.def|xyz|show=a/);
+    expect(m).toContain('https://api.bestbuy.com/v1/p.json');
   });
 });

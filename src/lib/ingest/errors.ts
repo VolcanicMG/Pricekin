@@ -13,3 +13,16 @@ export class GoneError extends Error {
     this.name = 'GoneError';
   }
 }
+
+/**
+ * Error text safe to store or log (C2-4): query strings stripped from URLs, credential-looking
+ * `key=value` pairs and bearer tokens redacted, capped.
+ */
+export function safeMessage(err: unknown, max = 500): string {
+  const raw = String((err as Error)?.message ?? err).slice(0, 4000);
+  return raw
+    .replace(/(https?:\/\/[^\s?"'<>]*)\?[^\s"'<>]*/gi, '$1')
+    .replace(/\b(api[_-]?key|apikey|token|secret|authorization|password|key)=[^\s&"'<>]+/gi, '$1=[redacted]')
+    .replace(/\bbearer\s+[\w.~+/=^#-]+/gi, 'bearer [redacted]')
+    .slice(0, max);
+}
