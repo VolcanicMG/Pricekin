@@ -31,7 +31,7 @@ export function SavedSearches() {
           ) : (
             <ul className="list">
               {list.data.map((s) => (
-                <li key={s.id} className="stack-sm">
+                <li key={s.id}><article className="stack-sm" aria-label={`Saved search: ${s.q}`}>
                   {editing === s.id ? (
                     <SearchForm initial={s} onDone={() => { setEditing(null); void list.reload(); }} onCancel={() => setEditing(null)} />
                   ) : (
@@ -59,7 +59,7 @@ export function SavedSearches() {
                       </div>
                     </>
                   )}
-                </li>
+                </article></li>
               ))}
             </ul>
           )}

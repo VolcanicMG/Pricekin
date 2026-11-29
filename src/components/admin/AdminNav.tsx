@@ -1,6 +1,4 @@
-'use client';
-import Link from 'next/link';
-import { usePathname } from 'next/navigation';
+import { NavLinks } from '../NavLinks';
 
 const TABS = [
   ['users', 'Users'],
@@ -9,17 +7,8 @@ const TABS = [
   ['integrations', 'Integrations'],
   ['ai', 'AI'],
   ['audit', 'Audit'],
-] as const;
+].map(([slug, label]) => ({ href: `/admin/${slug}`, label: label! }));
 
 export function AdminNav() {
-  const path = usePathname();
-  return (
-    <nav className="nav pk-subnav" aria-label="Admin">
-      {TABS.map(([slug, label]) => (
-        <Link key={slug} href={`/admin/${slug}`} aria-current={path === `/admin/${slug}` ? 'page' : undefined}>
-          {label}
-        </Link>
-      ))}
-    </nav>
-  );
+  return <NavLinks links={TABS} label="Admin" className="pk-subnav" />;
 }

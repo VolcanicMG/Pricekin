@@ -174,7 +174,7 @@ function HowScored() {
   );
 }
 
-/** Current price; the cents are a separate span so themes can set them small (screen readers get one string). */
+/** Current price; the cents are a separate span so the gift tag can set them small (screen readers get one string). */
 function BigPrice({ cents, currency }: { cents: number | undefined; currency: string }) {
   const text = money(cents, currency);
   const m = /^(.*?)([.,]\d{2})$/.exec(text);

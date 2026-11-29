@@ -20,7 +20,7 @@ export function AppShell({ admin, children }: { admin: boolean; children: ReactN
   const links = admin ? [...LINKS, { href: '/admin', label: 'Admin' }] : LINKS;
   return (
     <>
-      <a href="#main" className="sr-only">Skip to content</a>
+      <a href="#main" className="skip-link">Skip to content</a>
       <header className="shell-bar">
         <div className="shell-inner">
           <a href="/search" className="brand" aria-label="Pricekin home">

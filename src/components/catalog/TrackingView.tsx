@@ -110,7 +110,7 @@ export function TrackingView() {
           ) : (
             <ul className="list">
               {watches.data.map((w) => (
-                <li key={w.productId} className="stack-sm">
+                <li key={w.productId}><article className="stack-sm" aria-label={`Watch: ${w.title}`}>
                   <div className="row-between" style={{ flexWrap: 'nowrap' }}>
                     <Link href={`/products/${w.productId}`} className="trunc grow" title={w.title}>{w.title}</Link>
                     {w.sourceSearchId && <Link href="/saved-searches" className="badge badge-accent" style={{ flex: 'none' }}>from saved search</Link>}
@@ -120,7 +120,7 @@ export function TrackingView() {
                     <summary className="small muted">Target <span className="mono">{w.targetPriceCents === null ? 'any drop' : money(w.targetPriceCents)}</span> · edit</summary>
                     <WatchEditor key={`${w.productId}-${w.targetPriceCents}`} productId={w.productId} watch={w} onChange={watches.reload} />
                   </details>
-                </li>
+                </article></li>
               ))}
             </ul>
           )}
