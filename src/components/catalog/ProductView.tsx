@@ -98,7 +98,7 @@ function DealPanel({ deal }: { deal: Deal }) {
               <thead><tr><th className="label">Window</th><th className="label">Low</th><th className="label">Median</th><th className="label">High</th><th className="label">Points</th></tr></thead>
               <tbody>
                 {deal.windows.map((w) => (
-                  <tr key={w.days}><td>{w.days}d</td><td>{money(w.lowCents, cur)}</td><td>{money(w.medianCents, cur)}</td><td>{money(w.highCents, cur)}</td><td>{w.points}</td></tr>
+                  <tr key={w.days}><td data-label="Window">{w.days}d</td><td data-label="Low">{money(w.lowCents, cur)}</td><td data-label="Median">{money(w.medianCents, cur)}</td><td data-label="High">{money(w.highCents, cur)}</td><td data-label="Points">{w.points}</td></tr>
                 ))}
               </tbody>
             </table>
@@ -135,7 +135,7 @@ function Listings({ product }: { product: ProductPage }) {
           {l.id === deal.current?.listingId && <span className="badge badge-accent">best</span>}
           {cheaper && <span className="badge badge-buy">cheaper</span>}
           {l.inStock === false && <span className="badge">out of stock</span>}
-          {l.hadAffiliateTag && <span className="badge" title="Pricekin stripped an affiliate/tracking tag from this link">affiliate tag removed</span>}
+          {l.hadAffiliateTag && <span className="badge" title="Tracking or affiliate parameters removed" aria-description="Tracking or affiliate parameters removed">link cleaned</span>}
         </div>
         <span className="dim small mono">checked {when(l.lastCheckedAt, true)}</span>
         {l.status === 'blocked' && (

@@ -68,7 +68,7 @@ export function TrackingView() {
               {pending ? <Status label="Checking the page…" tone="accent" live /> : <span>Tracking.</span>}
               <Link href={`/products/${done.productId}`}>View the product →</Link>
             </span>
-            {done.cleanedAffiliateTag && <span className="small">Affiliate tag removed — Pricekin never adds affiliate links.</span>}
+            {done.cleanedAffiliateTag && <span className="small">Link cleaned: tracking or affiliate parameters removed. Pricekin never adds affiliate links.</span>}
           </div>
         )}
       </form>

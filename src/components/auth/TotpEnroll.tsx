@@ -48,7 +48,7 @@ export function TotpEnroll({ next }: { next: string }) {
     >
       <div className="stack-sm">
         <span className="label">Setup key</span>
-        <code className="pk-secret mono">{start.secret.match(/.{1,4}/g)?.join(' ')}</code>
+        <code className="pk-secret mono" data-testid="totp-secret">{start.secret.match(/.{1,4}/g)?.join(' ')}</code>
       </div>
       <div className="stack-sm">
         <span className="label">Or add this URI</span>
