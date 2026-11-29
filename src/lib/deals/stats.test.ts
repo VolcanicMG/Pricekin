@@ -3,12 +3,13 @@ import { pool, query } from '@/lib/db';
 import { createSession } from '@/lib/auth/session';
 import { GET as productGet } from '@/app/api/products/[id]/route';
 import { GET as historyGet } from '@/app/api/products/[id]/history/route';
-import { getDealStats, getDealStatsFor } from './stats';
+import { getDealStats } from './stats';
 import { search } from '@/lib/search/search';
 import { scoreDeal, type ScoreInput } from './score';
 
 afterAll(() => pool.end());
 
+const V = '00000000-0000-4000-8000-0000000000aa'; // stranger viewer: sees only listings >= 30 d old
 const NOW = new Date('2026-06-15T12:00:00Z');
 const day = (n: number) => new Date(NOW.getTime() - n * 86_400_000);
 const cur = (cents: number, retailer = 'shop.example', inStock = true) => ({ cents, retailer, listingId: 'l1', inStock });
@@ -101,7 +102,7 @@ describe('getDealStats (db)', () => {
     await point(b, 0, 4000, false);
     await point(c, 0, 5500);
     await point(dead, 0, 100);
-    const d = await getDealStats(p);
+    const d = await getDealStats(p, V);
     expect(d.currency).toBe('USD');
     expect(d.current).toMatchObject({ cents: 5000, retailer: 'a.example', inStock: true });
     expect(d.listCents).toBe(9000);
@@ -110,16 +111,16 @@ describe('getDealStats (db)', () => {
   });
   it('falls back to out-of-stock and null when nothing priced', async () => {
     const p = await product();
-    expect((await getDealStats(p)).current).toBeNull();
+    expect((await getDealStats(p, V)).current).toBeNull();
     const a = await listing(p, 'a.example');
     await point(a, 0, 4000, false);
-    expect((await getDealStats(p)).current).toMatchObject({ cents: 4000, inStock: false });
+    expect((await getDealStats(p, V)).current).toMatchObject({ cents: 4000, inStock: false });
   });
   it('excludes API-only retailer history but still shows the live price', async () => {
     const p = await product();
     const bb = await listing(p, 'bestbuy.com');
     for (let i = 0; i < 40; i++) await point(bb, i, 10000 + i);
-    const d = await getDealStats(p);
+    const d = await getDealStats(p, V);
     expect(d.current?.retailer).toBe('bestbuy.com');
     expect(d.windows).toEqual([]);
     expect(d.historyDays).toBe(0);
@@ -129,7 +130,7 @@ describe('getDealStats (db)', () => {
     const p = await product();
     const a = await listing(p, 'a.example');
     for (let i = 0; i < 45; i++) await point(a, i, 10000 + (i % 5) * 100);
-    const d = await getDealStats(p);
+    const d = await getDealStats(p, V);
     expect(d.historyDays).toBeGreaterThanOrEqual(44);
     expect(d.windows.map((w) => w.days)).toEqual([30, 90]);
     expect(d.verdict).not.toBe('unknown');
@@ -198,11 +199,11 @@ describe('A7 listing visibility', () => {
     };
     expect(await saw(owner)).toEqual({ retailers: ['owner.example'], current: 6000, others: 0, hist: 1, best: 6000 });
     for (const u of [other, tracker]) expect(await saw(u)).toEqual({ retailers: ['other.example'], current: 4000, others: 0, hist: 1, best: 4000 });
-    expect((await getDealStats(p)).current).toBeNull();
+    expect((await getDealStats(p, V)).current).toBeNull();
 
     await query('update listings set created_at = now() - interval \'31 days\' where id = $1', [otherL]);
     expect(await saw(owner)).toMatchObject({ retailers: ['other.example', 'owner.example'], current: 4000, others: 1, hist: 2, best: 4000 });
-    expect((await getDealStatsFor(p, null)).current?.cents).toBe(4000);
+    expect((await getDealStats(p, V)).current?.cents).toBe(4000);
   });
 
   it('no visible listings: 200 with empty listings and unknown verdict', async () => {

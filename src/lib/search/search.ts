@@ -1,5 +1,5 @@
 import 'server-only';
-import { getDealStatsFor, visibleListing } from '@/lib/deals/stats';
+import { getDealStatsBatch, visibleListing } from '@/lib/deals/stats';
 import { query } from '@/lib/db';
 import type { ParsedQuery, Search, Verdict } from '@/lib/types';
 import { rewriteQuery } from './ai';
@@ -63,7 +63,7 @@ export const search: Search = async ({ q, ai, limit }, userId) => {
       where ($4::int is null or b.price_cents >= $4) and ($5::int is null or b.price_cents <= $5)
       order by score desc, c.title, c.id
       limit $7`,
-    [text, variant?.text ?? '', catPatterns, parsed.minCents ?? null, parsed.maxCents ?? null, specPatterns, lim * 2, FUZZY_MIN, userId],
+    [text, variant?.text ?? '', catPatterns, parsed.minCents ?? null, parsed.maxCents ?? null, specPatterns, lim, FUZZY_MIN, userId],
   );
 
   const swaps = variant?.swaps.map(([a, b]) => `${a}→${b}`).join(', ');
@@ -72,13 +72,15 @@ export const search: Search = async ({ q, ai, limit }, userId) => {
     return [base, cat ? `category ${cat}` : null].filter(Boolean).join(' + ') || 'filters';
   };
 
-  const withDeals = await Promise.all(rows.map(async (r, i) => ({ r, i, deal: await getDealStatsFor(r.id, userId) })));
+  const deals = await getDealStatsBatch(rows.map((r) => r.id), userId);
+  const withDeals = rows.map((r, i) => ({ r, i, deal: deals.get(r.id)! }));
+  // Verdict only breaks ties within the SQL-cut page (constant query count per search).
   withDeals.sort((a, b) => Math.round(b.r.score * 4) - Math.round(a.r.score * 4) || VERDICT_RANK[b.deal.verdict] - VERDICT_RANK[a.deal.verdict] || a.i - b.i);
 
   return {
     parsed,
     usedAi,
-    results: withDeals.slice(0, lim).map(({ r, deal }) => ({
+    results: withDeals.map(({ r, deal }) => ({
       productId: r.id,
       title: r.title,
       ...(r.image_id ? { imageId: r.image_id } : {}),

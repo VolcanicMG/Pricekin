@@ -2,7 +2,7 @@ import 'server-only';
 import { query } from '@/lib/db';
 import { HttpError } from '@/lib/http/errors';
 import type { PriceHistory, ProductPage } from '@/lib/types';
-import { getDealStatsFor, visibleListing } from './stats';
+import { getDealStats, visibleListing } from './stats';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -33,7 +33,7 @@ export async function getProductPage(id: string, viewerId: string): Promise<Prod
       id: l.id, retailer: l.retailer, url: l.url, status: l.status, hadAffiliateTag: l.had_affiliate_tag,
       currentCents: l.price_cents, inStock: l.in_stock, lastCheckedAt: l.last_checked_at?.toISOString() ?? null,
     })),
-    deal: await getDealStatsFor(id, viewerId),
+    deal: await getDealStats(id, viewerId),
   };
 }
 

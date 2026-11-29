@@ -4,6 +4,7 @@ import { createSession } from '@/lib/auth/session';
 import { GET } from '@/app/api/search/route';
 import * as rateLimit from '@/lib/http/rateLimit';
 import type { ParsedQuery } from '@/lib/types';
+import { getDealStats } from '@/lib/deals/stats';
 import { search } from './search';
 
 const aiMock = vi.hoisted(() => ({ fn: vi.fn<() => Promise<ParsedQuery | null>>(async () => null) }));
@@ -78,6 +79,29 @@ describe('search', () => {
     expect(fallback.results.map((r) => r.productId)).toContain(p);
     const noAi = await search({ q: 'rewritium' }, U);
     expect(noAi.usedAi).toBe(false);
+  });
+});
+
+describe('search cost and consistency', () => {
+  it('verdict and best equal getDealStats for the same viewer', async () => {
+    const p = await prod('Consistium thing', { price: 5000 });
+    const [l] = await query<{ id: string }>('select id from listings where product_id = $1', [p]);
+    for (let i = 1; i < 45; i++) await query("insert into price_points (listing_id, observed_at, price_cents, in_stock) values ($1, now() - make_interval(days => $2::int), $3, true)", [l!.id, i, 9000 + i]);
+    const r = (await search({ q: 'consistium' }, U)).results.find((x) => x.productId === p)!;
+    const d = await getDealStats(p, U);
+    expect(d.verdict).toBe('buy');
+    expect(r.verdict).toBe(d.verdict);
+    expect(r.best).toEqual(d.current);
+  });
+
+  it('uses a constant number of queries regardless of result count', async () => {
+    for (let i = 0; i < 25; i++) await prod(`Constantium unit ${i}`, { price: 1000 + i });
+    const spy = vi.spyOn(pool, 'query');
+    const r = await search({ q: 'constantium', limit: 20 }, U);
+    const count = spy.mock.calls.length;
+    spy.mockRestore();
+    expect(r.results).toHaveLength(20);
+    expect(count).toBeLessThanOrEqual(6);
   });
 });
 
