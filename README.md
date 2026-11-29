@@ -9,12 +9,15 @@ Design and rules: [`docs/teamup/pricekin.md`](docs/teamup/pricekin.md).
 Needs Node ≥22, Docker, and `guard` (depguard) for installs.
 
 ```sh
-cp .env.example .env               # fill in values
+cp .env.app.example .env.app       # app + worker env (DATABASE_URL as pricekin_app)
+cp .env.db.example .env.db         # db container env (POSTGRES_PASSWORD, role passwords)
 guard ci                           # never plain npm install
 docker compose up -d db db-test    # db: app data, db-test: vitest (127.0.0.1:55432)
-npm run migrate                    # as pricekin_migrate (DATABASE_URL_MIGRATE)
+DATABASE_URL_MIGRATE=postgres://pricekin_migrate:...@127.0.0.1:5432/pricekin npm run migrate   # host; or in compose: docker compose --profile ops run --rm migrate
 npm run dev
 ```
+
+Env is split so each container sees only its own secrets: `.env.app` (app + worker), `.env.db` (db); `DATABASE_URL_MIGRATE` is held only by the one-shot `migrate` service (`profiles: [ops]`), passed from your shell. Networks: `edge` (nginx, app), `app_db` / `worker_db` (internal), `app_out` / `worker_out` (egress); nginx can't reach db and the worker can't reach app. `pricekin_app` has `statement_timeout` 5s and `idle_in_transaction_session_timeout` 10s (the worker may `set local` longer).
 
 Database roles: the `db` container's first boot runs `db/bootstrap.sql` as the superuser (extensions, roles `pricekin_migrate` / `pricekin_app`, default privileges) and sets the role passwords from `PRICEKIN_MIGRATE_DB_PASSWORD` and `PRICEKIN_APP_DB_PASSWORD`. Migrations then run as `pricekin_migrate`. The app connects as `pricekin_app` (`DATABASE_URL`), which has DML only, no DDL, and only INSERT/SELECT on `audit_log`. For a database the container didn't create, run `db/bootstrap.sql` once as a superuser and set the two passwords yourself.
 
