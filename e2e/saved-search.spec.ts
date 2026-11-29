@@ -20,26 +20,28 @@ test('saved search finds a seeded product and turns it into a watch', async ({ p
   await page.goto('/saved-searches');
   await axe(page);
 
-  await page.getByRole('button', { name: /new saved search|save a search|add/i }).click();
-  await page.getByLabel(/search/i).first().fill(`lantern ${id}`);
-  await page.getByLabel(/max price/i).fill('25');
+  // The create form is always on screen (web: panel headed 'New saved search').
+  const form = page.getByRole('region', { name: 'New saved search' }).or(page.locator('section, form').filter({ has: page.getByRole('heading', { name: 'New saved search' }) })).first();
+  await form.getByLabel(/search/i).first().fill(`lantern ${id}`);
+  await form.getByLabel(/max price/i).fill('25');
   // The AI toggle must disclose that the search text leaves the box (v0.8 privacy).
-  const ai = page.getByRole('checkbox', { name: /ai|discover/i }).or(page.getByRole('switch', { name: /ai|discover/i }));
+  const ai = form.getByRole('switch', { name: /ai/i });
   await expect(ai).not.toBeChecked();
-  await expect(page.getByText(/sends your search text to the AI provider/i)).toBeVisible();
-  await page.getByRole('button', { name: /^save/i }).click();
+  await expect(form.getByText(/sends your search text to the AI provider/i)).toBeVisible();
+  await form.getByRole('button', { name: 'Save search' }).click();
 
-  const row = page.getByRole('article').filter({ hasText: `lantern ${id}` }).or(page.getByRole('row').filter({ hasText: `lantern ${id}` }));
+  const row = page.getByRole('article', { name: `Saved search: lantern ${id}` });
   await expect(row).toBeVisible();
   await row.getByRole('button', { name: /run now/i }).click();
   await expect(row).toContainText(/1 match/i, { timeout: 30_000 });
   await axe(page);
   await noOverflow(page);
 
-  await page.goto('/watches');
-  const watch = page.getByRole('article').filter({ hasText: title }).or(page.getByRole('row').filter({ hasText: title }));
+  // Watches live on /tracking (web: 'Watches' panel).
+  await page.goto('/tracking');
+  const watch = page.getByRole('article', { name: `Watch: ${title}` });
   await expect(watch).toContainText(/from saved search/i);
-  await expect(watch).toContainText('$25.00');
+  await expect(watch).toContainText('Target $25.00');
 
   await page.goto('/notifications');
   await expect(page.getByRole('main')).toContainText(title);
