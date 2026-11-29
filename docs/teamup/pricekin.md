@@ -362,5 +362,7 @@ Subscription endpoints must be `https:`, port 443, host in an allowlist (`fcm.go
 - **Retailer identity, refined:** the lowercase hostname minus one leading `www.`, `m.` or `smile.` (mobile and alias prefixes). Shared-platform stores still never collapse.
 - **One price change = one event:** catalog calls `onPriceChange` once per change, with `productIds` = the target plus every `merged_into` placeholder. wishlist matches watches and items on `product_id = any(productIds)` and alerts each user at most once per event.
 
+- **H3b as built (P8-1, P11-1):** the account-wide window isn't a sleep. While it's open, login attempts get an early **429 `rate_limited` + `Retry-After` (≤30 s)**, with no hash computed. IP prefixes with a successful login for that account in the last 90 days (`known_prefixes`) are exempt. The hard lock stays keyed (account, IP prefix) → 423.
+
 ## Definition of done (every role)
 Own colocated tests green, `npm run typecheck` + `npm run lint` clean, gitreach_finish verdict in the `done` message. UI: no text overflow at the longest real string at 320 px wide; axe clean; signature-ui style.
