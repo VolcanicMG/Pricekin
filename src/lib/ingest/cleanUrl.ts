@@ -1,0 +1,108 @@
+// R1 link hygiene. Pure (no server-only): wishlist imports it too.
+import { HttpError } from '@/lib/http/errors';
+
+/** Tracking params stripped on every host (lowercase compare). */
+const GLOBAL_PARAMS = new Set([
+  'gclid', 'gclsrc', 'dclid', 'gbraid', 'wbraid', 'fbclid', 'msclkid', 'twclid', 'ttclid', 'yclid', 'igshid',
+  'irclickid', 'irgwc', 'awc', 'cjevent', 'cjdata', 'sscid', 'mc_cid', 'mc_eid',
+  'campid', 'mkcid', 'mkrid', 'mkevt', 'mksid', 'mkpid', 'toolid', 'customid',
+  'ranmid', 'raneaid', 'transid', 'ranmid', 'ransiteid',
+  'ascsubtag', 'linkcode', 'clickid', 'sharedid', 'afftrack', 'aff_id', 'affid', 'affiliate_id',
+]);
+
+/** Extra params only meaningful (and safe to drop) on Amazon hosts. */
+const AMAZON_PARAMS = new Set(['tag', 'linkid', 'camp', 'creative', 'creativeasin', 'ref_', 'pd_rd_i', 'pd_rd_r', 'pd_rd_w', 'pd_rd_wg', 'pf_rd_p', 'pf_rd_r']);
+
+const AMAZON_HOST = /(^|\.)amazon\.[a-z.]{2,6}$|(^|\.)amzn\.to$/;
+
+/** Redirector host → query params that may hold the destination, tried in order. */
+const REDIRECTORS: { host: RegExp; path?: RegExp; params: string[]; pathForm?: boolean }[] = [
+  { host: /^click\.linksynergy\.com$/, params: ['murl'] },
+  { host: /(^|\.)redirectingat\.com$/, params: ['url'] },
+  { host: /(^|\.)awin1\.com$/, path: /^\/cread\.php$/, params: ['ued'] },
+  { host: /(^|\.)(anrdoezrs|dpbolvw|jdoqocy|kqzyfj|tkqlhce)\.net$|(^|\.)(jdoqocy|kqzyfj|tkqlhce|dpbolvw)\.com$/, params: ['url'], pathForm: true },
+  { host: /(^|\.)shareasale\.com$/, path: /^\/r\.cfm$/, params: ['urllink'] },
+  { host: /(^|\.)(sjv\.io|pxf\.io|ojrq\.net|evyy\.net|tqlkg\.com)$/, params: ['u'] },
+  { host: AMAZON_HOST, path: /^\/gp\/redirect\.html$/, params: ['location'] },
+];
+
+const MAX_UNWRAP = 3;
+
+/** Finds an http(s) destination inside a redirector URL, or null. Never fetches anything. */
+function unwrapTarget(u: URL): URL | null {
+  const host = u.hostname.toLowerCase();
+  for (const r of REDIRECTORS) {
+    if (!r.host.test(host) || (r.path && !r.path.test(u.pathname))) continue;
+    const candidates = r.params.map((p) => u.searchParams.get(p));
+    if (r.pathForm) {
+      const m = /\/(https?:\/\/.+)$/i.exec(u.pathname + u.search);
+      if (m) candidates.push(m[1]!);
+    }
+    for (const c of candidates) {
+      if (!c) continue;
+      for (const s of [c, /^https?:\/\//i.test(c) ? null : `https://${c}`]) {
+        if (!s) continue;
+        try {
+          const t = new URL(s);
+          if ((t.protocol === 'https:' || t.protocol === 'http:') && !t.username && !t.password && t.hostname.includes('.')) return t;
+        } catch {
+          /* not a URL */
+        }
+      }
+    }
+  }
+  return null;
+}
+
+/**
+ * R1: unwraps known affiliate redirectors (only when the destination is inside the URL; nothing is
+ * fetched or followed), strips tracking/affiliate params and the fragment.
+ * @param raw An http(s) URL without credentials.
+ * @throws HttpError bad_request for unparseable, non-http(s) or credentialed URLs.
+ * @returns The cleaned URL and whether anything affiliate/tracking-related was removed.
+ */
+export function cleanUrl(raw: string): { url: string; stripped: boolean } {
+  let u: URL;
+  try {
+    u = new URL(raw);
+  } catch {
+    throw new HttpError('bad_request', 400, 'expected URL');
+  }
+  if ((u.protocol !== 'http:' && u.protocol !== 'https:') || u.username || u.password) {
+    throw new HttpError('bad_request', 400, 'expected http(s) URL without credentials');
+  }
+  let stripped = false;
+  for (let i = 0; i < MAX_UNWRAP; i++) {
+    const t = unwrapTarget(u);
+    if (!t) break;
+    u = t;
+    stripped = true;
+  }
+  const amazon = AMAZON_HOST.test(u.hostname.toLowerCase());
+  for (const k of [...new Set(u.searchParams.keys())]) {
+    const l = k.toLowerCase();
+    if (l.startsWith('utm_') || GLOBAL_PARAMS.has(l) || (amazon && AMAZON_PARAMS.has(l))) {
+      u.searchParams.delete(k);
+      stripped = true;
+    }
+  }
+  if (amazon) {
+    const p = u.pathname.replace(/\/ref=[^/?#]*/i, '');
+    if (p !== u.pathname) {
+      u.pathname = p;
+      stripped = true;
+    }
+  }
+  u.hash = '';
+  return { url: u.href, stripped };
+}
+
+/**
+ * The store key: the lowercase hostname without a leading `www.`. Deliberately not a registrable
+ * domain: stores on shared platforms (e.g. `x.square.site`, `x.myshopify.com`) must stay distinct.
+ * @param url An http(s) URL.
+ * @returns e.g. `bestbuy.com`, `shop.example.com`, `amazon.co.uk`.
+ */
+export function retailerOf(url: string): string {
+  return new URL(url).hostname.toLowerCase().replace(/\.$/, '').replace(/^www\./, '');
+}

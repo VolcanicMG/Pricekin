@@ -1,0 +1,124 @@
+import { describe, expect, it } from 'vitest';
+import type { SafeFetch } from '@/lib/types';
+import { BlockedError, GoneError } from './errors';
+import { createPoliteFetch, parseRobots, robotsAllows } from './politeFetch';
+import { readFileSync } from 'node:fs';
+
+const robots = readFileSync(new URL('./adapters/fixtures/robots-disallow.txt', import.meta.url), 'utf8');
+
+/** A fake safeFetch backed by a path map; records calls. */
+function fake(routes: Record<string, { status?: number; body?: string }>) {
+  const calls: string[] = [];
+  const safe: SafeFetch = async (url) => {
+    calls.push(url);
+    const r = routes[url] ?? { status: 404, body: 'nf' };
+    return new Response(r.body ?? '', { status: r.status ?? 200 });
+  };
+  return { safe, calls };
+}
+
+describe('robots parsing', () => {
+  it('uses the * group and longest match, Allow wins ties', () => {
+    const r = parseRobots(robots);
+    expect(robotsAllows(r, '/p/widget')).toBe(true);
+    expect(robotsAllows(r, '/cart/add')).toBe(false);
+    expect(robotsAllows(r, '/private/x')).toBe(false);
+    expect(robotsAllows(r, '/private/ok')).toBe(true);
+    expect(robotsAllows(r, '/private/ok2')).toBe(false);
+  });
+});
+
+describe('createPoliteFetch', () => {
+  const opts = { hostIntervalMs: 0 };
+
+  it('treats missing robots.txt (404) as allow and 403 as blocked', async () => {
+    const a = fake({ 'https://a.test/p': { body: 'ok' } });
+    expect(await (await createPoliteFetch(a.safe, opts)('https://a.test/p')).text()).toBe('ok');
+    const b = fake({ 'https://b.test/robots.txt': { status: 403 }, 'https://b.test/p': { body: 'ok' } });
+    await expect(createPoliteFetch(b.safe, opts)('https://b.test/p')).rejects.toBeInstanceOf(BlockedError);
+    expect(b.calls).not.toContain('https://b.test/p');
+  });
+
+  it('fails closed on a robots.txt server error', async () => {
+    const c = fake({ 'https://c.test/robots.txt': { status: 503 }, 'https://c.test/p': {} });
+    await expect(createPoliteFetch(c.safe, opts)('https://c.test/p')).rejects.toThrow(/HTTP 503/);
+  });
+
+  it('honours Disallow and caches robots', async () => {
+    const d = fake({ 'https://d.test/robots.txt': { body: robots }, 'https://d.test/p': { body: 'x' } });
+    const f = createPoliteFetch(d.safe, { hostIntervalMs: 0 });
+    await expect(f('https://d.test/cart/1')).rejects.toBeInstanceOf(BlockedError);
+    await f('https://d.test/p');
+    await f('https://d.test/p');
+    expect(d.calls.filter((u) => u.endsWith('robots.txt'))).toHaveLength(1);
+  });
+
+  it('maps 403/429 to blocked and 404/410 to gone, without leaking query strings', async () => {
+    const e = fake({
+      'https://e.test/a?apiKey=SECRET': { status: 429 },
+      'https://e.test/b?apiKey=SECRET': { status: 410 },
+    });
+    const f = createPoliteFetch(e.safe, { hostIntervalMs: 0 });
+    const err = await f('https://e.test/a?apiKey=SECRET').catch((x: Error) => x);
+    expect(err).toBeInstanceOf(BlockedError);
+    expect(String((err as Error).message)).not.toContain('SECRET');
+    await expect(f('https://e.test/b?apiKey=SECRET')).rejects.toBeInstanceOf(GoneError);
+  });
+
+  it('spaces requests to one host by the interval, but not across hosts', async () => {
+    const sleeps: number[] = [];
+    let t = 0;
+    const g = fake({});
+    const f = createPoliteFetch(g.safe, {
+      hostIntervalMs: 5000,
+      now: () => t,
+      sleep: async (ms) => {
+        sleeps.push(ms);
+        t += ms;
+      },
+    });
+    await f('https://g.test/x').catch(() => {}); // robots (slot 0) then the page (slot 5000)
+    expect(sleeps).toEqual([5000]);
+    await f('https://h.test/x').catch(() => {});
+    expect(sleeps).toEqual([5000, 5000]); // h.test: robots free, page waits 5 s
+  });
+
+  it('caps concurrency', async () => {
+    let active = 0;
+    let peak = 0;
+    const safe: SafeFetch = async (url) => {
+      active++;
+      peak = Math.max(peak, active);
+      await new Promise((r) => setTimeout(r, 10));
+      active--;
+      return new Response(url.endsWith('robots.txt') ? '' : 'ok', { status: url.endsWith('robots.txt') ? 404 : 200 });
+    };
+    const f = createPoliteFetch(safe, { hostIntervalMs: 0, concurrency: 2 });
+    await Promise.all(Array.from({ length: 8 }, (_, i) => f(`https://i${i}.test/x`)));
+    expect(peak).toBe(2);
+  });
+
+  it('aborts while waiting for a slot', async () => {
+    const ac = new AbortController();
+    const h = fake({});
+    let t = 0;
+    let first = true;
+    const f = createPoliteFetch(h.safe, {
+      hostIntervalMs: 60_000,
+      now: () => t,
+      sleep: (ms, signal) =>
+        new Promise<void>((res, rej) => {
+          if (first) {
+            first = false;
+            t += ms;
+            res();
+          } else if (signal?.aborted) rej(signal.reason);
+          else signal?.addEventListener('abort', () => rej(signal.reason), { once: true });
+        }),
+    });
+    await f('https://j.test/x').catch(() => {});
+    const p = f('https://j.test/y', { signal: ac.signal });
+    ac.abort();
+    await expect(p).rejects.toThrow();
+  });
+});
