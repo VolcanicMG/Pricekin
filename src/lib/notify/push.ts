@@ -1,11 +1,10 @@
 import 'server-only';
-import { fetch } from 'undici';
 import { generateRequestDetails } from 'web-push';
 import { getSecret } from '@/lib/crypto/secrets';
 import { query, tx } from '@/lib/db';
 import { HttpError } from '@/lib/http/errors';
 import { obj, str } from '@/lib/http/validate';
-import { getVettedDispatcher } from '@/lib/net/safeFetch';
+import { safeFetch } from '@/lib/net/safeFetch';
 import type { NotificationKind, NotificationPayloads } from '@/lib/types';
 
 /** A notification's kind + payload, still discriminated. */
@@ -102,8 +101,8 @@ export function pushText(n: KindPayload): string {
 }
 
 /**
- * Delivers one notification to each of its user's subscriptions through the S1 vetted dispatcher,
- * no redirects (N1). 404/410 deletes the subscription; other failures are dropped (push is best-effort).
+ * Delivers one notification to each of its user's subscriptions through `safeFetch` (one outbound path):
+ * VAPID auth goes only to N1 push hosts, `redirect:'error'`, 10 s. 404/410 deletes the subscription; other failures are dropped (push is best-effort).
  * No VAPID key configured → nothing is sent.
  */
 export async function sendPush(notificationId: string, signal: AbortSignal): Promise<void> {
@@ -128,15 +127,19 @@ export async function sendPush(notificationId: string, signal: AbortSignal): Pro
       TTL: 24 * 3600,
     });
     // ponytail: sequential sends; fan out if users ever have many subscriptions.
-    const res = await fetch(d.endpoint, {
-      method: d.method,
-      headers: d.headers as Record<string, string>,
+    // The HTTP client sets Content-Length itself; everything else as strings.
+    const headers = Object.fromEntries(
+      Object.entries(d.headers as Record<string, string | number>).filter(([k]) => k.toLowerCase() !== 'content-length').map(([k, v]) => [k, String(v)]),
+    );
+    const res = await safeFetch(d.endpoint, {
+      method: 'POST',
+      headers,
       body: d.body as Uint8Array,
-      dispatcher: getVettedDispatcher(),
       redirect: 'error',
-      signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]),
+      timeoutMs: 10_000,
+      maxBytes: 4096,
+      signal,
     }).catch(() => null);
-    await res?.body?.cancel();
     if (res && (res.status === 404 || res.status === 410)) await query('delete from push_subscriptions where id = $1', [s.id]);
   }
 }

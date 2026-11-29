@@ -10,8 +10,7 @@ import { notifyMany } from './notify';
 import { isAllowedEndpoint, pushText, sendPush } from './push';
 
 const fetchMock = vi.hoisted(() => vi.fn());
-vi.mock('undici', async (orig) => ({ ...(await orig<typeof import('undici')>()), fetch: fetchMock }));
-vi.mock('@/lib/net/safeFetch', () => ({ getVettedDispatcher: () => 'vetted-dispatcher' }));
+vi.mock('@/lib/net/safeFetch', () => ({ safeFetch: fetchMock }));
 const vapid = vi.hoisted(() => ({ privateKey: '' }));
 vi.mock('@/lib/crypto/secrets', () => ({ getSecret: async (n: string) => (n === 'vapid_private_key' ? vapid.privateKey : null) }));
 
@@ -62,7 +61,7 @@ describe('N1 push subscriptions', () => {
     expect((await call(vapidRoute.GET, a)).status).toBe(404);
   });
 
-  it('sends encrypted push through the vetted dispatcher, no redirects; 410 deletes the subscription', async () => {
+  it('sends encrypted push through safeFetch, no redirects; 410 deletes the subscription', async () => {
     const k = createECDH('prime256v1');
     k.generateKeys();
     vapid.privateKey = k.getPrivateKey().toString('base64url');
@@ -84,7 +83,9 @@ describe('N1 push subscriptions', () => {
     await sendPush(n!.id, new AbortController().signal);
     expect(fetchMock).toHaveBeenCalledTimes(2);
     const [, init] = fetchMock.mock.calls[0]!;
-    expect(init).toMatchObject({ method: 'POST', redirect: 'error', dispatcher: 'vetted-dispatcher' });
+    expect(init).toMatchObject({ method: 'POST', redirect: 'error', timeoutMs: 10_000 });
+    expect(Object.keys(init.headers).map((k) => k.toLowerCase())).not.toContain('content-length');
+    expect(typeof init.headers.TTL).toBe('string');
     expect(init.headers['Content-Encoding']).toBe('aes128gcm');
     expect(init.headers.Authorization).toMatch(/^vapid t=/);
     expect(await query('select endpoint from push_subscriptions where user_id = $1', [a.id])).toEqual([{ endpoint: keep.endpoint }]);
