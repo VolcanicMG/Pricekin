@@ -1,13 +1,17 @@
 import 'server-only';
 import { query } from '@/lib/db';
 import type { DealStats, GetDealStats } from '@/lib/types';
-import { scoreDeal } from './score';
+import { scoreDeal, T } from './score';
 
 /** A7: SQL predicate for listing alias `l`; `v` is the viewer-id placeholder . */
 export const visibleListing = (v: string): string =>
   `(l.created_at <= now() - interval '30 days' or l.created_by = ${v}::uuid or exists (select 1 from listing_trackers t where t.listing_id = l.id and t.user_id = ${v}::uuid))`;
 
-type Latest = { product_id: string; listing_id: string; retailer: string; price_cents: number; in_stock: boolean; list_price_cents: number | null };
+/** L-8: ok listings, plus failed ('error') ones while their last point is fresh; `d` is the max-age-days placeholder. Needs aliases `l`, `pp`. */
+export const PRICEABLE = (d: string): string =>
+  `(l.status = 'ok' or (l.status = 'error' and pp.observed_at >= now() - make_interval(days => ${d}::int)))`;
+
+type Latest = { status: string; age_days: number; product_id: string; listing_id: string; retailer: string; price_cents: number; in_stock: boolean; list_price_cents: number | null };
 
 /**
  * Deal stats for many products as seen by `viewerId`, in a constant 4 queries (A7: listings created by others count
@@ -21,14 +25,14 @@ export async function getDealStatsBatch(productIds: string[], viewerId: string):
   const currency = typeof cur?.value === 'string' && cur.value ? cur.value : 'USD';
 
   const latest = await query<Latest>(
-    `select distinct on (l.id) l.product_id, l.id as listing_id, l.retailer, pp.price_cents, pp.in_stock, pp.list_price_cents
+    `select distinct on (l.id) l.status, extract(epoch from now() - pp.observed_at) / 86400 as age_days, l.product_id, l.id as listing_id, l.retailer, pp.price_cents, pp.in_stock, pp.list_price_cents
        from listings l join price_points pp on pp.listing_id = l.id
-      where l.product_id = any($1::uuid[]) and l.status = 'ok' and ${visibleListing('$2')}
+      where l.product_id = any($1::uuid[]) and ${PRICEABLE('$3')} and ${visibleListing('$2')}
       order by l.id, pp.observed_at desc`,
-    [productIds, viewerId],
+    [productIds, viewerId, T.staleErrorDays],
   );
   const series = await query<{ product_id: string; day: Date; cents: number }>(
-    `select l.product_id, date_trunc('day', pp.observed_at) as day, min(pp.price_cents)::int as cents
+    `select l.product_id, date_trunc('day', pp.observed_at, 'UTC') as day, min(pp.price_cents)::int as cents
        from price_points pp join listings l on l.id = pp.listing_id
       where l.product_id = any($1::uuid[]) and ${visibleListing('$2')} and pp.in_stock and pp.observed_at >= now() - interval '365 days'
       group by 1, 2 order by 2`,
@@ -54,7 +58,7 @@ export async function getDealStatsBatch(productIds: string[], viewerId: string):
       .sort((a, b) => a.price_cents - b.price_cents)
       .map((r) => ({ retailer: r.retailer, cents: r.price_cents, listingId: r.listing_id }));
     const score = scoreDeal({
-      now: new Date(), currency, current, listCents: best?.list_price_cents ?? null, others,
+      now: new Date(), currency, current, staleDays: best?.status === 'error' ? Math.floor(best.age_days) : null, listCents: best?.list_price_cents ?? null, others,
       series: series.filter((r) => r.product_id === productId),
       firstSeen: firsts.find((r) => r.product_id === productId)?.first ?? null,
     });

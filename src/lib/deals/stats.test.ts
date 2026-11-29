@@ -244,3 +244,29 @@ describe('merged products', () => {
     expect(h.points).toHaveLength(1);
   });
 });
+
+describe('L-8 stale error listings', () => {
+  const setStatus = (l: string, status: string) => query('update listings set status = $2 where id = $1', [l, status]);
+  it('L-8: a failed listing still prices for 3 days, with a plain reason; older, gone and blocked do not', async () => {
+    const p = await product();
+    const a = await listing(p, 'a.example');
+    await point(a, 1, 5000);
+    await setStatus(a, 'error');
+    const d = await getDealStats(p, V);
+    expect(d.current).toMatchObject({ cents: 5000, retailer: 'a.example' });
+    expect(d.reasons.join(' ')).toMatch(/Last price check at a\.example failed; showing the price from 1 day ago\./);
+
+    const q = await product();
+    const old = await listing(q, 'a.example');
+    await point(old, 4, 5000);
+    await setStatus(old, 'error');
+    expect((await getDealStats(q, V)).current).toBeNull();
+    for (const st of ['gone', 'blocked']) {
+      const r = await product();
+      const l = await listing(r, 'a.example');
+      await point(l, 0, 5000);
+      await setStatus(l, st);
+      expect((await getDealStats(r, V)).current).toBeNull();
+    }
+  });
+});

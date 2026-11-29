@@ -14,6 +14,8 @@ export const T = {
   nearLow: 1.03,
   /** Wait when the price is above 60 % of the window's prices. */
   waitPercentile: 60,
+  /** A failed ('error') listing's last price still counts for this many days (one blip must not hide the price). */
+  staleErrorDays: 3,
   /** Thin data: a list-price discount this big is worth mentioning. */
   listDiscount: 0.2,
   /** Another retailer this much cheaper (5 %) makes us say wait. */
@@ -39,6 +41,8 @@ export type ScoreInput = {
   series: { day: Date; cents: number }[];
   /** Earliest observation of any kind, or null when there is none. */
   firstSeen: Date | null;
+  /** Age in days when `current` comes from a listing whose last check failed (status 'error'), else null. */
+  staleDays?: number | null;
 };
 
 export type Score = Pick<DealStats, 'windows' | 'percentile365' | 'fakeSale' | 'seasonal' | 'verdict' | 'reasons' | 'historyDays'>;
@@ -145,6 +149,9 @@ export function scoreDeal(i: ScoreInput): Score {
     if (verdict === 'buy') verdict = 'fair';
   } else if (cheapestOther && verdict !== 'unknown') {
     reasons.push(`No other retailer we track beats ${current.retailer}.`);
+  }
+  if (i.staleDays != null) {
+    reasons.push(`Last price check at ${current.retailer} failed; showing the price from ${i.staleDays < 1 ? 'earlier today' : `${plural(i.staleDays, 'day')} ago`}.`);
   }
   if (!current.inStock) {
     reasons.push('It is out of stock right now, so this price may not be available.');

@@ -107,6 +107,27 @@ describe('search cost and consistency', () => {
   });
 });
 
+describe('L-13 / L-8 in search', () => {
+  it('L-13: the page edge cannot hide a better verdict inside the same relevance bucket', async () => {
+    await prod('Ranktium aaa', { price: 5000 });
+    await prod('Ranktium bbb', { price: 5000 });
+    const z = await prod('Ranktium zzz', { price: 5000 });
+    const [l] = await query<{ id: string }>('select id from listings where product_id = $1', [z]);
+    for (let i = 1; i < 45; i++) await query('insert into price_points (listing_id, observed_at, price_cents, in_stock) values ($1, now() - make_interval(days => $2::int), 10000, true)', [l!.id, i]);
+    const r = await search({ q: 'ranktium', limit: 2 }, U);
+    expect(r.results[0]!.productId).toBe(z);
+    expect(r.results[0]!.verdict).toBe('buy');
+  });
+
+  it('L-8: search price filter agrees with stats for a freshly failed listing', async () => {
+    const p = await prod('Staleium thing', { price: 2000 });
+    await query("update listings set status = 'error' where product_id = $1", [p]);
+    const r = await search({ q: 'staleium under $50' }, U);
+    expect(r.results.map((x) => x.productId)).toEqual([p]);
+    expect(r.results[0]!.best?.cents).toBe(2000);
+  });
+});
+
 describe('search merged products', () => {
   it('never returns a merged product', async () => {
     const p1 = await prod('Mergium placeholder');

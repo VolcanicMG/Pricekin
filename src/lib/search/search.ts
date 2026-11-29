@@ -1,16 +1,17 @@
 import 'server-only';
-import { getDealStatsBatch, visibleListing } from '@/lib/deals/stats';
+import { PRICEABLE, getDealStatsBatch, visibleListing } from '@/lib/deals/stats';
 import { query } from '@/lib/db';
 import type { ParsedQuery, Search, Verdict } from '@/lib/types';
 import { rewriteQuery } from './ai';
 import { CATEGORY_KEYWORDS, type Category } from './categories';
+import { T } from '@/lib/deals/score';
 import { parseQuery } from './parse';
 import { expandTerms } from './synonyms';
 
 const VERDICT_RANK: Record<Verdict, number> = { buy: 3, fair: 2, unknown: 1, wait: 0 };
 const FUZZY_MIN = 0.4;
 
-type Row = { id: string; title: string; image_id: string | null; ft: boolean; syn: boolean; wsim: number; score: number };
+type Row = { id: string; title: string; image_id: string | null; ft: boolean; syn: boolean; wsim: number; score: number; bucket: number };
 
 const likeEsc = (s: string): string => s.replace(/[\\%_]/g, '\\$&');
 
@@ -54,18 +55,18 @@ export const search: Search = async ({ q, ai, limit }, userId) => {
      latest as (
        select distinct on (l.id) l.product_id, pp.price_cents, pp.in_stock
          from listings l join price_points pp on pp.listing_id = l.id
-        where l.status = 'ok' and ${visibleListing('$9')} and l.product_id in (select id from cand)
+        where ${PRICEABLE('$10')} and ${visibleListing('$9')} and l.product_id in (select id from cand)
         order by l.id, pp.observed_at desc
      ),
      best as (
        select distinct on (product_id) product_id, price_cents from latest order by product_id, in_stock desc, price_cents
      )
-     select c.id, c.title, c.image_id, c.ft, c.syn, c.wsim, c.rank + c.wsim as score
+     select c.id, c.title, c.image_id, c.ft, c.syn, c.wsim, c.rank + c.wsim as score, round((c.rank + c.wsim) * 4)::int as bucket
        from cand c left join best b on b.product_id = c.id
       where ($4::int is null or b.price_cents >= $4) and ($5::int is null or b.price_cents <= $5)
-      order by score desc, c.title, c.id
+      order by bucket desc, score desc, c.title, c.id
       limit $7`,
-    [text, variant?.text ?? '', catPatterns, parsed.minCents ?? null, parsed.maxCents ?? null, specPatterns, lim, FUZZY_MIN, userId],
+    [text, variant?.text ?? '', catPatterns, parsed.minCents ?? null, parsed.maxCents ?? null, specPatterns, lim * 2, FUZZY_MIN, userId, T.staleErrorDays],
   );
 
   const swaps = variant?.swaps.map(([a, b]) => `${a}→${b}`).join(', ');
@@ -76,13 +77,13 @@ export const search: Search = async ({ q, ai, limit }, userId) => {
 
   const deals = await getDealStatsBatch(rows.map((r) => r.id), userId);
   const withDeals = rows.map((r, i) => ({ r, i, deal: deals.get(r.id)! }));
-  // Verdict only breaks ties within the SQL-cut page (constant query count per search).
-  withDeals.sort((a, b) => Math.round(b.r.score * 4) - Math.round(a.r.score * 4) || VERDICT_RANK[b.deal.verdict] - VERDICT_RANK[a.deal.verdict] || a.i - b.i);
+  // R1: relevance bucket, then verdict, then SQL order; over-fetched 2x so the cut to `limit` happens after verdict ordering.
+  withDeals.sort((a, b) => b.r.bucket - a.r.bucket || VERDICT_RANK[b.deal.verdict] - VERDICT_RANK[a.deal.verdict] || a.i - b.i);
 
   return {
     parsed,
     usedAi,
-    results: withDeals.map(({ r, deal }) => ({
+    results: withDeals.slice(0, lim).map(({ r, deal }) => ({
       productId: r.id,
       title: r.title,
       ...(r.image_id ? { imageId: r.image_id } : {}),
