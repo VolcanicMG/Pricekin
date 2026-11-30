@@ -9,10 +9,11 @@ const LONG_WORD = 'W'.repeat(80);
 const longTitle = `${'Ｗ'.repeat(40)}${'M'.repeat(160)} ${'x'.repeat(99)}`.slice(0, 300);
 const longNotes = `${'https://shop.example.com/' + 'a'.repeat(400)} ${'lorem '.repeat(260)}`.slice(0, 2000);
 
-test('longest strings at 320 px: wishlist, item, group, notifications, account', async ({ page }) => {
+test('longest strings at 320 px: wishlist, item, group, notifications, account, admin settings', async ({ page }) => {
   const id = uniq();
   const email = `${'e'.repeat(60)}-${id}@${'d'.repeat(60)}.invalid`;
   const { userId, token } = seedUser(LONG_WORD, email);
+  sql(`update users set role = 'admin' where id = '${userId}'`); // admin pages too (v0.13 two-factor panel)
   const groupId = sql(`insert into groups (name, created_by) values ('${'Ǥ'.repeat(100)}', '${userId}') returning id`).split('\n')[0];
   sql(`insert into group_members (group_id, user_id, role) values ('${groupId}', '${userId}', 'admin')`);
   const itemId = sql(
@@ -24,7 +25,7 @@ test('longest strings at 320 px: wishlist, item, group, notifications, account',
   sql(`insert into saved_searches (user_id, q, max_cents) values ('${userId}', '${'q'.repeat(200)}', 999999999)`);
   await signIn(page, token);
 
-  for (const path of ['/wishlist', `/groups/${groupId}`, '/groups', '/occasions', '/notifications', '/account', '/saved-searches', '/tracking']) {
+  for (const path of ['/wishlist', `/groups/${groupId}`, '/groups', '/occasions', '/notifications', '/account', '/saved-searches', '/tracking', '/admin/settings']) {
     await page.goto(path);
     await expect(page.getByRole('main')).toBeVisible();
     await test.step(`no overflow on ${path}`, () => noOverflow(page));

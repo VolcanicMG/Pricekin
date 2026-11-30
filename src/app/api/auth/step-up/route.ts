@@ -6,7 +6,8 @@ import { body, obj, opt } from '@/lib/http/validate';
 
 const Body = obj({ password: passwordIn, totp: opt(factorCode) });
 
-export const POST = route({ auth: 'user', rate: 'auth' }, async (req, ctx) => {
+// allowTotpPending: a policy-pending user must step up (password) before enrolling (v0.13).
+export const POST = route({ auth: 'user', rate: 'auth', allowTotpPending: true }, async (req, ctx) => {
   const b = await body(req, Body);
   return withCookie(null, await stepUp(req, ctx.session.userId, ctx.ipPrefix, { password: b.password, code: b.totp }));
 });

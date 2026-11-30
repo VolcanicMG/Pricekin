@@ -217,7 +217,7 @@ describe('step-up (H4d)', () => {
     expect((await stepUpPOST(rq({ password: PW }, c2))).status).toBe(423);
   });
 
-  it('starting TOTP enrollment needs step-up (or a policy-pending session)', async () => {
+  it('starting TOTP enrollment always needs a fresh step-up', async () => {
     const u = await mkUser();
     const c = await signIn(u.email);
     expect(await code(await totpPOST(rq(undefined, c)))).toBe('step_up_required');
@@ -262,19 +262,40 @@ describe('TOTP policy (v0.13)', () => {
     expect([await status(mc), await status(ac)]).toEqual([200, 200]);
   });
 
-  it('a covered user enrolls without step-up, gets a full session, and logout works while pending', async () => {
+  it('a covered user must step up (password only) to enroll, then gets a full session; logout works while pending', async () => {
     await setPolicy('everyone');
     const u = await mkUser();
     const c = await signIn(u.email);
-    const begin = await totpPOST(rq(undefined, c));
+    expect(await code(await totpPOST(rq(undefined, c)))).toBe('step_up_required');
+    const up = cookieOf(await stepUpPOST(rq({ password: PW }, c)));
+    const begin = await totpPOST(rq(undefined, up));
     expect(begin.status).toBe(200);
     const { secret } = (await begin.json()) as { secret: string };
-    const done = await totpPOST(rq({ code: hotp(base32Decode(secret), currentStep()) }, c));
+    const done = await totpPOST(rq({ code: hotp(base32Decode(secret), currentStep()) }, up));
     expect((await sessionsGET(get(cookieOf(done)))).status).toBe(200);
     const other = await mkUser();
     const oc = await signIn(other.email);
     expect((await logoutPOST(rq(undefined, oc))).status).toBe(204);
     expect((await meGET(get(oc))).status).toBe(401);
+  });
+
+  it('a stolen pending cookie with a stale step-up cannot begin enrollment', async () => {
+    await setPolicy('everyone');
+    const u = await mkUser();
+    const up = cookieOf(await stepUpPOST(rq({ password: PW }, await signIn(u.email))));
+    await query("update sessions set step_up_at = now() - interval '6 minutes' where user_id = $1", [u.id]);
+    expect(await code(await totpPOST(rq(undefined, up)))).toBe('step_up_required');
+    expect(await query('select 1 from users where id = $1 and totp_secret_enc is not null', [u.id])).toHaveLength(0);
+  });
+
+  it('GET /api/me reports totpRequired from the policy', async () => {
+    const m = await mkUser();
+    const c = await signIn(m.email);
+    expect(await (await meGET(get(c))).json()).toMatchObject({ totpRequired: false });
+    await setPolicy('admins');
+    expect(await (await meGET(get(c))).json()).toMatchObject({ totpRequired: false });
+    await setPolicy('everyone');
+    expect(await (await meGET(get(c))).json()).toMatchObject({ totpRequired: true });
   });
 
   it('disable is allowed unless the policy covers the role', async () => {

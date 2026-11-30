@@ -57,7 +57,7 @@ export const lastAdmin = (e: unknown): never => {
 export function errorText(e: unknown): string {
   if (!(e instanceof ApiFailure)) return 'Something went wrong. Try again.';
   switch (e.code) {
-    case 'step_up_required': return 'Confirm your password and code to continue.';
+    case 'step_up_required': return 'Confirm your password (and code, if you use two-factor) to continue.';
     case 'rate_limited': return 'Too many requests. Wait a moment and try again.';
     case 'busy': return 'The server is busy. Try again in a few seconds.';
     case 'not_found': return 'Not found.';

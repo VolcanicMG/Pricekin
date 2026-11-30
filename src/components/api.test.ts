@@ -20,7 +20,7 @@ describe('api()', () => {
     const err = await api('/api/x', { method: 'PUT' }).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(ApiFailure);
     expect((err as ApiFailure).code).toBe('step_up_required');
-    expect(errorText(err)).toMatch(/password and code/);
+    expect(errorText(err)).toMatch(/password \(and code, if you use two-factor\)/);
   });
 });
 

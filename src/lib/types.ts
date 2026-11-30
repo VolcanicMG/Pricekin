@@ -86,6 +86,8 @@ export type Me = {
   tz: string;
   totpEnabled: boolean;
   totpPending: boolean;
+  /** The admin's TOTP policy (v0.13) covers this account: TOTP can't be turned off. */
+  totpRequired: boolean;
   /** Last step-up (H4d); valid for 5 min. */
   stepUpAt: string | null;
   createdAt: string;

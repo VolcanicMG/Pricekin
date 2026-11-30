@@ -30,7 +30,7 @@ export async function getMe(s: Session): Promise<Me> {
   if (!u) throw new HttpError('unauthenticated');
   return {
     id: u.id, email: u.email, displayName: u.display_name, role: u.role, tz: u.tz, totpEnabled: u.totp_enabled,
-    totpPending: s.totpPending, stepUpAt: s.stepUpAt?.toISOString() ?? null, createdAt: u.created_at.toISOString(),
+    totpPending: s.totpPending, totpRequired: totpPolicyCovers(await getTotpPolicy(), u.role), stepUpAt: s.stepUpAt?.toISOString() ?? null, createdAt: u.created_at.toISOString(),
   };
 }
 
@@ -137,11 +137,11 @@ export async function consumeResetToken(token: string, newPassword: string, ipPr
 }
 
 /**
- * POST /api/auth/totp (no body): starts enrollment. Needs a `totpPending` session (policy) or a fresh step-up
- * (H4d), and TOTP must be off.
+ * POST /api/auth/totp (no body): starts enrollment. Always needs a fresh step-up (H4d), even for a
+ * policy-pending session, so a stolen cookie alone can't bind an attacker's authenticator. TOTP must be off.
  */
 export async function beginTotp(s: Session, stepUpFresh: boolean): Promise<{ otpauthUri: string; secret: string }> {
-  if (!s.totpPending && !stepUpFresh) throw new HttpError('step_up_required');
+  if (!stepUpFresh) throw new HttpError('step_up_required');
   const [u] = await query<{ email: string }>('select email from users where id = $1', [s.userId]);
   const out = u && (await startEnrollment(s.userId, u.email));
   if (!out) throw new HttpError('conflict', 409, 'TOTP is already enabled');

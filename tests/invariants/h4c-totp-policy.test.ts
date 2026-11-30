@@ -25,8 +25,8 @@ describe('H4c TOTP policy (v0.13)', () => {
   const all = exportsWithOpts();
   const gated = all.filter((e) => e.auth === 'user' || e.auth === 'admin');
 
-  it('the enrollment allowlist is exactly GET /api/me and POST /api/auth/totp', () => {
-    expect(all.filter((e) => e.enroll).map((e) => `${e.method} ${e.path}`).sort()).toEqual(['GET /api/me', 'POST /api/auth/totp']);
+  it('the enrollment allowlist is exactly GET /api/me, POST /api/auth/step-up and POST /api/auth/totp', () => {
+    expect(all.filter((e) => e.enroll).map((e) => `${e.method} ${e.path}`).sort()).toEqual(['GET /api/me', 'POST /api/auth/step-up', 'POST /api/auth/totp']);
   });
 
   it("'everyone': an unenrolled member and admin (even stepped up) reach nothing else; admin routes 404 members", async () => {
