@@ -40,6 +40,7 @@ describe('jsonld', () => {
       imageUrl: 'https://shop.example.com/img/atr2-1.jpg',
       unitQty: null,
       unitKind: null,
+      finalUrl: u.href,
     });
   });
 
@@ -191,5 +192,45 @@ describe('R-7: non-positive prices are not prices', () => {
     expect(toCents(0)).toBeNull();
     expect(toCents('19.99')).toBe(1999);
     expect(toCents('$1,299.00')).toBe(129900);
+  });
+
+  it('audit: a sub-cent price is not a $0.00 price', () => {
+    expect(toCents(0.004)).toBeNull();
+    expect(toCents('0.004')).toBeNull();
+    expect(toCents(0.005)).toBe(1);
+  });
+
+  it('audit: shopify integer cents are capped like toCents (no int overflow at insert)', async () => {
+    resetShopifyCurrency();
+    const u = new URL('https://big.example.com/products/x');
+    const js = (price: number) => JSON.stringify({ id: 1, title: 'X', variants: [{ id: 2, price, available: true }] });
+    await expect(extract(u, net({ 'https://big.example.com/products/x.js': { body: js(3_000_000_000) } }).f, sig())).rejects.toThrow();
+    resetShopifyCurrency();
+    expect((await extract(u, net({ 'https://big.example.com/products/x.js': { body: js(2_000_000_000) } }).f, sig())).priceCents).toBe(2_000_000_000);
+  });
+});
+
+describe('audit: JSON-LD ProductGroup amplification', () => {
+  it('a group with ~40k junk keys and 200 variants parses fast (variants copy only the fields we read)', async () => {
+    const g: Record<string, unknown> = { '@type': 'ProductGroup', name: 'X', brand: 'B' };
+    for (let i = 0; i < 40_000; i++) g[`k${i}`] = 0;
+    g.hasVariant = Array.from({ length: 200 }, (_, i) => ({ sku: `v${i}`, offers: { price: String(10 + i) } }));
+    const html = `<script type="application/ld+json">${JSON.stringify(g)}</script>`;
+    expect(html.length).toBeGreaterThan(400_000);
+    const u = new URL('https://s.example/p');
+    const f = async () => new Response(html);
+    const t = performance.now();
+    const r = await extract(u, f, sig());
+    expect(performance.now() - t).toBeLessThan(100);
+    // inherited group fields still reach the variant
+    expect(r).toMatchObject({ title: 'X', brand: 'B', externalId: 'v0', priceCents: 1000 });
+  });
+
+  it('reports the URL after redirects (R1 check) and falls back to the request URL', async () => {
+    const html = fx('product-jsonld.html');
+    const u = new URL('https://shop.example.com/p/a');
+    const moved = Object.defineProperty(new Response(html), 'url', { value: 'https://shop.example.com/p/b' });
+    expect((await extract(u, async () => moved, sig())).finalUrl).toBe('https://shop.example.com/p/b');
+    expect((await extract(u, async () => new Response(html), sig())).finalUrl).toBe(u.href);
   });
 });

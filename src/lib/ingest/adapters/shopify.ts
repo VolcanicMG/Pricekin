@@ -1,7 +1,7 @@
 import { cleanText } from '../clean';
 import type { Adapter } from './types';
 import type { PoliteFetch } from '../politeFetch';
-import { imageUrl, parseJson, pickGtin, readText, toCents } from './util';
+import { imageUrl, MAX_CENTS, parseJson, pickGtin, readText, toCents } from './util';
 
 type J = Record<string, unknown>;
 const isObj = (v: unknown): v is J => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -34,7 +34,7 @@ async function storeCurrency(origin: string, f: PoliteFetch, signal: AbortSignal
 }
 
 /** `.js` prices are integer cents; a string is a decimal amount (older/odd themes). */
-const cents = (v: unknown): number | null => (typeof v === 'number' ? (Number.isSafeInteger(v) && v > 0 ? v : null) : toCents(v));
+const cents = (v: unknown): number | null => (typeof v === 'number' ? (Number.isSafeInteger(v) && v > 0 && v <= MAX_CENTS ? v : null) : toCents(v));
 
 /** Shopify storefronts via `/products/<handle>.js` (integer-cents prices, per-variant `available`); picks `?variant=` or the first variant. */
 export const shopify: Adapter = {
@@ -44,7 +44,8 @@ export const shopify: Adapter = {
   async extract(u, f, signal, currency) {
     const handle = HANDLE.exec(u.pathname)![1]!.replace(/\.(json|js)$/i, '');
     const js = new URL(`${u.origin}/products/${handle}.js`);
-    const data = parseJson(await readText(await f(js.href, { signal }), 1024 * 1024));
+    const res = await f(js.href, { signal });
+    const data = parseJson(await readText(res, 1024 * 1024));
     const p = isObj(data) ? data : null;
     const variants = p && Array.isArray(p.variants) ? p.variants.filter(isObj) : [];
     if (!p || !variants.length) throw new Error('not a Shopify product');
@@ -73,6 +74,7 @@ export const shopify: Adapter = {
       imageUrl: imageUrl(img, u),
       unitQty: null,
       unitKind: null,
+      finalUrl: res.url || js.href,
     };
   },
 };

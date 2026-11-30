@@ -1,4 +1,4 @@
-# Pricekin — team contract (v0.13)
+# Pricekin — team contract (v0.15)
 
 Owner: `pricekin-lead`. Roles never edit this file; ask the lead. Changes are committed on `main` and announced to every role. Rule IDs (A/C/H/S/N/R) are what reviewers cite.
 
@@ -404,6 +404,17 @@ Subscription endpoints must be `https:`, port 443, host in an allowlist (`fcm.go
 - **Disabling:** `DELETE /api/auth/totp` (step-up) works for any role unless the policy covers the user's role → **403 `totp_required`**. `Me` gains `totpRequired: boolean` (the policy covers this account), so Account hides "Turn off" and says "Required by your admin". `scripts/reset-totp.ts` and recovery codes are unchanged.
 - **H4d step-up:** password only for a user without TOTP; password + TOTP (or a recovery code) for an enrolled user, whatever the policy.
 - **Known trade-off:** with the policy off, an admin account is protected by its password alone. The Settings page and README recommend requiring it for admins.
+
+## v0.15 amendments (security audit, 11-30)
+- **R1, redirects.** `trackUrl` refuses shortener/redirector links up front (400 "redirect/short links aren't supported; paste the store's own link"): known shorteners (`amzn.to`, `a.co`, `bit.ly`, `t.co`, `tinyurl.com`, `goo.gl`, `ow.ly`, `buff.ly`, `rebrand.ly`, …), `google.<tld>/url`, `go.skimresources.com`, `prf.hn`, and any `cleanUrl` redirector it couldn't unwrap (`isRedirectLink`, `cleanUrl.ts`). Wishlist item URLs get the same 400 on create and edit; `wishlist.track_item` treats a 400 from `trackUrl` as done (no retry). `discoverProducts` drops these URLs before they use a discovery slot.
+  - **At check time (defence in depth, lenient):** a listing is `gone` only when its final URL is a shortener/redirector (`isRedirectLink`) or carries an affiliate/commission param (`hasAffiliateParams`: the `GLOBAL_PARAMS` set or Amazon `tag`). Store-domain moves (`x.myshopify.com` → own domain, country domains) and `utm_*`-only redirects stay `ok`.
+- **R1, store links shown.** `ProductPage.listings[].url` and `MyListingRow.url` are `string | null` (types.ts): null unless the listing has had a successful check (a price point) and isn't `gone`/`blocked` (`vouchedUrl`, `cleanUrl.ts`). The UI then shows the retailer as plain text. The stored `listings.url` is never rewritten.
+- **R1 lists widened:** `hasAffiliateParams`/`GLOBAL_PARAMS` add `wmlspartner`, `affiliates_ad_id`, `aff_sub`, `subid`, `clickref` (also stripped by `cleanUrl` on every host); `isRedirectLink` adds `l.facebook.com/l.php`, `lm.facebook.com`, `goto.walmart.com`, `*.7tiv.net`, `howl.me`, `shop-links.co`, `linktr.ee`; the awin `/cread.php` path matches case-insensitively.
+- **S1/H12, redirects in ingest.** politeFetch follows redirects itself (≤3) over `safeFetchHop` (safeFetch for one hop: same vetting, a 3xx comes back unfollowed). Every hop is re-vetted (`vetUrl`, no https→http), robots-checked and host-spaced; `res.url` is the final hop. robots.txt redirects are followed the same way (host-spaced, not robots-checked). Other safeFetch callers are unchanged.
+- **trackUrl** also runs `assertSafeTarget`, so an explicit `https:80` / `http:443` writes no row.
+- **Price sanity:** a sub-cent price is not a price (`toCents` → null); Shopify integer cents cap at 2e9 like `toCents`. A DB error while storing a check result goes through the failure backoff (`error`), not a re-run every lease.
+- **H12, JSON-LD:** ProductGroup variants inherit only the fields the extractor reads (no full-group spread).
+- **AI:** OpenAI web search sends `max_tool_calls: 3` (matches Anthropic's `max_uses: 3`).
 
 ## Definition of done (every role)
 Own colocated tests green, `npm run typecheck` + `npm run lint` clean, gitreach_finish verdict in the `done` message. UI: no text overflow at the longest real string at 320 px wide; axe clean; signature-ui style.

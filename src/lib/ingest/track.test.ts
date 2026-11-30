@@ -76,6 +76,49 @@ describe('POST /api/track', () => {
     expect((await post(u.cookie, { url: 'https://shop.example.com:443/ok' })).status).toBe(200);
   });
 
+  it('R1 v0.15: GET /api/listings?mine shows no store URL until a successful check, and none once gone', async () => {
+    const u = await signedIn();
+    const url = U();
+    const { listingId } = await (await post(u.cookie, { url })).json();
+    const urlOf = async () => ((await (await list(u.cookie)).json()) as { listingId: string; url: string | null }[]).find((r) => r.listingId === listingId)!.url;
+    expect(await urlOf()).toBeNull(); // never checked
+    await query('insert into price_points (listing_id, observed_at, price_cents, in_stock) values ($1, now(), 1000, true)', [listingId]);
+    expect(await urlOf()).toBe(url);
+    await query("update listings set status = 'gone' where id = $1", [listingId]);
+    expect(await urlOf()).toBeNull();
+  });
+
+  it('audit NIT: an explicit non-default port (https:80, http:443) writes no row', async () => {
+    const u = await signedIn();
+    const before = await counts();
+    for (const bad of ['https://shop.example.com:80/a', 'http://shop.example.com:443/a']) {
+      expect((await post(u.cookie, { url: bad })).status, bad).toBe(400);
+    }
+    expect(await counts()).toEqual(before);
+  });
+
+  it('R1: shortener/redirector links are refused up front with a helpful message, no row written', async () => {
+    const u = await signedIn();
+    const before = await counts();
+    for (const bad of [
+      'https://amzn.to/3AbCdEf', 'https://a.co/d/xyz', 'https://bit.ly/3xyz', 'https://t.co/abc', 'https://tinyurl.com/abc', 'https://goo.gl/abc',
+      'https://ow.ly/abc', 'https://buff.ly/abc', 'https://rebrand.ly/abc',
+      'https://www.google.com/url?q=https://www.amazon.com/dp/B000?tag=evil-20',
+      'https://go.skimresources.com/?id=1X1&url=https%3A%2F%2Fwww.bestbuy.com%2Fsite%2Fx',
+      'https://prf.hn/click/camref:1/destination:https%3A%2F%2Fwww.apple.com%2Fshop%2Fx',
+      'https://click.linksynergy.com/deeplink?id=abc',
+      'https://rover.ebay.com/rover/1/711-53200-19255-0/1?mpre=https%3A%2F%2Fwww.ebay.com%2Fitm%2F1&campid=5',
+    ]) {
+      const r = await post(u.cookie, { url: bad });
+      expect(r.status, bad).toBe(400);
+      expect((await r.json()).error.message, bad).toMatch(/paste the store's own link/);
+    }
+    expect(await counts()).toEqual(before);
+    // a redirector whose destination is in the URL is still unwrapped and tracked (R1 cleaning)
+    const ok = await post(u.cookie, { url: `https://click.linksynergy.com/deeplink?murl=${encodeURIComponent(U())}` });
+    expect(ok.status).toBe(200);
+  });
+
   it('C2-3: tracks without fetching; the listing is pending (ok, no price points, due now)', async () => {
     const u = await signedIn();
     const r = await post(u.cookie, { url: `https://www.amazon.com/Widget/dp/B0ABC12345?tag=blog-20&th=1` });
@@ -219,7 +262,7 @@ describe('GET /api/listings?mine and DELETE /api/listings/:id/track', () => {
     const rows = await (await list(a.cookie)).json();
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({ listingId, currentCents: null, status: 'ok' });
-    expect(rows[0].url).toContain('shop');
+    expect(rows[0].url).toBeNull(); // R1 v0.15: never checked yet, so no store link
 
     expect((await del(a.cookie, listingId, false)).status).toBe(403);
     expect((await del(a.cookie, listingId)).status).toBe(204);

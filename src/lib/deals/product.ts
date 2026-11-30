@@ -1,6 +1,7 @@
 import 'server-only';
 import { query } from '@/lib/db';
 import { HttpError } from '@/lib/http/errors';
+import { vouchedUrl } from '@/lib/ingest/cleanUrl';
 import type { PriceHistory, ProductPage } from '@/lib/types';
 import { getDealStats, resolveProductId } from './stats';
 import { visibleListing } from './visibility';
@@ -56,7 +57,7 @@ export async function getProductPage(requested: string, viewerId: string): Promi
     id: p.id, title: p.title, brand: p.brand, category: p.category, gtin: p.gtin, model: p.model,
     unitQty: p.unit_qty == null ? null : Number(p.unit_qty), unitKind: p.unit_kind, imageId: p.image_id,
     listings: ls.map((l) => ({
-      id: l.id, retailer: l.retailer, url: l.url, status: l.status, hadAffiliateTag: l.had_affiliate_tag,
+      id: l.id, retailer: l.retailer, url: vouchedUrl({ url: l.url, status: l.status, hasPrice: l.price_cents !== null }), status: l.status, hadAffiliateTag: l.had_affiliate_tag,
       currentCents: l.price_cents, inStock: l.in_stock, lastCheckedAt: l.last_checked_at?.toISOString() ?? null,
     })),
     externalHistory: externalHistoryFor(ls),

@@ -1,4 +1,5 @@
 import { query, tx } from '@/lib/db';
+import { HttpError } from '@/lib/http/errors';
 import { arr, obj } from '@/lib/http/validate';
 import { notifyMany, PUSH_JOB } from '@/lib/notify/notify';
 import { sendPush } from '@/lib/notify/push';
@@ -63,7 +64,17 @@ export const jobs: JobHandlers = {
       [itemId],
     );
     if (!it) return;
-    const { productId } = await trackUrl(it.url, it.owner_id);
+    let productId: string;
+    try {
+      ({ productId } = await trackUrl(it.url, it.owner_id));
+    } catch (err) {
+      // a URL trackUrl refuses (e.g. a shortener saved before v0.15) never becomes trackable: done, no retries
+      if (err instanceof HttpError && err.status === 400) {
+        console.warn(JSON.stringify({ msg: 'track_item: URL refused, not tracking', itemId }));
+        return;
+      }
+      throw err;
+    }
     // Only if the URL is still the one we tracked.
     await query('update items set product_id = $2 where id = $1 and url = $3', [itemId, productId, it.url]);
   },

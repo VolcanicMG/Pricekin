@@ -6,7 +6,7 @@ import { enqueue, enqueueItemJob } from '@/lib/notify/notify';
 import type { Contributor, FundedState, GrabState, ItemMode, ItemStatus, MemberItem, OwnGrab, OwnerItem } from '@/lib/types';
 import { notFound, uuid } from './common';
 import { ITEM_UNSHARED_JOB } from './groups';
-import { cleanUrl } from './seams';
+import { cleanUrl, isRedirectLink, REDIRECT_LINK_MESSAGE } from './seams';
 
 /** Job: tell grabbers an item they grabbed was removed (A3). Payload `{ itemIds }`. */
 export const ITEM_REMOVED_JOB = 'wishlist.item_removed';
@@ -220,10 +220,12 @@ async function assertMyOccasion(ownerId: string, occasionId: string | null | und
   if (!r) throw notFound();
 }
 
-/** R1: http(s)-validated upstream, then stripped of affiliate/tracking params. */
+/** R1: http(s)-validated upstream, then stripped of affiliate/tracking params; shortener/redirector links are refused (400). */
 function clean(u: string | null | undefined): { url: string | null | undefined; stripped: boolean } {
   if (u == null) return { url: u, stripped: false };
-  return cleanUrl(u);
+  const r = cleanUrl(u);
+  if (isRedirectLink(r.url)) throw new HttpError('bad_request', 400, REDIRECT_LINK_MESSAGE);
+  return r;
 }
 
 const withFlag = (item: OwnerItem, stripped: boolean): OwnerItem => (stripped ? { ...item, cleanedAffiliateTag: true } : item);

@@ -211,7 +211,8 @@ export type ProductPage = {
   unitQty: number | null;
   unitKind: string | null;
   imageId: string | null;
-  listings: { id: string; retailer: string; url: string; status: 'ok' | 'blocked' | 'gone' | 'error'; hadAffiliateTag: boolean; currentCents: number | null; inStock: boolean | null; lastCheckedAt: string | null }[];
+  /** `url` is null unless the listing had a successful check and isn't gone/blocked (R1, v0.15): render the retailer as plain text. */
+  listings: { id: string; retailer: string; url: string | null; status: 'ok' | 'blocked' | 'gone' | 'error'; hadAffiliateTag: boolean; currentCents: number | null; inStock: boolean | null; lastCheckedAt: string | null }[];
   deal: DealStats;
   /** v0.8: plain outbound link to camelcamelcamel for Amazon listings with an ASIN; never fetched. */
   externalHistory: { label: 'camelcamelcamel'; url: string } | null;
@@ -226,7 +227,8 @@ export type MyListingRow = {
   productId: string;
   title: string;
   retailer: string;
-  url: string;
+  /** Null unless the listing had a successful check and isn't gone/blocked (R1, v0.15). */
+  url: string | null;
   status: 'ok' | 'blocked' | 'gone' | 'error';
   currentCents: number | null;
   trackedAt: string;

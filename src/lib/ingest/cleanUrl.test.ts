@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { cleanUrl, retailerOf } from './cleanUrl';
+import { cleanUrl, hasAffiliateParams, isRedirectLink, retailerOf, vouchedUrl } from './cleanUrl';
 
 const T = 'https://www.target.com/p/widget/-/A-123?color=red';
 
@@ -85,5 +85,37 @@ describe('F: retailer alias prefixes', () => {
     expect(retailerOf('https://m.www.x.com/p')).toBe('www.x.com');
     expect(retailerOf('https://shop.x.com/p')).toBe('shop.x.com');
     expect(retailerOf('https://evil.square.site/p')).not.toBe(retailerOf('https://victim.square.site/p'));
+  });
+});
+
+describe('R1 v0.15: redirector / affiliate / vouched-link predicates', () => {
+  it('isRedirectLink covers shorteners, social/affiliate click-trackers and an uppercase awin path', () => {
+    for (const u of [
+      'https://l.facebook.com/l.php?u=https%3A%2F%2Fshop.example%2Fp', 'https://lm.facebook.com/l.php?u=x', 'https://goto.walmart.com/c/1/2/3',
+      'https://abc.7tiv.net/c/1', 'https://howl.me/abc', 'https://shop-links.co/123', 'https://linktr.ee/someone',
+      'https://www.awin1.com/CREAD.PHP?awinmid=1', 'https://amzn.to/x', 'https://www.google.com/url?q=x',
+    ]) expect(isRedirectLink(u), u).toBe(true);
+    for (const u of ['https://www.facebook.com/l.php', 'https://l.facebook.com/other', 'https://www.walmart.com/ip/1', T]) expect(isRedirectLink(u), u).toBe(false);
+  });
+
+  it('hasAffiliateParams covers the widened affiliate keys, not utm alone', () => {
+    for (const k of ['wmlspartner', 'affiliates_ad_id', 'aff_sub', 'subid', 'clickref', 'irclickid']) {
+      expect(hasAffiliateParams(`https://shop.example/p?${k}=1`), k).toBe(true);
+    }
+    expect(hasAffiliateParams('https://www.amazon.com/dp/B0ABC12345?tag=x-20')).toBe(true);
+    expect(hasAffiliateParams('https://shop.example/p?tag=x&utm_source=y')).toBe(false);
+  });
+
+  it('awin unwrap matches the path case-insensitively', () => {
+    expect(cleanUrl(`https://www.awin1.com/CREAD.PHP?awinmid=1&ued=${encodeURIComponent(T)}`).url).toBe(T);
+  });
+
+  it('vouchedUrl: only a checked (priced) listing that is not gone/blocked exposes its URL', () => {
+    const url = 'https://shop.example/p';
+    expect(vouchedUrl({ url, status: 'ok', hasPrice: true })).toBe(url);
+    expect(vouchedUrl({ url, status: 'error', hasPrice: true })).toBe(url);
+    expect(vouchedUrl({ url, status: 'ok', hasPrice: false })).toBeNull();
+    expect(vouchedUrl({ url, status: 'gone', hasPrice: true })).toBeNull();
+    expect(vouchedUrl({ url, status: 'blocked', hasPrice: true })).toBeNull();
   });
 });

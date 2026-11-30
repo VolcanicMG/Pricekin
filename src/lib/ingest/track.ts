@@ -2,8 +2,9 @@ import 'server-only';
 import { isIP } from 'node:net';
 import { tx } from '@/lib/db';
 import { HttpError } from '@/lib/http/errors';
+import { assertSafeTarget } from '@/lib/net/safeFetch';
 import { MAX_LISTINGS_GLOBAL, MAX_NEW_LISTINGS_PER_USER_DAY, MAX_TRACKED_PER_USER } from './caps';
-import { cleanUrl, retailerOf } from './cleanUrl';
+import { cleanUrl, isRedirectLink, REDIRECT_LINK_MESSAGE, retailerOf } from './cleanUrl';
 import { createPlaceholderProduct } from './match';
 
 const bad = (m: string) => new HttpError('bad_request', 400, m);
@@ -13,8 +14,17 @@ function assertPublicTarget(clean: string): void {
   const u = new URL(clean);
   const host = u.hostname.toLowerCase().replace(/\.$/, '');
   if (isIP(host.replace(/^\[|\]$/g, '')) !== 0) throw bad('IP addresses are not allowed');
-  if (u.port && u.port !== '80' && u.port !== '443') throw bad('port not allowed');
+  // WHATWG blanks the scheme-default port, so any explicit one (https:80, http:443) is wrong
+  if (u.port) throw bad('port not allowed');
   if (!host.includes('.') || /\.(localhost|local|internal|lan|home\.arpa)$/.test(host)) throw bad('host not allowed');
+  // everything else safeFetch would refuse, so no row is written for it
+  try {
+    assertSafeTarget(clean);
+  } catch {
+    throw bad('URL not allowed');
+  }
+  // R1: a shortener/redirector could resolve to an affiliate-tagged store URL
+  if (isRedirectLink(clean)) throw bad(REDIRECT_LINK_MESSAGE);
 }
 
 /**
@@ -24,7 +34,7 @@ function assertPublicTarget(clean: string): void {
  * @param url Pasted URL; must be http(s).
  * @param userId Tracking user.
  * @returns Ids, `created` (true only when this call added the user's tracker, DB-decided), plus `cleanedAffiliateTag` when an affiliate/tracking param was removed.
- * @throws HttpError bad_request (bad/unsafe URL), conflict (user cap), busy (global cap).
+ * @throws HttpError bad_request (bad/unsafe URL, shortener/redirector link), conflict (user cap), busy (global cap).
  */
 export async function trackUrl(url: string, userId: string): Promise<{ productId: string; listingId: string; cleanedAffiliateTag?: true; created: boolean }> {
   const { url: clean, stripped } = cleanUrl(url);

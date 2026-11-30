@@ -4,8 +4,10 @@ import type { OnPriceChange, PriceChange } from '@/lib/types';
 import {
   BLOCKED_AFTER, CHECK_INTERVAL_MS, ERROR_BACKOFF_BASE_MS, ERROR_BACKOFF_MAX_MS, EXTRACT_TIMEOUT_MS,
 } from './caps';
+import { hasAffiliateParams, isRedirectLink, REDIRECT_LINK_MESSAGE } from './cleanUrl';
 import { ingestDeps } from './deps';
 import { BlockedError, GoneError, safeMessage } from './errors';
+import type { Extracted } from './adapters/types';
 import { attachProduct, enqueueImage } from './match';
 import { notifyPriceChange } from './priceChange';
 
@@ -23,8 +25,10 @@ export function backoff(failCount: number): number {
 
 /**
  * Checks one listing: extract -> price point -> status/schedule -> `notify` when price or stock
- * changed. 403/429 count toward `blocked`; 404/410 -> `gone`; other failures back off. Extraction
- * failures are recorded, not thrown; only an abort (worker shutdown) or a DB error throws.
+ * changed. 403/429 count toward `blocked`; 404/410 -> `gone`; other failures back off. A page that
+ * redirected onto a shortener/redirector or an affiliate-tagged URL is `gone` (R1: we never keep a redirector).
+ * Extraction and write failures are recorded (backoff), not thrown; only an abort (worker shutdown) or a
+ * failure while recording throws.
  * @param listingId Listing to check.
  * @param signal Worker shutdown signal; combined with the extract time box.
  * @param deps `notify` overrides `notifyPriceChange` (which delegates to wishlist's `onPriceChange`); tests inject it.
@@ -41,8 +45,35 @@ export async function checkListing(listingId: string, signal: AbortSignal, deps:
     await recordFailure(l, err);
     return;
   }
+  // defence in depth (trackUrl refuses these up front); store-domain moves and utm-only redirects stay ok
+  if (ex.finalUrl && (isRedirectLink(ex.finalUrl) || hasAffiliateParams(ex.finalUrl))) {
+    await recordFailure(l, new GoneError(REDIRECT_LINK_MESSAGE));
+    return;
+  }
 
-  const change = await tx(async (db) => {
+  let change: PriceChange | null;
+  try {
+    change = await write(l, ex);
+  } catch (err) {
+    if (signal.aborted) throw err;
+    // e.g. an insert the DB refuses: back off like any failure instead of re-running every lease
+    await recordFailure(l, err);
+    return;
+  }
+  if (change) {
+    // one change for the target plus every placeholder merged into it (wishlist may still hold those ids)
+    const merged = await query<{ id: string }>('select id from products where merged_into = $1', [change.productId]);
+    try {
+      await (deps.notify ?? notifyPriceChange)({ ...change, productIds: [change.productId, ...merged.map((m) => m.id)] });
+    } catch (err) {
+      console.error(JSON.stringify({ msg: 'onPriceChange failed', listingId: l.id, error: safeMessage(err, 300) }));
+    }
+  }
+}
+
+/** Stores a successful extraction (price point, status, schedule, enrichment) in one transaction; the change to notify, if any. */
+async function write(l: Row, ex: Extracted): Promise<PriceChange | null> {
+  return tx(async (db) => {
     await db.query('select 1 from listings where id = $1 for update', [l.id]);
     const { rows: [prev] } = await db.query<{ price_cents: number; in_stock: boolean }>(
       'select price_cents, in_stock from price_points where listing_id = $1 order by observed_at desc limit 1',
@@ -69,15 +100,6 @@ export async function checkListing(listingId: string, signal: AbortSignal, deps:
       cents: ex.priceCents, inStock: ex.inStock, observedAt: pt.observed_at,
     } satisfies PriceChange;
   });
-  if (change) {
-    // one change for the target plus every placeholder merged into it (wishlist may still hold those ids)
-    const merged = await query<{ id: string }>('select id from products where merged_into = $1', [change.productId]);
-    try {
-      await (deps.notify ?? notifyPriceChange)({ ...change, productIds: [change.productId, ...merged.map((m) => m.id)] });
-    } catch (err) {
-      console.error(JSON.stringify({ msg: 'onPriceChange failed', listingId: l.id, error: safeMessage(err, 300) }));
-    }
-  }
 }
 
 /** Records a failed extraction: blocked/gone/error transitions and the next check time. */
@@ -86,6 +108,7 @@ async function recordFailure(l: Row, err: unknown): Promise<void> {
   // ponytail: match by name until platform exports UnsafeTargetError; then use instanceof
   if (err instanceof GoneError || (err as Error)?.name === 'UnsafeTargetError') {
     await pool.query("update listings set status = 'gone', fail_count = $2, last_checked_at = now(), next_check_at = 'infinity' where id = $1", [l.id, fails]);
+    console.error(JSON.stringify({ msg: 'listing gone', listingId: l.id, retailer: l.retailer, error: safeMessage(err, 200) }));
     return;
   }
   const blocked = err instanceof BlockedError && fails >= BLOCKED_AFTER;

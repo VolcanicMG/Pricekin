@@ -16,6 +16,9 @@ export function parseJson(text: string): unknown {
   }
 }
 
+/** Largest price we store, in cents (fits the int column with headroom). */
+export const MAX_CENTS = 2_000_000_000;
+
 /** "19.99", "$1,299.00", 19.99, "1.299,00" -> integer cents; null if not a sane positive price (no negatives, no 0). */
 export function toCents(v: unknown): number | null {
   let s: string;
@@ -31,8 +34,10 @@ export function toCents(v: unknown): number | null {
   else s = s.replace(/,/g, '');
   const n = Number(s);
   // 0 means "unavailable" on many sites: not a price
-  if (!Number.isFinite(n) || n <= 0 || n > 20_000_000) return null;
-  return Math.round(n * 100);
+  if (!Number.isFinite(n) || n <= 0 || n > MAX_CENTS / 100) return null;
+  // sub-cent rounds to 0: not a price (would be a false $0.00 drop)
+  const c = Math.round(n * 100);
+  return c >= 1 ? c : null;
 }
 
 /** First valid 8-14 digit GTIN among candidates. */

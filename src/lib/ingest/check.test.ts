@@ -179,6 +179,38 @@ describe('checkListing', () => {
     expect((await row(b.id)).product_id).toBe((await row(a.id)).product_id);
   });
 
+  it('R1: a page that redirected to an affiliate-tagged URL or onto a shortener/redirector is gone, not kept', async () => {
+    for (const finalUrl of ['https://www.amazon.com/dp/B000?tag=evil-20', 'https://shop.test/p?irclickid=abc', 'https://bit.ly/x', 'https://go.skimresources.com/?id=1']) {
+      const l = await listing('shop.test');
+      ingestDeps.extract = async () => ex({ finalUrl });
+      await checkListing(l.id, sig);
+      expect((await row(l.id)).status, finalUrl).toBe('gone');
+      expect(await query('select 1 from price_points where listing_id = $1', [l.id])).toHaveLength(0);
+    }
+  });
+
+  it('R1 (lenient): store-domain moves and utm-only redirects stay ok', async () => {
+    for (const [retailer, finalUrl] of [
+      ['acme.myshopify.com', 'https://acme.example/products/x'], // myshopify → the store's own domain
+      ['shop.example.com', 'https://shop.example.ca/p/x'], // country domain
+      ['shop.test', 'https://www.shop.test/p/x?utm_source=feed&utm_medium=x'], // utm only
+    ] as const) {
+      const l = await listing(retailer);
+      ingestDeps.extract = async () => ex({ finalUrl });
+      await checkListing(l.id, sig);
+      expect((await row(l.id)).status, finalUrl).toBe('ok');
+    }
+  });
+
+  it('audit: an insert the DB refuses goes through the failure backoff instead of escaping', async () => {
+    const l = await listing();
+    ingestDeps.extract = async () => ex({ priceCents: 3_000_000_000 }); // int overflow
+    await checkListing(l.id, sig);
+    const r = await row(l.id);
+    expect(r).toMatchObject({ status: 'error', fail_count: 1 });
+    expect(r.next_check_at.getTime()).toBeGreaterThan(Date.now() + 10 * 60_000);
+  });
+
   it('the worker maps platform UnsafeTargetError to a terminal gone status', async () => {
     const l = await listing();
     ingestDeps.extract = async () => {

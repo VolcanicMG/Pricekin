@@ -100,17 +100,24 @@ function norm(v: unknown, base: URL): string | null {
   }
 }
 
+// Group fields a variant inherits: only what choose()/extract() read (a spread of every key is O(keys × variants)).
+const INHERITED = ['name', 'brand', 'category', 'image', 'gtin13', 'gtin12', 'gtin14', 'gtin8', 'gtin', 'model', 'mpn', 'sku', 'productID'];
+// Variant-own fields; offers/url/@id are never inherited (the group's url/@id must not make every variant look like the page).
+const OWN = [...INHERITED, 'offers', 'url', '@id'];
+
+/** Copies only the listed keys that are present. */
+function only(n: J, keys: string[]): J {
+  const out: J = {};
+  for (const k of keys) if (n[k] !== undefined) out[k] = n[k];
+  return out;
+}
+
 /** A ProductGroup's variants (inheriting the group's fields), or the node itself. */
 function leaves(p: J): J[] {
   const vs = arr(p.hasVariant).filter(isObj);
   if (!vs.length) return [p];
-  // the group's own url/@id must not make every variant look like the page
-  const { hasVariant: _drop, offers: _o, url: _u, '@id': _i, ...group } = p;
-  void _drop;
-  void _o;
-  void _u;
-  void _i;
-  return vs.slice(0, 200).map((v) => ({ ...group, ...v }));
+  const group = only(p, INHERITED);
+  return vs.slice(0, 200).map((v) => ({ ...group, ...only(v, OWN) }));
 }
 
 /**
@@ -148,7 +155,8 @@ export const jsonld: Adapter = {
   enabled: async () => true,
   matches: () => true,
   async extract(u, f, signal, currency) {
-    const html = await readText(await f(u.href, { signal }));
+    const res = await f(u.href, { signal });
+    const html = await readText(res);
     const all = nodes(html);
     if (!all.some((n) => typeOf(n).some((t) => t === 'Product' || t === 'ProductGroup'))) throw new Error('no schema.org Product found');
     const chosen = choose(all, u, currency);
@@ -172,6 +180,7 @@ export const jsonld: Adapter = {
       imageUrl: imageUrl(isObj(img) ? img.url : img, u),
       unitQty: null,
       unitKind: null,
+      finalUrl: res.url || u.href,
     };
     return ex;
   },

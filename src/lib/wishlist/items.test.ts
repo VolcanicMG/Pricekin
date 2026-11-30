@@ -1,4 +1,4 @@
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it, vi } from 'vitest';
 import * as groupsRoute from '@/app/api/groups/route';
 import * as groupRoute from '@/app/api/groups/[id]/route';
 import * as memberRoute from '@/app/api/groups/[id]/members/[userId]/route';
@@ -13,6 +13,7 @@ import * as occasionsRoute from '@/app/api/occasions/route';
 import * as watchesRoute from '@/app/api/watches/route';
 import { pool, query, tx } from '@/lib/db';
 import { joinGroup } from './groups';
+import { jobs } from './jobs';
 import { removeAllItemsForUser } from './items';
 import { call, drainWishlistJobs, user, type TestUser } from './testkit';
 
@@ -254,6 +255,29 @@ describe('items', () => {
     expect((await call(itemsRoute.POST, owner, { body: { title: 'x', groupIds: [theirs] } })).status).toBe(404);
     expect((await call(itemsRoute.POST, owner, { body: { title: 'x', status: 'past' } })).status).toBe(400);
     expect((await call(itemsRoute.POST, owner, { body: { title: 'x', url: 'javascript:alert(1)' } })).status).toBe(400);
+  });
+
+  it('R1: shortener/redirector item URLs are refused on create and edit, with no track job', async () => {
+    const owner = await user();
+    const before = await query(`select 1 from jobs where kind = 'wishlist.track_item'`);
+    const c = await call(itemsRoute.POST, owner, { body: { title: 'x', url: 'https://amzn.to/3AbCdEf' } });
+    expect(c.status).toBe(400);
+    expect(c.json.error.message).toMatch(/paste the store's own link/);
+    const item = await newItem(owner, {});
+    const e = await call(itemRoute.PATCH, owner, { method: 'PATCH', params: { id: item.id }, body: { url: 'https://bit.ly/x' } });
+    expect(e.status).toBe(400);
+    expect(e.json.error.message).toMatch(/paste the store's own link/);
+    expect(await query(`select 1 from jobs where kind = 'wishlist.track_item'`)).toHaveLength(before.length);
+  });
+
+  it('R1: the track job treats a URL trackUrl refuses (legacy shortener item) as done: no throw, no retry', async () => {
+    const owner = await user();
+    const [it] = await query<{ id: string }>(`insert into items (owner_id, title, url) values ($1, 'x', 'https://bit.ly/legacy') returning id`, [owner.id]);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    await expect(jobs['wishlist.track_item']!({ itemId: it!.id }, new AbortController().signal)).resolves.toBeUndefined();
+    expect(warn.mock.calls.map((c) => String(c[0])).filter((l) => l.includes(it!.id))).toHaveLength(1);
+    warn.mockRestore();
+    expect((await query<{ product_id: string | null }>('select product_id from items where id = $1', [it!.id]))[0]!.product_id).toBeNull();
     expect((await call(itemsRoute.GET, owner, { path: '/api/items' })).status).toBe(400);
   });
 

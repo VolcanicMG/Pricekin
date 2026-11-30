@@ -34,3 +34,24 @@ describe('ProductPage.externalHistory visibility (A7)', () => {
     expect((await getProductPage(p!.id, owner)).externalHistory).toEqual(link('B08N5WRWNW'));
   });
 });
+
+describe('R1 v0.15: ProductPage listings expose a store URL only once vouched for', () => {
+  it('gone, blocked and never-checked listings carry url null; checked ok/error listings keep it', async () => {
+    const [u] = await query<{ id: string }>("insert into users (email, display_name, password_hash, status, role) values ($1, 'T', 'x', 'active', 'member') returning id", [`vu${Date.now()}@test`]);
+    const [p] = await query<{ id: string }>("insert into products (title) values ('V') returning id");
+    const mk = async (status: string, priced: boolean) => {
+      const url = `https://s-${status}-${priced}.example/p`;
+      const [l] = await query<{ id: string }>('insert into listings (product_id, retailer, url, status, created_by) values ($1, $2, $3, $4, $5) returning id', [p!.id, new URL(url).hostname, url, status, u!.id]);
+      if (priced) await query('insert into price_points (listing_id, observed_at, price_cents, in_stock) values ($1, now(), 1000, true)', [l!.id]);
+      return url;
+    };
+    const urls = { ok: await mk('ok', true), err: await mk('error', true), fresh: await mk('ok', false), gone: await mk('gone', true), blocked: await mk('blocked', true) };
+    const byHost = new Map((await getProductPage(p!.id, u!.id)).listings.map((l) => [l.retailer, l.url]));
+    const at = (url: string) => byHost.get(new URL(url).hostname);
+    expect(at(urls.ok)).toBe(urls.ok);
+    expect(at(urls.err)).toBe(urls.err);
+    expect(at(urls.fresh)).toBeNull();
+    expect(at(urls.gone)).toBeNull();
+    expect(at(urls.blocked)).toBeNull();
+  });
+});
