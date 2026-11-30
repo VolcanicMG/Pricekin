@@ -1,7 +1,9 @@
 import type { ReactNode } from 'react';
 import type { Metadata, Viewport } from 'next';
+import { cookies } from 'next/headers';
 import localFont from 'next/font/local';
 import { SwRegister } from '@/components/SwRegister';
+import { THEME_COLOR, THEME_COOKIE, parseThemePref } from '@/lib/theme';
 import '@/styles/globals.css';
 
 // Vendored OFL fonts (public/fonts): no network at build or runtime.
@@ -14,13 +16,31 @@ export const metadata: Metadata = {
   manifest: '/manifest.webmanifest',
   icons: { icon: '/icon.svg', apple: '/icon-192.png' },
 };
-export const viewport: Viewport = { themeColor: '#f7f2e7', width: 'device-width', initialScale: 1 };
+
+const themePref = async () => parseThemePref((await cookies()).get(THEME_COOKIE)?.value);
+
+/** Both theme-color metas always render (the toggle rewrites their content); an explicit preference pins both. */
+export async function generateViewport(): Promise<Viewport> {
+  const pref = await themePref();
+  const color = (mode: 'light' | 'dark') => THEME_COLOR[pref === 'system' ? mode : pref];
+  return {
+    width: 'device-width',
+    initialScale: 1,
+    colorScheme: pref === 'system' ? 'light dark' : pref,
+    themeColor: [
+      { media: '(prefers-color-scheme: light)', color: color('light') },
+      { media: '(prefers-color-scheme: dark)', color: color('dark') },
+    ],
+  };
+}
 // H8: per-request CSP nonce means no static rendering.
 export const dynamic = 'force-dynamic';
 
-export default function RootLayout({ children }: { children: ReactNode }) {
+export default async function RootLayout({ children }: { children: ReactNode }) {
+  const pref = await themePref();
+  // System: no data-theme, so CSS follows prefers-color-scheme (no script, no flash).
   return (
-    <html lang="en" className={`${display.variable} ${body.variable}`}>
+    <html lang="en" className={`${display.variable} ${body.variable}`} data-theme={pref === 'system' ? undefined : pref}>
       <body>
         {children}
         <SwRegister />

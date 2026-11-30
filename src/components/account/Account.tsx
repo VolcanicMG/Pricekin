@@ -5,9 +5,11 @@ import { api, lastAdmin, useApi, when } from '../api';
 import { ConfirmButton, Field, Note, useAction } from '../forms';
 import { Empty, Panel, Trunc } from '../ui';
 import { RecoveryCodes } from '../auth/CopyButton';
+import { ThemeToggle } from '../ThemeToggle';
+import type { ThemePref } from '@/lib/theme';
 
-/** /account: profile, sessions, two-factor, password, delete. */
-export function Account() {
+/** /account: profile, appearance, sessions, two-factor, password, delete. `theme` is the server-read preference. */
+export function Account({ theme }: { theme: ThemePref }) {
   const me = useApi<Me>('/api/me');
   if (me.error) return <Note error={me.error} />;
   if (!me.data) return <p className="muted" role="status">Loading…</p>;
@@ -15,6 +17,9 @@ export function Account() {
     <div className="stack">
       <h1>Account</h1>
       <Profile me={me.data} onSaved={me.reload} />
+      <Panel title="Appearance">
+        <ThemeToggle initial={theme} />
+      </Panel>
       <Sessions />
       <TwoFactor me={me.data} onChanged={me.reload} />
       <Password totp={me.data.totpEnabled} />
