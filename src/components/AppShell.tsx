@@ -2,6 +2,8 @@ import type { ReactNode } from 'react';
 import { NavLinks } from './NavLinks';
 import { Bell } from './Bell';
 import { LogoutButton } from './LogoutButton';
+import { ThemeCycle } from './ThemeToggle';
+import type { ThemePref } from '@/lib/theme';
 
 const LINKS = [
   { href: '/search', label: 'Search' },
@@ -15,8 +17,8 @@ const LINKS = [
   { href: '/account', label: 'Account' },
 ];
 
-/** Signed-in chrome: brand, scrolling nav, bell, logout. Admin link only for admins. */
-export function AppShell({ admin, children }: { admin: boolean; children: ReactNode }) {
+/** Signed-in chrome: brand, scrolling nav, bell, theme, logout. Admin link only for admins. `theme` is the server-read preference. */
+export function AppShell({ admin, theme, children }: { admin: boolean; theme: ThemePref; children: ReactNode }) {
   const links = admin ? [...LINKS, { href: '/admin', label: 'Admin' }] : LINKS;
   return (
     <>
@@ -29,6 +31,7 @@ export function AppShell({ admin, children }: { admin: boolean; children: ReactN
           </a>
           <NavLinks links={links} />
           <Bell />
+          <ThemeCycle initial={theme} />
           <LogoutButton />
         </div>
       </header>

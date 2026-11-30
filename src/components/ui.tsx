@@ -41,7 +41,7 @@ export function VerdictBadge({ verdict }: { verdict: Verdict }) {
 /** Labelled status dot (`● LIVE`). */
 export function Status({ label, tone = 'accent', live }: { label: string; tone?: 'accent' | 'buy' | 'fair' | 'wait' | 'unknown'; live?: boolean }) {
   return (
-    <span className="label row" style={{ gap: 6, color: `var(--${tone})`, flexWrap: 'nowrap', alignItems: 'baseline' }}>
+    <span className="label row" style={{ gap: 6, color: `var(--${tone}-text)`, flexWrap: 'nowrap', alignItems: 'baseline' }}>
       <span className={`dot ${live ? 'dot-live' : ''}`} aria-hidden style={{ alignSelf: 'center' }} />
       <span style={{ color: 'var(--text-2)' }}>{label}</span>
     </span>

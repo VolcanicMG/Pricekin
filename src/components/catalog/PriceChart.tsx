@@ -36,7 +36,7 @@ export function PriceChart({ product }: { product: ProductPage }) {
     .filter((s) => s.pts.length);
   const best = deal.current?.listingId;
   let i = 0;
-  const styled = series.map((s) => ({ ...s, ...(s.l.id === best ? { color: 'var(--accent)', dash: undefined } : STYLES[i++ % STYLES.length]!) }));
+  const styled = series.map((s) => ({ ...s, ...(s.l.id === best ? { color: 'var(--accent-text)', dash: undefined } : STYLES[i++ % STYLES.length]!) }));
 
   const all = pts.map((p) => p.cents).concat(median ?? []);
   const low = pts.reduce<(typeof pts)[number] | null>((m, p) => (!m || p.cents < m.cents ? p : m), null);

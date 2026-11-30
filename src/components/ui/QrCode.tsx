@@ -36,7 +36,7 @@ export function QrCode({ uri, max = 220, margin = 4 }: { uri: string; max?: numb
       style={{ display: 'block', width: '100%', maxWidth: max, height: 'auto', aspectRatio: '1', background: '#fff', border: '1px solid var(--line-2)' }}
     >
       <rect width={qr.dim} height={qr.dim} fill="#fff" />
-      <g fill="var(--text)">
+      <g fill="#2b1d1f">
         {qr.modules.map(({ x, y }) => <rect key={`${x}-${y}`} x={x} y={y} width="1" height="1" />)}
       </g>
     </svg>
