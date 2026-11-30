@@ -4,7 +4,7 @@ import type { OnPriceChange, PriceChange } from '@/lib/types';
 import {
   BLOCKED_AFTER, CHECK_INTERVAL_MS, ERROR_BACKOFF_BASE_MS, ERROR_BACKOFF_MAX_MS, EXTRACT_TIMEOUT_MS,
 } from './caps';
-import { cleanUrl, retailerOf } from './cleanUrl';
+import { hasAffiliateParams, isRedirectLink, REDIRECT_LINK_MESSAGE } from './cleanUrl';
 import { ingestDeps } from './deps';
 import { BlockedError, GoneError, safeMessage } from './errors';
 import type { Extracted } from './adapters/types';
@@ -26,7 +26,7 @@ export function backoff(failCount: number): number {
 /**
  * Checks one listing: extract -> price point -> status/schedule -> `notify` when price or stock
  * changed. 403/429 count toward `blocked`; 404/410 -> `gone`; other failures back off. A page that
- * redirected to another retailer or to an affiliate-tagged URL is `gone` (R1: we never keep a redirector).
+ * redirected onto a shortener/redirector or an affiliate-tagged URL is `gone` (R1: we never keep a redirector).
  * Extraction and write failures are recorded (backoff), not thrown; only an abort (worker shutdown) or a
  * failure while recording throws.
  * @param listingId Listing to check.
@@ -45,8 +45,9 @@ export async function checkListing(listingId: string, signal: AbortSignal, deps:
     await recordFailure(l, err);
     return;
   }
-  if (ex.finalUrl && (retailerOf(ex.finalUrl) !== l.retailer || cleanUrl(ex.finalUrl).stripped)) {
-    await recordFailure(l, new GoneError("redirect/short links aren't supported; paste the store's own link"));
+  // defence in depth (trackUrl refuses these up front); store-domain moves and utm-only redirects stay ok
+  if (ex.finalUrl && (isRedirectLink(ex.finalUrl) || hasAffiliateParams(ex.finalUrl))) {
+    await recordFailure(l, new GoneError(REDIRECT_LINK_MESSAGE));
     return;
   }
 

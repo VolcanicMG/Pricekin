@@ -231,6 +231,10 @@ describe('discoverProducts (v0.8)', () => {
     fetchMock.mockResolvedValueOnce(openaiText('no links, sorry'));
     expect(await discoverProducts('desk', user)).toBeNull();
     expect(extractUrls('http://10.0.0.1/a https://localhost/', ['data:text/html,x'])).toBeNull();
+    // R1: shortener/redirector links never reach trackUrl (or use up a discovery slot)
+    expect(extractUrls('https://amzn.to/abc https://www.google.com/url?q=https://x.example/p https://store.example.com/item/3', ['https://bit.ly/zzz'])).toEqual([
+      'https://store.example.com/item/3',
+    ]);
   });
 
   it('AI off or provider failure → null, never a throw', async () => {

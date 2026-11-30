@@ -4,7 +4,7 @@ import { tx } from '@/lib/db';
 import { HttpError } from '@/lib/http/errors';
 import { assertSafeTarget } from '@/lib/net/safeFetch';
 import { MAX_LISTINGS_GLOBAL, MAX_NEW_LISTINGS_PER_USER_DAY, MAX_TRACKED_PER_USER } from './caps';
-import { cleanUrl, isRedirectLink, retailerOf } from './cleanUrl';
+import { cleanUrl, isRedirectLink, REDIRECT_LINK_MESSAGE, retailerOf } from './cleanUrl';
 import { createPlaceholderProduct } from './match';
 
 const bad = (m: string) => new HttpError('bad_request', 400, m);
@@ -24,7 +24,7 @@ function assertPublicTarget(clean: string): void {
     throw bad('URL not allowed');
   }
   // R1: a shortener/redirector could resolve to an affiliate-tagged store URL
-  if (isRedirectLink(clean)) throw bad("redirect/short links aren't supported; paste the store's own link");
+  if (isRedirectLink(clean)) throw bad(REDIRECT_LINK_MESSAGE);
 }
 
 /**

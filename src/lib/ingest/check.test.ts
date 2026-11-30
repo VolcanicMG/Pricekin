@@ -179,23 +179,27 @@ describe('checkListing', () => {
     expect((await row(b.id)).product_id).toBe((await row(a.id)).product_id);
   });
 
-  it('R1: a page that redirected to another retailer or to an affiliate-tagged URL is gone, not kept', async () => {
-    const off = await listing('amzn.to');
-    ingestDeps.extract = async () => ex({ finalUrl: 'https://www.amazon.com/dp/B000?th=1' });
-    await checkListing(off.id, sig);
-    expect((await row(off.id)).status).toBe('gone');
-    expect(await query('select 1 from price_points where listing_id = $1', [off.id])).toHaveLength(0);
+  it('R1: a page that redirected to an affiliate-tagged URL or onto a shortener/redirector is gone, not kept', async () => {
+    for (const finalUrl of ['https://www.amazon.com/dp/B000?tag=evil-20', 'https://shop.test/p?irclickid=abc', 'https://bit.ly/x', 'https://go.skimresources.com/?id=1']) {
+      const l = await listing('shop.test');
+      ingestDeps.extract = async () => ex({ finalUrl });
+      await checkListing(l.id, sig);
+      expect((await row(l.id)).status, finalUrl).toBe('gone');
+      expect(await query('select 1 from price_points where listing_id = $1', [l.id])).toHaveLength(0);
+    }
+  });
 
-    const tagged = await listing('amazon.com');
-    ingestDeps.extract = async () => ex({ finalUrl: 'https://www.amazon.com/dp/B000?tag=evil-20' });
-    await checkListing(tagged.id, sig);
-    expect((await row(tagged.id)).status).toBe('gone');
-
-    // same store, clean URL (www/http→https hops): fine
-    const same = await listing('shop.test');
-    ingestDeps.extract = async () => ex({ finalUrl: 'https://www.shop.test/p/x' });
-    await checkListing(same.id, sig);
-    expect((await row(same.id)).status).toBe('ok');
+  it('R1 (lenient): store-domain moves and utm-only redirects stay ok', async () => {
+    for (const [retailer, finalUrl] of [
+      ['acme.myshopify.com', 'https://acme.example/products/x'], // myshopify → the store's own domain
+      ['shop.example.com', 'https://shop.example.ca/p/x'], // country domain
+      ['shop.test', 'https://www.shop.test/p/x?utm_source=feed&utm_medium=x'], // utm only
+    ] as const) {
+      const l = await listing(retailer);
+      ingestDeps.extract = async () => ex({ finalUrl });
+      await checkListing(l.id, sig);
+      expect((await row(l.id)).status, finalUrl).toBe('ok');
+    }
   });
 
   it('audit: an insert the DB refuses goes through the failure backoff instead of escaping', async () => {

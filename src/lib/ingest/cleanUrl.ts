@@ -104,9 +104,22 @@ const SHORTENERS = new Set([
   'click.linksynergy.com', 'rover.ebay.com', 'redirect.viglink.com',
 ]);
 
+/** The 400/gone reason for a shortener/redirector link. */
+export const REDIRECT_LINK_MESSAGE = "redirect/short links aren't supported; paste the store's own link";
+
+/**
+ * R1: true when the URL carries an affiliate/commission param (`GLOBAL_PARAMS`, or Amazon `tag`). `utm_*` alone is not one.
+ * @param url An http(s) URL.
+ */
+export function hasAffiliateParams(url: string): boolean {
+  const u = new URL(url);
+  const amazon = AMAZON_HOST.test(u.hostname.toLowerCase());
+  return [...u.searchParams.keys()].some((k) => GLOBAL_PARAMS.has(k.toLowerCase()) || (amazon && k.toLowerCase() === 'tag'));
+}
+
 /**
  * R1: true for a shortener/redirector link (known shortener host, `google.<tld>/url`, or any `cleanUrl` redirector
- * still wrapped). trackUrl refuses these: following one could land on an affiliate-tagged store URL.
+ * still wrapped). trackUrl, wishlist items and AI discovery refuse these: one could land on an affiliate-tagged store URL.
  * @param url A URL already passed through `cleanUrl`.
  */
 export function isRedirectLink(url: string): boolean {
