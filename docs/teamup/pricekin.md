@@ -1,4 +1,4 @@
-# Pricekin — team contract (v0.12)
+# Pricekin — team contract (v0.13)
 
 Owner: `pricekin-lead`. Roles never edit this file; ask the lead. Changes are committed on `main` and announced to every role. Rule IDs (A/C/H/S/N/R) are what reviewers cite.
 
@@ -391,6 +391,19 @@ Subscription endpoints must be `https:`, port 443, host in an allowlist (`fcm.go
   - the owner's add form has no gift type;
   - an available card offers "I'll get it" and "Start a group gift" (goal + optional own amount);
   - a solo grabber sees "Turn into a group gift".
+
+## v0.13 amendments (Ethan, 11-30): two-factor is optional unless an admin requires it
+**These override anything above that conflicts** (Access model "First run" and "Admins", H4d, v0.3 route auth levels, v0.5 `/api/setup` and `DELETE /api/auth/totp` shapes).
+- **TOTP is optional by default for everyone, admins included.** `/api/setup` sets a normal full session; there's no forced enrollment. Anyone can enroll later from Account (`/account/totp`, step-up first).
+- **Two-factor policy:** `app_settings.totp_policy` ∈ `'off'|'admins'|'everyone'`, default `'off'` (no row = off). `GET/PATCH /api/admin/settings` gains `totpPolicy`; changing it is admin + step-up and audited as `settings.update` with `meta.twoFactor` (audit scrubs `totp*` keys).
+  - **Self-lockout guard:** setting `'admins'` or `'everyone'` needs the acting admin to have TOTP enabled, else **409 `conflict`**. The check locks the actor's `users` row, and `DELETE /api/auth/totp` locks it before reading the policy, so the two serialise.
+- **Enforcement:** `getSession` derives `totpPending = !totp_enabled && policy covers role` on every request (`sessions.totp_pending` is no longer read or written). So a policy change applies to live sessions at once, at login and mid-session, with no restart.
+  - A pending session gets **403 `totp_enroll_required`** everywhere except `allowTotpPending` routes (`GET /api/me`, `POST /api/auth/totp`) and logout (`auth:'none'`). It may start enrollment without a step-up, as the old setup session could.
+  - Pages send it to `/account/totp`, which explains why. The client also hard-navigates there on a `totp_enroll_required` API answer. `/setup/totp` is removed.
+  - Admin routes check role first, so a pending member still gets the admin surface's **404**. The admin-only `totp_required` gate in `route()` is gone.
+- **Disabling:** `DELETE /api/auth/totp` (step-up) works for any role unless the policy covers the user's role → **403 `totp_required`**. `scripts/reset-totp.ts` and recovery codes are unchanged.
+- **H4d step-up:** password only for a user without TOTP; password + TOTP (or a recovery code) for an enrolled user, whatever the policy.
+- **Known trade-off:** with the policy off, an admin account is protected by its password alone. The Settings page and README recommend requiring it for admins.
 
 ## Definition of done (every role)
 Own colocated tests green, `npm run typecheck` + `npm run lint` clean, gitreach_finish verdict in the `done` message. UI: no text overflow at the longest real string at 320 px wide; axe clean; signature-ui style.

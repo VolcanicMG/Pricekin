@@ -109,18 +109,16 @@ function TwoFactor({ me, onChanged }: { me: Me; onChanged: () => void }) {
           <>
             <p className="small muted">
               You have single-use recovery codes from when you enrolled. Regenerating replaces all of them.
-              {me.role === 'admin' && ' Admins can’t turn two-factor off.'}
             </p>
             {codes && <RecoveryCodes codes={codes} />}
             <div className="row">
               <button type="button" className="btn btn-sm" disabled={busy} onClick={() => run(async () => setCodes((await api<{ recoveryCodes: string[] }>('/api/auth/recovery-codes', { method: 'POST' })).recoveryCodes), 'New recovery codes — save them now, they won’t be shown again.')}>
                 Regenerate recovery codes
               </button>
-              {me.role !== 'admin' && (
-                <ConfirmButton confirm="Turn off two-factor" disabled={busy} onConfirm={() => run(async () => { await api('/api/auth/totp', { method: 'DELETE' }); setCodes(null); onChanged(); }, 'Two-factor is off.')}>
-                  Turn off
-                </ConfirmButton>
-              )}
+              {/* The server refuses (403) while an admin's two-factor policy covers this account. */}
+              <ConfirmButton confirm="Turn off two-factor" disabled={busy} onConfirm={() => run(async () => { await api('/api/auth/totp', { method: 'DELETE' }); setCodes(null); onChanged(); }, 'Two-factor is off.')}>
+                Turn off
+              </ConfirmButton>
             </div>
           </>
         ) : (

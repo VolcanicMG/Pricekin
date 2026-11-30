@@ -4,14 +4,21 @@ import { Note, useAction } from '../forms';
 import { Panel } from '../ui';
 
 type Mode = 'invite_only' | 'approval';
+type TotpPolicy = 'off' | 'admins' | 'everyone';
 const MODES: [Mode, string, string][] = [
   ['invite_only', 'Invite only', 'People join only with an invite link from an admin (or a group invite, which still needs your approval).'],
   ['approval', 'Approval', 'Anyone can request an account; it stays pending until an admin approves it. At most 50 pending, expiring after 7 days.'],
 ];
 
-/** Registration mode (no open mode) and trusted retailers (v0.6 GTIN trust). */
+const POLICIES: [TotpPolicy, string, string][] = [
+  ['off', 'Optional', 'Anyone can turn on two-factor from their account. Nobody is made to.'],
+  ['admins', 'Required for admins', 'Recommended. Admins without two-factor can only set it up until they do. Members stay optional.'],
+  ['everyone', 'Required for everyone', 'Every account must set up two-factor before using Pricekin.'],
+];
+
+/** Registration mode (no open mode), two-factor policy (v0.13) and trusted retailers (v0.6 GTIN trust). */
 export function Settings() {
-  const s = useApi<{ registrationMode: Mode; trustedRetailers: string[] }>('/api/admin/settings');
+  const s = useApi<{ registrationMode: Mode; trustedRetailers: string[]; totpPolicy: TotpPolicy }>('/api/admin/settings');
   const { run, busy, error, ok, dialog } = useAction();
   return (
     <div className="stack">
@@ -44,8 +51,46 @@ export function Settings() {
       )}
       {dialog}
     </Panel>
+    {s.data && <TwoFactorPolicy initial={s.data.totpPolicy} />}
     {s.data && <TrustedRetailers initial={s.data.trustedRetailers} />}
     </div>
+  );
+}
+
+/** `app_settings.totp_policy` (v0.13): whose accounts must enroll TOTP. Takes effect on everyone's next request. */
+function TwoFactorPolicy({ initial }: { initial: TotpPolicy }) {
+  const { run, busy, error, ok, dialog } = useAction();
+  return (
+    <Panel title="Two-factor sign-in">
+      <form
+        className="stack"
+        onSubmit={(e) => {
+          e.preventDefault();
+          const totpPolicy = new FormData(e.currentTarget).get('totpPolicy') as TotpPolicy;
+          void run(() => api('/api/admin/settings', { method: 'PATCH', body: { totpPolicy } }), 'Saved.');
+        }}
+      >
+        <p className="small muted" style={{ margin: 0 }}>
+          When required, people who haven&apos;t set up two-factor are sent to set it up and can&apos;t do anything else until they
+          do, including anyone already signed in. To require it for admins, turn it on for your own account first.
+        </p>
+        <fieldset className="stack" style={{ border: 0, padding: 0, margin: 0 }}>
+          <legend className="sr-only">Two-factor requirement</legend>
+          {POLICIES.map(([v, label, help]) => (
+            <label key={v} className="check" style={{ alignItems: 'flex-start' }}>
+              <input type="radio" name="totpPolicy" value={v} defaultChecked={initial === v} />
+              <span>
+                <strong>{label}</strong>
+                <span className="small muted" style={{ display: 'block' }}>{help}</span>
+              </span>
+            </label>
+          ))}
+        </fieldset>
+        <Note error={error} ok={ok} />
+        <div><button className="btn btn-primary" disabled={busy}>Save</button></div>
+      </form>
+      {dialog}
+    </Panel>
   );
 }
 

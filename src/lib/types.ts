@@ -5,8 +5,8 @@ import type { Dispatcher } from 'undici';
 // ───────────── core ─────────────
 
 /**
- * Resolved session (H4). `totpPending` sessions may only reach TOTP-enrollment routes;
- * admins without `totpEnabled` get 403 `totp_required` on admin routes (v0.3).
+ * Resolved session (H4). `totpPending` (v0.13: the admin's TOTP policy covers this unenrolled user)
+ * sessions may only reach TOTP-enrollment routes (403 `totp_enroll_required` elsewhere).
  */
 export type Session = { userId: string; role: 'admin' | 'member'; totpPending: boolean; totpEnabled: boolean; stepUpAt: Date | null };
 
@@ -38,7 +38,7 @@ export type AuthLevel = 'user' | 'admin' | 'setup' | 'none';
 
 /**
  * H1 route options. CSRF (H5) is always enforced on non-GET/HEAD/OPTIONS, so there is no flag.
- * `allowTotpPending` marks the TOTP-enrollment routes a `totpPending` (or not-yet-enrolled admin) session may reach.
+ * `allowTotpPending` marks the TOTP-enrollment routes a `totpPending` session may reach.
  */
 export type RouteOpts<A extends AuthLevel = AuthLevel> = {
   auth: A;
@@ -370,7 +370,7 @@ export type JobHandlers = Record<string, JobHandler>;
 // ───────────── frozen cross-domain signatures ─────────────
 
 export type GetSession = (req: Request) => Promise<Session | null>;
-/** Pages: `totpPending` → /setup/totp unless allowed; admin pages 404 non-admins and send un-enrolled admins to /account/totp. */
+/** Pages: admin pages 404 non-admins; `totpPending` → /account/totp unless allowed. */
 export type RequireSession = (opts?: { admin?: boolean; allowTotpPending?: boolean }) => Promise<Session>;
 /** S1. `headers` never carry cookies/auth (platform enforces). */
 export type SafeFetch = (

@@ -1,7 +1,9 @@
 import { mkdtempSync, readFileSync, statSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { GET as secretsGET } from '@/app/api/admin/secrets/route';
+import { PATCH as settingsPATCH } from '@/app/api/admin/settings/route';
 import { POST as redeemPOST } from '@/app/api/invites/redeem/route';
 import { POST as loginPOST } from '@/app/api/auth/login/route';
 import { POST as logoutPOST } from '@/app/api/auth/logout/route';
@@ -111,18 +113,21 @@ describe('first run (Access model)', () => {
     expect(existsSync(file)).toBe(false);
     expect(await (await setupStatusGET(get())).json()).toEqual({ needsSetup: false });
 
-    // The setup session is totp_pending: only enrollment routes work.
+    // v0.13: TOTP is optional by default, so the setup session is a full one (no forced enrollment).
     const cookie = cookieOf(a.status === 200 ? a : b);
-    expect((await meGET(get(cookie))).status).toBe(200);
-    expect(await code(await sessionsGET(get(cookie)))).toBe('totp_enroll_required');
-    const enroll = await totpPOST(rq(undefined, cookie));
+    expect(await (await meGET(get(cookie))).json()).toMatchObject({ role: 'admin', totpPending: false, totpEnabled: false });
+    expect((await sessionsGET(get(cookie))).status).toBe(200);
+    // Enrolling later from Account needs a step-up, which is password-only without TOTP.
+    expect(await code(await totpPOST(rq(undefined, cookie)))).toBe('step_up_required');
+    const up = cookieOf(await stepUpPOST(rq({ password: PW }, cookie)));
+    const enroll = await totpPOST(rq(undefined, up));
     expect(enroll.status).toBe(200);
     const { secret, otpauthUri } = (await enroll.json()) as { secret: string; otpauthUri: string };
     expect(otpauthUri).toContain(`secret=${secret}`);
-    const done = await totpPOST(rq({ code: hotp(base32Decode(secret), currentStep()) }, cookie));
+    const done = await totpPOST(rq({ code: hotp(base32Decode(secret), currentStep()) }, up));
     expect(done.status).toBe(200);
     expect(((await done.json()) as { recoveryCodes: string[] }).recoveryCodes).toHaveLength(10);
-    expect((await meGET(get(cookie))).status).toBe(401); // TOTP change revoked the pending session
+    expect((await meGET(get(up))).status).toBe(401); // TOTP change revoked the old session
     expect((await sessionsGET(get(cookieOf(done)))).status).toBe(200);
 
     // Re-running the boot hook after setup writes nothing.
@@ -186,10 +191,11 @@ describe('login (H3/H3b/H4c)', () => {
     expect((await recoveryPOST(rq({ email: u.email, password: PW, recoveryCode: recoveryCodes[0] }))).status).toBe(401);
   });
 
-  it('an admin without TOTP gets a totp_pending session', async () => {
+  it('an admin without TOTP gets a full session while the policy is off (v0.13)', async () => {
     const a = await mkUser({ role: 'admin' });
     const c = await signIn(a.email);
-    expect(await (await meGET(get(c))).json()).toMatchObject({ role: 'admin', totpPending: true, totpEnabled: false });
+    expect(await (await meGET(get(c))).json()).toMatchObject({ role: 'admin', totpPending: false, totpEnabled: false });
+    expect((await sessionsGET(get(c))).status).toBe(200);
   });
 });
 
@@ -211,16 +217,100 @@ describe('step-up (H4d)', () => {
     expect((await stepUpPOST(rq({ password: PW }, c2))).status).toBe(423);
   });
 
-  it('starting TOTP enrollment needs step-up (or a totp_pending session); admins cannot disable TOTP', async () => {
+  it('starting TOTP enrollment needs step-up (or a policy-pending session)', async () => {
     const u = await mkUser();
     const c = await signIn(u.email);
     expect(await code(await totpPOST(rq(undefined, c)))).toBe('step_up_required');
+  });
+
+});
+
+describe('TOTP policy (v0.13)', () => {
+  const setPolicy = (p: string) =>
+    query("insert into app_settings (key, value) values ('totp_policy', $1) on conflict (key) do update set value = excluded.value", [JSON.stringify(p)]);
+  afterEach(() => setPolicy('off'));
+  /** Enrolls TOTP from a signed-in cookie (password-only step-up first). @returns The new cookie and the TOTP key. */
+  async function enroll(cookie: string) {
+    const up = cookieOf(await stepUpPOST(rq({ password: PW }, cookie)));
+    const { secret } = (await (await totpPOST(rq(undefined, up))).json()) as { secret: string };
+    const key = base32Decode(secret);
+    const done = await totpPOST(rq({ code: hotp(key, currentStep()) }, up));
+    expect(done.status).toBe(200);
+    return { cookie: cookieOf(done), key };
+  }
+
+  it('each policy value enforces per role on live sessions (no re-login), and at login', async () => {
+    const m = await mkUser();
     const a = await mkUser({ role: 'admin' });
-    await query('update users set totp_enabled = true where id = $1', [a.id]);
-    const s = await createSession(a.id);
-    await query('update sessions set step_up_at = now() where token_hash = $1', [s.tokenHash]);
-    const ac = `__Host-pk_session=${s.token}`;
-    expect(await code(await totpDELETE(rq(undefined, ac, 'DELETE')))).toBe('totp_required');
+    const mc = await signIn(m.email);
+    const ac = await signIn(a.email);
+    const status = async (c: string) => (await sessionsGET(get(c))).status;
+    expect([await status(mc), await status(ac)]).toEqual([200, 200]);
+
+    await setPolicy('admins');
+    expect(await status(mc)).toBe(200);
+    expect(await code(await sessionsGET(get(ac)))).toBe('totp_enroll_required');
+    expect(await (await meGET(get(ac))).json()).toMatchObject({ totpPending: true, totpEnabled: false }); // account basics still work
+
+    await setPolicy('everyone');
+    expect(await code(await sessionsGET(get(mc)))).toBe('totp_enroll_required');
+    expect(await code(await sessionsGET(get(ac)))).toBe('totp_enroll_required');
+    const fresh = await signIn(m.email); // login itself succeeds; the session is enrollment-only
+    expect(await (await meGET(get(fresh))).json()).toMatchObject({ totpPending: true });
+
+    await setPolicy('off');
+    expect([await status(mc), await status(ac)]).toEqual([200, 200]);
+  });
+
+  it('a covered user enrolls without step-up, gets a full session, and logout works while pending', async () => {
+    await setPolicy('everyone');
+    const u = await mkUser();
+    const c = await signIn(u.email);
+    const begin = await totpPOST(rq(undefined, c));
+    expect(begin.status).toBe(200);
+    const { secret } = (await begin.json()) as { secret: string };
+    const done = await totpPOST(rq({ code: hotp(base32Decode(secret), currentStep()) }, c));
+    expect((await sessionsGET(get(cookieOf(done)))).status).toBe(200);
+    const other = await mkUser();
+    const oc = await signIn(other.email);
+    expect((await logoutPOST(rq(undefined, oc))).status).toBe(204);
+    expect((await meGET(get(oc))).status).toBe(401);
+  });
+
+  it('disable is allowed unless the policy covers the role', async () => {
+    const m = await mkUser();
+    const a = await mkUser({ role: 'admin' });
+    /** Enrolls, then steps up with password + the next TOTP step (the enrollment step is consumed). */
+    const steppedUp = async (email: string) => {
+      const e = await enroll(await signIn(email));
+      return cookieOf(await stepUpPOST(rq({ password: PW, totp: hotp(e.key, currentStep() + 1) }, e.cookie)));
+    };
+    const mc = await steppedUp(m.email);
+    const ac = await steppedUp(a.email);
+    const del = (c: string) => totpDELETE(rq(undefined, c, 'DELETE'));
+    await setPolicy('everyone');
+    expect(await code(await del(mc))).toBe('totp_required');
+    await setPolicy('admins');
+    expect(await code(await del(ac))).toBe('totp_required');
+    expect((await del(mc)).status).toBe(204);
+    await setPolicy('off');
+    expect((await del(ac)).status).toBe(204);
+    expect(await query('select 1 from users where id = any($1) and totp_enabled', [[m.id, a.id]])).toHaveLength(0);
+    expect(await query("select 1 from audit_log where action = 'auth.totp_disable' and target = any($1)", [[m.id, a.id]])).toHaveLength(2);
+  });
+
+  it('step-up: password-only without TOTP (admin routes work); an enrolled user still needs the code with the policy off', async () => {
+    const a = await mkUser({ role: 'admin' });
+    const c = await signIn(a.email);
+    expect(await code(await secretsGET(get(c)))).toBe('step_up_required');
+    const up = cookieOf(await stepUpPOST(rq({ password: PW }, c)));
+    expect((await secretsGET(get(up))).status).toBe(200);
+    expect((await settingsPATCH(rq({ registrationMode: 'invite_only' }, up, 'PATCH'))).status).toBe(200);
+    const m = await mkUser();
+    const { cookie } = await enroll(await signIn(m.email));
+    const res = await stepUpPOST(rq({ password: PW }, cookie));
+    expect(res.status).toBe(403);
+    expect(await code(res)).toBe('step_up_required');
   });
 });
 

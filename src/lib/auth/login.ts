@@ -16,7 +16,7 @@ const invalid = () => new HttpError('unauthenticated', 401, 'invalid email or pa
 /**
  * POST /api/auth/login (`code`) and /api/auth/recovery (`recoveryCode`). Order (H3): setup gate →
  * attempt reservation (lockout/delay, P8-1) → one scrypt verify (decoy for unknown/inactive accounts) →
- * second factor. Every attempt counts until a success clears it (H3b). Admins without TOTP get a `totp_pending` session (enrollment only).
+ * second factor. Every attempt counts until a success clears it (H3b). Enrollment-only (TOTP policy) is applied per request by `getSession`.
  * @returns The rotated session's Set-Cookie value.
  * @throws 404 before setup, 423 `locked`, 429 `rate_limited`, 401 `unauthenticated` (generic) or 401 `totp_code_required`.
  */
@@ -47,7 +47,7 @@ export async function login(
     // A reset, password change, suspension or TOTP enable that landed during the hash wins.
     await assertUserUnchanged({ id: live.id, password_hash: live.password_hash!, totp_enabled: live.totp_enabled, totp_secret_enc: live.totp_secret_enc }, c, invalid);
     await rememberPrefix(live.id, ctx.ipPrefix, c);
-    const s = await rotateSession(req, live.id, { ipPrefix: ctx.ipPrefix, totpPending: live.role === 'admin' && !live.totp_enabled }, c);
+    const s = await rotateSession(req, live.id, { ipPrefix: ctx.ipPrefix }, c);
     await audit({ action: recovery ? 'auth.login_recovery' : 'auth.login', actorId: live.id, ipPrefix: ctx.ipPrefix, target: live.id }, c);
     return s.cookie;
   });

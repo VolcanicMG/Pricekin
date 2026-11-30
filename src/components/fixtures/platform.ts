@@ -36,6 +36,7 @@ const secrets: SecretStatus[] = [
 let ai: AiConfig = { provider: 'anthropic', model: 'claude-sonnet-5-5', dailyPerUser: 20, dailyGlobal: 500 };
 let trustedRetailers: string[] = ['crutchfield.com', 'shop.example-outdoor-gear-cooperative.co.uk'];
 let registrationMode: 'invite_only' | 'approval' = 'invite_only';
+let totpPolicy: 'off' | 'admins' | 'everyone' = 'off';
 
 const audit = (from: number): AuditRow[] =>
   Array.from({ length: 20 }, (_, i) => {
@@ -95,15 +96,16 @@ export const routes: FixtureRoute[] = [
   { method: 'GET', path: /^\/api\/admin\/invites$/, handle: () => invites },
   { method: 'POST', path: /^\/api\/admin\/invites$/, handle: () => ({ invite: invites[0], url: `https://pricekin.example.com/invite#${'t'.repeat(43)}` }) },
   { method: 'DELETE', path: /^\/api\/admin\/invites\/(?<id>[^/]+)$/, handle: () => undefined },
-  { method: 'GET', path: /^\/api\/admin\/settings$/, handle: () => ({ registrationMode, trustedRetailers }) },
+  { method: 'GET', path: /^\/api\/admin\/settings$/, handle: () => ({ registrationMode, trustedRetailers, totpPolicy }) },
   {
     method: 'PATCH',
     path: /^\/api\/admin\/settings$/,
     handle: ({ body }) => {
-      const b = body as { registrationMode?: typeof registrationMode; trustedRetailers?: string[] };
+      const b = body as { registrationMode?: typeof registrationMode; trustedRetailers?: string[]; totpPolicy?: typeof totpPolicy };
       registrationMode = b.registrationMode ?? registrationMode;
       trustedRetailers = b.trustedRetailers ?? trustedRetailers;
-      return { registrationMode, trustedRetailers };
+      totpPolicy = b.totpPolicy ?? totpPolicy;
+      return { registrationMode, trustedRetailers, totpPolicy };
     },
   },
   { method: 'GET', path: /^\/api\/admin\/secrets$/, handle: () => secrets },

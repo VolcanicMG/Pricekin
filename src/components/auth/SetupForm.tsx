@@ -24,11 +24,11 @@ export function SetupForm() {
         void run(async () => {
           await api('/api/setup', { method: 'POST', body: { token: f.token?.trim(), email: f.email, displayName: f.displayName, password: f.password } });
           // eslint-disable-next-line @next/next/no-location-assign-relative-destination -- hard nav picks up the new session cookie
-          location.assign('/setup/totp');
+          location.assign('/admin');
         });
       }}
     >
-      <Field label="Setup token" name="token" autoComplete="off" spellCheck={false} required className="input input-mono" hint="Printed in the server log on first boot." />
+      <Field label="Setup token" name="token" type="password" autoComplete="off" spellCheck={false} required className="input input-mono" hint="Printed in the server log on first boot." />
       <Field label="Email" name="email" type="email" autoComplete="username" required />
       <Field label="Display name" name="displayName" autoComplete="nickname" required maxLength={80} />
       <Field label="Password" name="password" type="password" autoComplete="new-password" required minLength={12} hint="At least 12 characters." />

@@ -39,6 +39,9 @@ export async function api<T>(path: string, init: { method?: 'GET' | 'POST' | 'PA
     const err = (data as ApiError | null)?.error;
     // eslint-disable-next-line @next/next/no-location-assign-relative-destination -- hard nav on session loss
     if (res.status === 401 && typeof window !== 'undefined' && !location.pathname.startsWith('/login')) location.assign('/login');
+    // v0.13: the TOTP policy now covers this account (possibly mid-session); only enrollment works.
+    // eslint-disable-next-line @next/next/no-location-assign-relative-destination -- hard nav to the enrollment page
+    if (err?.code === 'totp_enroll_required' && typeof window !== 'undefined' && location.pathname !== '/account/totp') location.assign('/account/totp');
     throw new ApiFailure(err?.code ?? 'internal', err?.message ?? `Request failed (${res.status})`, res.status);
   }
   return data as T;

@@ -1,5 +1,6 @@
 import 'server-only';
 import { timingSafeEqual } from 'node:crypto';
+import { getTotpPolicy, totpPolicyCovers } from '@/lib/admin/settings';
 import { audit } from '@/lib/audit/audit';
 import { hmac, hmacAll } from '@/lib/crypto/secrets';
 import { query, tx, type Db } from '@/lib/db';
@@ -136,7 +137,7 @@ export async function consumeResetToken(token: string, newPassword: string, ipPr
 }
 
 /**
- * POST /api/auth/totp (no body): starts enrollment. Needs a `totp_pending` session or a fresh step-up
+ * POST /api/auth/totp (no body): starts enrollment. Needs a `totpPending` session (policy) or a fresh step-up
  * (H4d), and TOTP must be off.
  */
 export async function beginTotp(s: Session, stepUpFresh: boolean): Promise<{ otpauthUri: string; secret: string }> {
@@ -169,7 +170,7 @@ export async function finishTotp(userId: string, code: string, ctx: { ipPrefix: 
 }
 
 /**
- * Turns TOTP off and revokes every session. Members only via the API (admins can't disable it);
+ * Turns TOTP off and revokes every session. The API refuses it while the TOTP policy covers the user;
  * scripts/reset-totp.ts uses it for anyone.
  */
 export async function clearTotp(userId: string, db?: Db): Promise<void> {
@@ -181,10 +182,16 @@ export async function clearTotp(userId: string, db?: Db): Promise<void> {
   await revokeAllSessions(userId, db);
 }
 
-/** DELETE /api/auth/totp (step-up): members only. @returns Set-Cookie for a fresh session. */
+/**
+ * DELETE /api/auth/totp (step-up): allowed unless the TOTP policy covers the user's role (403 `totp_required`).
+ * @returns Set-Cookie for a fresh session.
+ */
 export async function disableTotp(s: Session, ctx: { ipPrefix: string; ua: string | null }): Promise<string> {
-  if (s.role === 'admin') throw new HttpError('totp_required', 403, 'admins must keep TOTP enabled');
   const cookie = await tx(async (c) => {
+    // Lock the user before reading the policy: serialises with patchSettings' enrolled-actor check.
+    const [u] = await query<{ role: 'admin' | 'member' }>('select role from users where id = $1 for update', [s.userId], c);
+    if (!u) throw new HttpError('unauthenticated');
+    if (totpPolicyCovers(await getTotpPolicy(c), u.role)) throw new HttpError('totp_required', 403, 'An admin requires two-factor sign-in for your account.');
     await clearTotp(s.userId, c);
     await audit({ action: 'auth.totp_disable', actorId: s.userId, ipPrefix: ctx.ipPrefix, target: s.userId }, c);
     return (await createSession(s.userId, { ipPrefix: ctx.ipPrefix, ua: ctx.ua }, c)).cookie;

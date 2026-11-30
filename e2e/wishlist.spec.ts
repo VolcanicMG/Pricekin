@@ -1,4 +1,4 @@
-// Flow 1: setup → admin TOTP → group invite → signup pending → approval → group → wishlist → grab →
+// Flow 1: setup → admin enrolls TOTP and requires it for admins (v0.13: optional by default) → group invite → signup pending → approval → group → wishlist → grab →
 // owner sees nothing → reveal → accept → the giver turns it into a group gift / starts one (v0.12). Serial: each step builds on the last (first-run setup is once per DB).
 // Selectors match web c918a53.
 import { type Browser, type Locator, type Page, expect, test } from '@playwright/test';
@@ -20,12 +20,12 @@ async function newPage(browser: Browser): Promise<Page> {
   return (await browser.newContext()).newPage();
 }
 
-/** Answers the step-up dialog ('Confirm it's you') if it is open. */
+/** Answers the step-up dialog ('Confirm it's you') if it is open; password-only until the admin enrolls TOTP. */
 async function stepUp(page: Page) {
   const dialog = page.getByRole('dialog', { name: "Confirm it's you" });
   if (await dialog.isVisible().catch(() => false)) {
     await dialog.getByLabel('Password').fill(PASSWORD);
-    await dialog.getByLabel('Authenticator code').fill(await freshTotp(totpSecret));
+    if (totpSecret) await dialog.getByLabel('Authenticator code').fill(await freshTotp(totpSecret));
     await dialog.getByRole('button', { name: 'Confirm' }).click();
     await expect(dialog).toBeHidden();
   }
@@ -41,7 +41,7 @@ async function ownerView(page: Page): Promise<string> {
   return page.getByRole('main').innerText();
 }
 
-test('first run: setup token creates the admin, who must enroll TOTP', async ({ browser }) => {
+test('first run: setup token creates the admin with a full session (TOTP optional, v0.13)', async ({ browser }) => {
   adminPage = await newPage(browser);
   await adminPage.goto('/');
   await expect(adminPage).toHaveURL(/\/setup/);
@@ -52,12 +52,18 @@ test('first run: setup token creates the admin, who must enroll TOTP', async ({ 
   await adminPage.getByLabel('Password', { exact: true }).fill(PASSWORD);
   await adminPage.getByRole('button', { name: 'Create admin' }).click();
 
-  await expect(adminPage).toHaveURL(/\/setup\/totp/);
+  await expect(adminPage).toHaveURL(/\/admin/);
+  expect((await apiFromPage(adminPage, 'GET', '/api/groups')).status).toBe(200);
+  expect((await apiFromPage<{ totpPolicy: string }>(adminPage, 'GET', '/api/admin/settings')).json.totpPolicy).toBe('off');
+});
+
+test('admin enrolls TOTP from Account (password-only step-up), then requires it for admins', async () => {
+  await adminPage.goto('/account/totp');
   await axe(adminPage);
-  // A totpPending session can reach nothing else.
-  expect((await apiFromPage(adminPage, 'GET', '/api/groups')).status).toBe(403);
-  // The secret is only shown after asking for it.
+  // The secret is only shown after asking for it, behind a step-up (password only: no TOTP yet).
   await adminPage.getByRole('button', { name: 'Get my setup key' }).click();
+  await expect(adminPage.getByRole('dialog', { name: "Confirm it's you" })).toBeVisible();
+  await stepUp(adminPage);
   totpSecret = (await adminPage.getByTestId('totp-secret').innerText()).trim();
   await adminPage.getByLabel('6-digit code').fill(await freshTotp(totpSecret));
   await adminPage.getByRole('button', { name: 'Confirm' }).click();
@@ -65,6 +71,16 @@ test('first run: setup token creates the admin, who must enroll TOTP', async ({ 
   await expect(adminPage.getByTestId('recovery-codes').getByRole('listitem')).toHaveCount(10);
   await adminPage.getByRole('button', { name: 'I saved them' }).click();
   await expect(adminPage).toHaveURL(/\/admin/);
+
+  await adminPage.goto('/admin/settings');
+  const panel = adminPage.getByRole('region', { name: 'Two-factor sign-in' });
+  await panel.getByRole('radio', { name: /Required for admins/ }).check();
+  await panel.getByRole('button', { name: 'Save' }).click();
+  await expect(adminPage.getByRole('dialog', { name: "Confirm it's you" })).toBeVisible();
+  await stepUp(adminPage);
+  await expect(panel.getByRole('status')).toHaveText('Saved.');
+  expect((await apiFromPage<{ totpPolicy: string }>(adminPage, 'GET', '/api/admin/settings')).json.totpPolicy).toBe('admins');
+  await axe(adminPage);
 });
 
 test('admin makes a group and mints a group invite', async () => {

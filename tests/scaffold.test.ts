@@ -96,12 +96,19 @@ describe('day-0 scaffold', () => {
     expect(await res.json()).toEqual({ userId: u.id });
   });
 
-  it('admin routes: 404 for members, 403 totp_required until enrolled, 200 after', async () => {
+  it('admin routes: 404 for members; TOTP optional by default (v0.13), enrollment-only under the admins policy', async () => {
     expect((await adminOnly(mutate((await signedIn('member')).cookie))).status).toBe(404);
-    const noTotp = await adminOnly(mutate((await signedIn('admin', false)).cookie));
-    expect(noTotp.status).toBe(403);
-    expect((await noTotp.json()).error.code).toBe('totp_required');
-    expect((await adminOnly(mutate((await signedIn('admin', true)).cookie))).status).toBe(200);
+    const bare = (await signedIn('admin', false)).cookie;
+    expect((await adminOnly(mutate(bare))).status).toBe(200);
+    await query("insert into app_settings (key, value) values ('totp_policy', '\"admins\"') on conflict (key) do update set value = excluded.value");
+    try {
+      const noTotp = await adminOnly(mutate(bare));
+      expect(noTotp.status).toBe(403);
+      expect((await noTotp.json()).error.code).toBe('totp_enroll_required');
+      expect((await adminOnly(mutate((await signedIn('admin', true)).cookie))).status).toBe(200);
+    } finally {
+      await query("update app_settings set value = '\"off\"' where key = 'totp_policy'");
+    }
   });
 
   it('CSRF rejects a bad Origin and a missing x-pricekin header', async () => {

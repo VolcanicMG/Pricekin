@@ -2,6 +2,7 @@ import 'server-only';
 import { createHash, randomBytes } from 'node:crypto';
 import { cookies } from 'next/headers';
 import { notFound, redirect } from 'next/navigation';
+import { totpPolicyCovers } from '@/lib/admin/settings';
 import { query, type Db } from '@/lib/db';
 import type { MySession, RequireSession, Session } from '@/lib/types';
 
@@ -13,17 +14,20 @@ const UA_MAX = 512;
 /** sha256 of a raw session token; only the hash is ever stored. */
 export const hashToken = (token: string): Buffer => createHash('sha256').update(token).digest();
 
-type Row = { user_id: string; role: Session['role']; totp_pending: boolean; totp_enabled: boolean; step_up_at: Date | null; stale: boolean };
+type Row = { user_id: string; role: Session['role']; totp_enabled: boolean; totp_policy: unknown; step_up_at: Date | null; stale: boolean };
 
 /**
  * Looks up a session by token, re-checking user `status='active'`, `password_changed_at < created_at`,
  * absolute expiry and the 7-day idle limit (H4). `last_seen_at` is written at most once per 5 min.
+ * `totpPending` (enrollment only) is derived per request from the v0.13 TOTP policy, so a policy change
+ * applies to live sessions at once; the `sessions.totp_pending` column is no longer read.
  */
 async function lookup(token: string | undefined): Promise<Session | null> {
   if (!token || token.length > 128) return null;
   const hash = hashToken(token);
   const [row] = await query<Row>(
-    `select s.user_id, u.role, s.totp_pending, u.totp_enabled, s.step_up_at,
+    `select s.user_id, u.role, u.totp_enabled, s.step_up_at,
+            (select value from app_settings where key = 'totp_policy') as totp_policy,
             s.last_seen_at < now() - interval '5 minutes' as stale
        from sessions s join users u on u.id = s.user_id
       where s.token_hash = $1 and s.expires_at > now() and s.last_seen_at > now() - interval '7 days'
@@ -34,7 +38,8 @@ async function lookup(token: string | undefined): Promise<Session | null> {
   if (row.stale) {
     await query(`update sessions set last_seen_at = now() where token_hash = $1 and last_seen_at < now() - interval '5 minutes'`, [hash]);
   }
-  return { userId: row.user_id, role: row.role, totpPending: row.totp_pending, totpEnabled: row.totp_enabled, stepUpAt: row.step_up_at };
+  const totpPending = !row.totp_enabled && totpPolicyCovers(row.totp_policy, row.role);
+  return { userId: row.user_id, role: row.role, totpPending, totpEnabled: row.totp_enabled, stepUpAt: row.step_up_at };
 }
 
 /** The raw session token from a request's Cookie header, if any. */
@@ -49,23 +54,19 @@ export async function getSession(req: Request): Promise<Session | null> {
 }
 
 /**
- * Server-component guard (H1: page auth lives in server layouts). Signed out → `/login`;
- * `totpPending` → `/setup/totp` unless `allowTotpPending`; `admin` pages 404 non-admins and send
- * admins without TOTP to `/account/totp`.
+ * Server-component guard (H1: page auth lives in server layouts). Signed out → `/login`; `admin` pages
+ * 404 non-admins; `totpPending` (the TOTP policy covers an unenrolled user) → `/account/totp` unless `allowTotpPending`.
  */
 export const requireSession: RequireSession = async (opts = {}) => {
   const session = await lookup((await cookies()).get(SESSION_COOKIE)?.value);
   if (!session) redirect('/login');
-  if (session.totpPending && !opts.allowTotpPending) redirect('/setup/totp');
-  if (opts.admin) {
-    if (session.role !== 'admin') notFound();
-    if (!session.totpEnabled && !opts.allowTotpPending) redirect('/account/totp');
-  }
+  if (opts.admin && session.role !== 'admin') notFound();
+  if (session.totpPending && !opts.allowTotpPending) redirect('/account/totp');
   return session;
 };
 
 /** Device metadata stored with a session (H4). */
-export type SessionMeta = { totpPending?: boolean; ipPrefix?: string | null; ua?: string | null };
+export type SessionMeta = { ipPrefix?: string | null; ua?: string | null };
 
 /**
  * Creates a session row (30-day absolute lifetime).
@@ -76,9 +77,9 @@ export async function createSession(userId: string, opts: SessionMeta = {}, db?:
   const token = randomBytes(32).toString('base64url');
   const tokenHash = hashToken(token);
   await query(
-    `insert into sessions (token_hash, user_id, expires_at, totp_pending, ip_prefix, ua)
-     values ($1, $2, clock_timestamp() + make_interval(secs => $3), $4, $5, $6)`,
-    [tokenHash, userId, ABSOLUTE_S, opts.totpPending ?? false, opts.ipPrefix ?? null, opts.ua?.slice(0, UA_MAX) ?? null],
+    `insert into sessions (token_hash, user_id, expires_at, ip_prefix, ua)
+     values ($1, $2, clock_timestamp() + make_interval(secs => $3), $4, $5)`,
+    [tokenHash, userId, ABSOLUTE_S, opts.ipPrefix ?? null, opts.ua?.slice(0, UA_MAX) ?? null],
     db,
   );
   return { token, tokenHash, cookie: sessionCookie(token) };

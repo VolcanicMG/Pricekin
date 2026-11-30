@@ -14,3 +14,6 @@ playwright-report/
 models/
 *.tsbuildinfo
 next-env.d.ts
+
+# Native dev runs: setup-token dir (PRICEKIN_RUN_DIR)
+.run/

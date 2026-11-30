@@ -59,6 +59,8 @@ async function cookieFor(id: string, stepUp = true) {
   if (stepUp) await query('update sessions set step_up_at = now() where token_hash = $1', [s.tokenHash]);
   return `__Host-pk_session=${s.token}`;
 }
+const setPolicy = (p: string) =>
+  query("insert into app_settings (key, value) values ('totp_policy', $1) on conflict (key) do update set value = excluded.value", [JSON.stringify(p)]);
 async function admin() {
   const id = await mkUser({ role: 'admin', totp: true });
   return { id, cookie: await cookieFor(id) };
@@ -69,11 +71,20 @@ afterAll(() => pool.end());
 vi.spyOn(console, 'log').mockImplementation(() => {});
 
 describe('admin gate (v0.3/H4d)', () => {
-  it('404 for members, totp_required before enrollment, step_up_required on mutations', async () => {
+  it('404 for members, TOTP only when the policy says so (v0.13), step_up_required on mutations', async () => {
     const member = await cookieFor(await mkUser());
     for (const h of [settingsGET, usersGET, invitesGET, auditGET, secretsGET, pushGET]) expect((await call(h, member)).status).toBe(404);
     const noTotp = await cookieFor(await mkUser({ role: 'admin' }));
-    expect((await json(await call(settingsGET, noTotp))).error).toMatchObject({ code: 'totp_required' });
+    expect((await call(settingsGET, noTotp)).status).toBe(200);
+    try {
+      await setPolicy('admins');
+      expect((await json(await call(settingsGET, noTotp))).error).toMatchObject({ code: 'totp_enroll_required' });
+      // A policy-pending member still gets the hidden admin surface's 404, not 403.
+      await setPolicy('everyone');
+      expect((await call(settingsGET, member)).status).toBe(404);
+    } finally {
+      await setPolicy('off');
+    }
     const fresh = await cookieFor(await mkUser({ role: 'admin', totp: true }), false);
     expect((await call(settingsGET, fresh)).status).toBe(200);
     const r = await call(settingsPATCH, fresh, { method: 'PATCH', body: { registrationMode: 'approval' } });
@@ -94,7 +105,7 @@ describe('settings', () => {
       method: 'PATCH',
       body: { registrationMode: 'approval', trustedRetailers: ['WWW.Shop.Example.com', 'shop.example.com', 'store.example.co.uk'] },
     });
-    expect(await json(r)).toEqual({ registrationMode: 'approval', trustedRetailers: ['shop.example.com', 'store.example.co.uk'] });
+    expect(await json(r)).toEqual({ registrationMode: 'approval', trustedRetailers: ['shop.example.com', 'store.example.co.uk'], totpPolicy: 'off' });
     expect(await json(await call(settingsGET, a.cookie))).toMatchObject({ registrationMode: 'approval' });
     for (const bad of ['https://shop.example.com', 'shop.example.com:443', 'shop.example.com/p', '203.0.113.5', 'localhost', 'a..b.com', '-x.example.com', '[::1]']) {
       expect(() => normalizeRetailer(bad)).toThrow();
@@ -110,6 +121,28 @@ describe('settings', () => {
     const [row] = await query<{ meta: Record<string, unknown> }>("select meta from audit_log where action = 'settings.update' and actor_id = $1", [a.id]);
     expect(row!.meta).toMatchObject({ registrationMode: 'approval' });
     await call(settingsPATCH, a.cookie, { method: 'PATCH', body: { registrationMode: 'invite_only' } });
+  });
+
+  it('TOTP policy (v0.13): off by default; an unenrolled admin cannot require it (409); audited', async () => {
+    const enrolled = await admin();
+    const bare = await cookieFor(await mkUser({ role: 'admin' }));
+    try {
+      expect(await json(await call(settingsGET, enrolled.cookie))).toMatchObject({ totpPolicy: 'off' });
+      for (const p of ['admins', 'everyone']) {
+        const r = await call(settingsPATCH, bare, { method: 'PATCH', body: { totpPolicy: p } });
+        expect(r.status).toBe(409);
+        expect((await json(r)).error).toMatchObject({ code: 'conflict' });
+      }
+      expect((await call(settingsPATCH, bare, { method: 'PATCH', body: { totpPolicy: 'off' } })).status).toBe(200);
+      expect((await call(settingsPATCH, enrolled.cookie, { method: 'PATCH', body: { totpPolicy: 'nope' } })).status).toBe(400);
+      expect(await json(await call(settingsPATCH, enrolled.cookie, { method: 'PATCH', body: { totpPolicy: 'admins' } }))).toMatchObject({ totpPolicy: 'admins' });
+      const rows = await query<{ meta: Record<string, unknown> }>("select meta from audit_log where action = 'settings.update' and actor_id = $1", [enrolled.id]);
+      expect(rows.map((r) => r.meta.twoFactor)).toEqual(['admins']);
+      // The unenrolled admin is now enrollment-only, so it can't change anything else.
+      expect((await json(await call(settingsPATCH, bare, { method: 'PATCH', body: { totpPolicy: 'off' } }))).error).toMatchObject({ code: 'totp_enroll_required' });
+    } finally {
+      await setPolicy('off');
+    }
   });
 });
 

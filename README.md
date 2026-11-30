@@ -15,7 +15,10 @@ cp docker-compose.override.yml.example docker-compose.override.yml   # dev only:
 guard ci                           # never plain npm install
 docker compose up -d db db-test    # db: app data, db-test: vitest (127.0.0.1:55432, `test` profile)
 DATABASE_URL_MIGRATE=postgres://pricekin_migrate:...@127.0.0.1:5432/pricekin npm run migrate
-npm run dev                        # .env.app: DATABASE_URL host 127.0.0.1, APP_KEY or APP_KEY_FILE set
+# .env.app: DATABASE_URL host 127.0.0.1, APP_KEY or APP_KEY_FILE set, PRICEKIN_RUN_DIR=$PWD/.run
+# (/run/pricekin isn't writable outside Docker). Next doesn't read .env.app itself, so export it:
+set -a; . ./.env.app; set +a
+npm run dev                        # and `npm run worker` in a second shell (same export)
 ```
 
 Env is split so each container sees only its own secrets: `.env.app` (app + worker), `.env.db` (db); `DATABASE_URL_MIGRATE` is held only by the one-shot `migrate` service, interpolated from the root `.env`. Networks: `edge` (nginx, app), `app_db` / `worker_db` (internal), `app_out` / `worker_out` (egress); nginx can't reach db and the worker can't reach app. `pricekin_app` has `statement_timeout` 5s and `idle_in_transaction_session_timeout` 10s (the worker may `set local` longer).
@@ -62,7 +65,7 @@ One box, Docker Compose: `db` (Postgres 17), `migrate` (one-shot), `app` (Next.j
    docker compose logs app | grep 'setup token'
    docker compose exec app cat /run/pricekin/setup-token   # same token
    ```
-   Open `https://prices.example.com/setup`, paste it, create the admin, then enrol TOTP. A restart before setup mints a new token.
+   Open `https://prices.example.com/setup`, paste it and create the admin. A restart before setup mints a new token. Two-factor (TOTP) is optional by default; enrol it from Account, then require it for admins or everyone under Admin → Settings (recommended for admins).
 8. **Backups.** The dump holds emails, password hashes and grab identities: encrypt it, and never store it next to `secrets/app_key` (dump + key = everything).
    ```sh
    age-keygen -o ~/pricekin-backup.key    # once; keep this key offline. Prints the public key (age1...)

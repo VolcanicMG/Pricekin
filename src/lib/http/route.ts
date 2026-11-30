@@ -16,15 +16,15 @@ function checkCsrf(req: Request): void {
   }
 }
 
-/** Auth gate per H1/H4d and v0.3 (admin 404 for non-admins, `totp_required` until enrolled). */
+/**
+ * Auth gate per H1/H4d, v0.3 (admin 404 for non-admins, checked first so the surface stays hidden) and
+ * v0.13 (`totp_enroll_required` while the TOTP policy covers an unenrolled user).
+ */
 function authorize(opts: RouteOpts, session: Session | null): Session | null {
   if (opts.auth === 'none' || opts.auth === 'setup') return session;
   if (!session) throw new HttpError('unauthenticated');
+  if (opts.auth === 'admin' && session.role !== 'admin') throw new HttpError('not_found');
   if (session.totpPending && !opts.allowTotpPending) throw new HttpError('totp_enroll_required');
-  if (opts.auth === 'admin') {
-    if (session.role !== 'admin') throw new HttpError('not_found');
-    if (!session.totpEnabled && !opts.allowTotpPending) throw new HttpError('totp_required');
-  }
   if (opts.stepUp && !(session.stepUpAt && Date.now() - session.stepUpAt.getTime() < STEP_UP_MS)) {
     throw new HttpError('step_up_required');
   }

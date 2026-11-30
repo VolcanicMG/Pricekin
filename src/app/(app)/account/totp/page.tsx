@@ -9,7 +9,7 @@ export default async function Page() {
   return (
     <div className="page-narrow" style={{ paddingTop: 0 }}>
       <h1>Two-factor sign-in</h1>
-      {s.role === 'admin' && !s.totpEnabled && <p className="note">Admins must turn on two-factor sign-in before using admin tools.</p>}
+      {s.totpPending && <p className="note">An admin requires two-factor sign-in for your account. Set it up to keep using Pricekin.</p>}
       <Panel focal>
         <TotpEnroll next={s.role === 'admin' ? '/admin' : '/account'} />
       </Panel>

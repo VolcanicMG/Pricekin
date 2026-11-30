@@ -46,7 +46,7 @@ const digest = (s: string) => createHash('sha256').update(s).digest();
  * POST /api/setup: creates the first admin. Constant-time token check against the file, then one
  * transaction under `pg_advisory_xact_lock` that re-checks `users` is empty. The token file is
  * deleted on success. 404 once setup is done or when no token file exists.
- * @returns The new `totp_pending` session's Set-Cookie value.
+ * @returns The new admin's full session Set-Cookie value (TOTP is optional unless the v0.13 policy says otherwise).
  */
 export async function completeSetup(
   b: { token: string; email: string; displayName: string; password: string },
@@ -66,7 +66,7 @@ export async function completeSetup(
       [b.email, b.displayName, hash],
       c,
     );
-    const s = await createSession(u!.id, { totpPending: true, ipPrefix: ctx.ipPrefix, ua: ctx.ua }, c);
+    const s = await createSession(u!.id, { ipPrefix: ctx.ipPrefix, ua: ctx.ua }, c);
     await audit({ action: 'setup.complete', actorId: u!.id, ipPrefix: ctx.ipPrefix, target: u!.id }, c);
     return { cookie: s.cookie, userId: u!.id };
   });
