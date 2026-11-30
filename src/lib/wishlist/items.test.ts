@@ -1,4 +1,4 @@
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it, vi } from 'vitest';
 import * as groupsRoute from '@/app/api/groups/route';
 import * as groupRoute from '@/app/api/groups/[id]/route';
 import * as memberRoute from '@/app/api/groups/[id]/members/[userId]/route';
@@ -273,7 +273,10 @@ describe('items', () => {
   it('R1: the track job treats a URL trackUrl refuses (legacy shortener item) as done: no throw, no retry', async () => {
     const owner = await user();
     const [it] = await query<{ id: string }>(`insert into items (owner_id, title, url) values ($1, 'x', 'https://bit.ly/legacy') returning id`, [owner.id]);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     await expect(jobs['wishlist.track_item']!({ itemId: it!.id }, new AbortController().signal)).resolves.toBeUndefined();
+    expect(warn.mock.calls.map((c) => String(c[0])).filter((l) => l.includes(it!.id))).toHaveLength(1);
+    warn.mockRestore();
     expect((await query<{ product_id: string | null }>('select product_id from items where id = $1', [it!.id]))[0]!.product_id).toBeNull();
     expect((await call(itemsRoute.GET, owner, { path: '/api/items' })).status).toBe(400);
   });

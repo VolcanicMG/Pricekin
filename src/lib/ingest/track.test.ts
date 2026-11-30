@@ -76,6 +76,18 @@ describe('POST /api/track', () => {
     expect((await post(u.cookie, { url: 'https://shop.example.com:443/ok' })).status).toBe(200);
   });
 
+  it('R1 v0.15: GET /api/listings?mine shows no store URL until a successful check, and none once gone', async () => {
+    const u = await signedIn();
+    const url = U();
+    const { listingId } = await (await post(u.cookie, { url })).json();
+    const urlOf = async () => ((await (await list(u.cookie)).json()) as { listingId: string; url: string | null }[]).find((r) => r.listingId === listingId)!.url;
+    expect(await urlOf()).toBeNull(); // never checked
+    await query('insert into price_points (listing_id, observed_at, price_cents, in_stock) values ($1, now(), 1000, true)', [listingId]);
+    expect(await urlOf()).toBe(url);
+    await query("update listings set status = 'gone' where id = $1", [listingId]);
+    expect(await urlOf()).toBeNull();
+  });
+
   it('audit NIT: an explicit non-default port (https:80, http:443) writes no row', async () => {
     const u = await signedIn();
     const before = await counts();
@@ -250,7 +262,7 @@ describe('GET /api/listings?mine and DELETE /api/listings/:id/track', () => {
     const rows = await (await list(a.cookie)).json();
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({ listingId, currentCents: null, status: 'ok' });
-    expect(rows[0].url).toContain('shop');
+    expect(rows[0].url).toBeNull(); // R1 v0.15: never checked yet, so no store link
 
     expect((await del(a.cookie, listingId, false)).status).toBe(403);
     expect((await del(a.cookie, listingId)).status).toBe(204);

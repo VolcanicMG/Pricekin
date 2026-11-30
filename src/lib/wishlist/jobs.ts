@@ -69,7 +69,10 @@ export const jobs: JobHandlers = {
       ({ productId } = await trackUrl(it.url, it.owner_id));
     } catch (err) {
       // a URL trackUrl refuses (e.g. a shortener saved before v0.15) never becomes trackable: done, no retries
-      if (err instanceof HttpError && err.status === 400) return;
+      if (err instanceof HttpError && err.status === 400) {
+        console.warn(JSON.stringify({ msg: 'track_item: URL refused, not tracking', itemId }));
+        return;
+      }
       throw err;
     }
     // Only if the URL is still the one we tracked.

@@ -1,5 +1,6 @@
 import { query } from '@/lib/db';
 import { HttpError } from '@/lib/http/errors';
+import { vouchedUrl } from '@/lib/ingest/cleanUrl';
 import { route } from '@/lib/http/route';
 import type { MyListingRow } from '@/lib/types';
 
@@ -25,7 +26,7 @@ export const GET = route({ auth: 'user', rate: 'read' }, async (req, ctx) => {
     productId: r.product_id,
     title: r.title,
     retailer: r.retailer,
-    url: r.url,
+    url: vouchedUrl({ url: r.url, status: r.status, hasPrice: r.price_cents !== null }),
     status: r.status,
     currentCents: r.price_cents,
     trackedAt: r.tracked_at.toISOString(),

@@ -90,7 +90,7 @@ One box, Docker Compose: `db` (Postgres 17), `migrate` (one-shot), `app` (Next.j
 - **Anonymity holds against other app users, not the server operator.** Anyone with database or host access can see who grabbed what. A second account needs an admin's approval, so an alt account needs the admin's help.
 - **No self-hosted box stops a volumetric DDoS.** Put an upstream proxy (e.g. Cloudflare free tier) in front and enable the documented real-IP toggle.
 - **Amazon and Walmart usually block automated price checks.** Expect failed checks there; the product page offers a [camelcamelcamel](https://camelcamelcamel.com) link for Amazon history instead.
-- **Short and redirect links can't be tracked.** `amzn.to`, `bit.ly`, `google.com/url?…` and affiliate click-trackers are refused; paste the store's own product link. This applies to wishlist item links too. A tracked page that later redirects to a short link or an affiliate-tagged URL is marked gone.
+- **Short and redirect links can't be tracked.** `amzn.to`, `bit.ly`, `google.com/url?…` and affiliate click-trackers are refused; paste the store's own product link. This applies to wishlist item links too. A tracked page that later redirects to a short link or an affiliate-tagged URL is marked gone. A store link becomes clickable only after its first successful price check, and stops being clickable once the listing is gone or blocked.
 - **Search covers this instance's tracked products only.** It is not a web-wide product search.
 - **AI discovery is optional and untested against live providers.** It stays off until an admin configures a provider.
 - **A delivered push notification can't be recalled.** Deleting or un-grabbing later doesn't remove what a device already shows.

@@ -8,6 +8,7 @@ const GLOBAL_PARAMS = new Set([
   'campid', 'mkcid', 'mkrid', 'mkevt', 'mksid', 'mkpid', 'toolid', 'customid',
   'ranmid', 'raneaid', 'transid', 'ranmid', 'ransiteid',
   'ascsubtag', 'linkcode', 'clickid', 'sharedid', 'afftrack', 'aff_id', 'affid', 'affiliate_id',
+  'wmlspartner', 'affiliates_ad_id', 'aff_sub', 'subid', 'clickref',
 ]);
 
 /** Extra params only meaningful (and safe to drop) on Amazon hosts. */
@@ -19,7 +20,7 @@ const AMAZON_HOST = /(^|\.)amazon\.[a-z.]{2,6}$|(^|\.)amzn\.to$/;
 const REDIRECTORS: { host: RegExp; path?: RegExp; params: string[]; pathForm?: boolean }[] = [
   { host: /^click\.linksynergy\.com$/, params: ['murl'] },
   { host: /(^|\.)redirectingat\.com$/, params: ['url'] },
-  { host: /(^|\.)awin1\.com$/, path: /^\/cread\.php$/, params: ['ued'] },
+  { host: /(^|\.)awin1\.com$/, path: /^\/cread\.php$/i, params: ['ued'] },
   { host: /(^|\.)(anrdoezrs|dpbolvw|jdoqocy|kqzyfj|tkqlhce)\.net$|(^|\.)(jdoqocy|kqzyfj|tkqlhce|dpbolvw)\.com$/, params: ['url'], pathForm: true },
   { host: /(^|\.)shareasale\.com$/, path: /^\/r\.cfm$/, params: ['urllink'] },
   { host: /(^|\.)(sjv\.io|pxf\.io|ojrq\.net|evyy\.net|tqlkg\.com)$/, params: ['u'] },
@@ -101,7 +102,8 @@ export function cleanUrl(raw: string): { url: string; stripped: boolean } {
 const SHORTENERS = new Set([
   'amzn.to', 'amzn.eu', 'amzn.asia', 'a.co', 'ebay.us', 'bit.ly', 't.co', 'tinyurl.com', 'goo.gl', 'ow.ly', 'buff.ly',
   'rebrand.ly', 'is.gd', 'cutt.ly', 'tiny.cc', 'shorturl.at', 'lnkd.in', 'go.skimresources.com', 'prf.hn',
-  'click.linksynergy.com', 'rover.ebay.com', 'redirect.viglink.com',
+  'click.linksynergy.com', 'rover.ebay.com', 'redirect.viglink.com', 'lm.facebook.com', 'goto.walmart.com', 'howl.me',
+  'shop-links.co', 'linktr.ee',
 ]);
 
 /** The 400/gone reason for a shortener/redirector link. */
@@ -127,7 +129,17 @@ export function isRedirectLink(url: string): boolean {
   const host = u.hostname.toLowerCase().replace(/\.$/, '').replace(/^www\./, '');
   if (SHORTENERS.has(host)) return true;
   if (/^google\.[a-z.]{2,6}$/.test(host) && u.pathname === '/url') return true;
+  if ((host === 'l.facebook.com' && u.pathname === '/l.php') || /(^|\.)7tiv\.net$/.test(host)) return true;
   return REDIRECTORS.some((r) => r.host.test(host) && (!r.path || r.path.test(u.pathname)));
+}
+
+/**
+ * R1: the store URL a listing may expose as a clickable link. Only a listing that has had a successful check (a price
+ * point) and isn't `gone`/`blocked`: anything else may be a redirector we never vouched for. Else null (plain text).
+ * @param l The listing's stored URL, status and whether it has any price point.
+ */
+export function vouchedUrl(l: { url: string; status: string; hasPrice: boolean }): string | null {
+  return l.hasPrice && l.status !== 'gone' && l.status !== 'blocked' ? l.url : null;
 }
 
 /**
