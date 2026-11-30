@@ -15,10 +15,11 @@ RUN set -eu; \
   install -m 0755 /tmp/guard /usr/local/bin/guard; rm /tmp/guard
 COPY package.json package-lock.json .npmrc .guardrc ./
 # The slim image has no system CA store; guard (Go) gets Node's bundled roots instead.
-# ponytail: guard's proxy caps each upstream fetch at 60s incl. body, so few sockets keep next's 43 MB tarball
-# under it; on links below ~1 MB/s it still truncates (EINTEGRITY) until depguard streams without a total timeout.
+# ponytail: guard's proxy caps each upstream fetch at 60s incl. body. One socket keeps the 35-43 MB next/swc
+# tarballs under it (3 truncated swc, an optional dep npm then drops silently). Below ~0.8 MB/s it still fails
+# until depguard streams without a total timeout.
 RUN node -p 'require("tls").rootCertificates.join("\n")' > /tmp/ca.pem \
-  && SSL_CERT_FILE=/tmp/ca.pem npm_config_maxsockets=3 guard ci \
+  && SSL_CERT_FILE=/tmp/ca.pem npm_config_maxsockets=1 guard ci \
   && rm /tmp/ca.pem
 
 FROM node:22-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb AS build
