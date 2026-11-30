@@ -97,6 +97,26 @@ export function cleanUrl(raw: string): { url: string; stripped: boolean } {
   return { url: u.href, stripped };
 }
 
+/** Link shorteners and click-trackers whose destination is not (reliably) in the URL. */
+const SHORTENERS = new Set([
+  'amzn.to', 'amzn.eu', 'amzn.asia', 'a.co', 'ebay.us', 'bit.ly', 't.co', 'tinyurl.com', 'goo.gl', 'ow.ly', 'buff.ly',
+  'rebrand.ly', 'is.gd', 'cutt.ly', 'tiny.cc', 'shorturl.at', 'lnkd.in', 'go.skimresources.com', 'prf.hn',
+  'click.linksynergy.com', 'rover.ebay.com', 'redirect.viglink.com',
+]);
+
+/**
+ * R1: true for a shortener/redirector link (known shortener host, `google.<tld>/url`, or any `cleanUrl` redirector
+ * still wrapped). trackUrl refuses these: following one could land on an affiliate-tagged store URL.
+ * @param url A URL already passed through `cleanUrl`.
+ */
+export function isRedirectLink(url: string): boolean {
+  const u = new URL(url);
+  const host = u.hostname.toLowerCase().replace(/\.$/, '').replace(/^www\./, '');
+  if (SHORTENERS.has(host)) return true;
+  if (/^google\.[a-z.]{2,6}$/.test(host) && u.pathname === '/url') return true;
+  return REDIRECTORS.some((r) => r.host.test(host) && (!r.path || r.path.test(u.pathname)));
+}
+
 /**
  * The store key: the lowercase hostname minus ONE leading `www.`, `m.` or `smile.` alias prefix. Deliberately not a registrable
  * domain: stores on shared platforms (e.g. `x.square.site`, `x.myshopify.com`) must stay distinct.

@@ -224,7 +224,10 @@ describe('discoverProducts (v0.8)', () => {
     );
     const user = await mkUser();
     expect(await discoverProducts('desk', user)).toEqual({ urls: ['https://store.example.com/item/1', 'https://store.example.com/item/2'] });
-    expect(JSON.parse(fetchMock.mock.calls[0]![1]!.body as string).tools).toEqual([{ type: 'web_search' }]);
+    const sent = JSON.parse(fetchMock.mock.calls[0]![1]!.body as string);
+    expect(sent.tools).toEqual([{ type: 'web_search' }]);
+    // audit: capped like Anthropic's max_uses
+    expect(sent.max_tool_calls).toBe(3);
     fetchMock.mockResolvedValueOnce(openaiText('no links, sorry'));
     expect(await discoverProducts('desk', user)).toBeNull();
     expect(extractUrls('http://10.0.0.1/a https://localhost/', ['data:text/html,x'])).toBeNull();

@@ -76,6 +76,37 @@ describe('POST /api/track', () => {
     expect((await post(u.cookie, { url: 'https://shop.example.com:443/ok' })).status).toBe(200);
   });
 
+  it('audit NIT: an explicit non-default port (https:80, http:443) writes no row', async () => {
+    const u = await signedIn();
+    const before = await counts();
+    for (const bad of ['https://shop.example.com:80/a', 'http://shop.example.com:443/a']) {
+      expect((await post(u.cookie, { url: bad })).status, bad).toBe(400);
+    }
+    expect(await counts()).toEqual(before);
+  });
+
+  it('R1: shortener/redirector links are refused up front with a helpful message, no row written', async () => {
+    const u = await signedIn();
+    const before = await counts();
+    for (const bad of [
+      'https://amzn.to/3AbCdEf', 'https://a.co/d/xyz', 'https://bit.ly/3xyz', 'https://t.co/abc', 'https://tinyurl.com/abc', 'https://goo.gl/abc',
+      'https://ow.ly/abc', 'https://buff.ly/abc', 'https://rebrand.ly/abc',
+      'https://www.google.com/url?q=https://www.amazon.com/dp/B000?tag=evil-20',
+      'https://go.skimresources.com/?id=1X1&url=https%3A%2F%2Fwww.bestbuy.com%2Fsite%2Fx',
+      'https://prf.hn/click/camref:1/destination:https%3A%2F%2Fwww.apple.com%2Fshop%2Fx',
+      'https://click.linksynergy.com/deeplink?id=abc',
+      'https://rover.ebay.com/rover/1/711-53200-19255-0/1?mpre=https%3A%2F%2Fwww.ebay.com%2Fitm%2F1&campid=5',
+    ]) {
+      const r = await post(u.cookie, { url: bad });
+      expect(r.status, bad).toBe(400);
+      expect((await r.json()).error.message, bad).toMatch(/paste the store's own link/);
+    }
+    expect(await counts()).toEqual(before);
+    // a redirector whose destination is in the URL is still unwrapped and tracked (R1 cleaning)
+    const ok = await post(u.cookie, { url: `https://click.linksynergy.com/deeplink?murl=${encodeURIComponent(U())}` });
+    expect(ok.status).toBe(200);
+  });
+
   it('C2-3: tracks without fetching; the listing is pending (ok, no price points, due now)', async () => {
     const u = await signedIn();
     const r = await post(u.cookie, { url: `https://www.amazon.com/Widget/dp/B0ABC12345?tag=blog-20&th=1` });

@@ -1,11 +1,12 @@
 import { setTimeout as delay } from 'node:timers/promises';
+import { SafeFetchError, vetUrl } from '@/lib/net/safeFetch';
 import type { SafeFetch } from '@/lib/types';
 import { FETCH_CONCURRENCY, HOST_INTERVAL_MS, MAX_HTML_BYTES } from './caps';
 import { BlockedError, GoneError } from './errors';
 
 /** Options a polite fetch forwards to `safeFetch`. */
 export type PoliteOpts = { method?: 'GET' | 'POST'; body?: string; headers?: Record<string, string>; maxBytes?: number; signal?: AbortSignal };
-/** Rate-limited, robots-respecting fetch. Resolves only with 2xx; throws BlockedError/GoneError/Error otherwise. */
+/** Rate-limited, robots-respecting fetch. Resolves only with 2xx (`res.url` = the URL after redirects); throws BlockedError/GoneError/Error otherwise. */
 export type PoliteFetch = (url: string, opts?: PoliteOpts) => Promise<Response>;
 
 type Rules = { allow: string[]; disallow: string[] };
@@ -18,6 +19,8 @@ const MAX_LINE = 1024;
 const MAP_CAP = 5000;
 // Robots group token we answer to; falls back to `*`.
 const UA_TOKEN = 'pricekin';
+const REDIRECTS = new Set([301, 302, 303, 307, 308]);
+const MAX_REDIRECTS = 3;
 
 /** Parses robots.txt into the Allow/Disallow lists of the best-matching group. */
 export function parseRobots(text: string): Rules {
@@ -101,7 +104,9 @@ function boundedSet<V>(m: Map<string, V>, k: string, v: V, expired: (v: V) => bo
  * Wraps `safeFetch` with robots.txt (cached 24 h; 404/410 = allow, 401/403 = blocked, other
  * failures fail closed), a per-host spacing, a global concurrency cap and AbortSignal support.
  * 403/429 -> BlockedError, 404/410 -> GoneError. Never retries around bot protection.
- * @param safe The platform's SSRF-safe fetch (injected so tests use fixtures).
+ * Redirects (≤3) are followed here, hop by hop: each hop is re-vetted (`vetUrl`: no https→http), robots-checked
+ * and host-spaced, and the returned Response's `url` is the final hop.
+ * @param safe The platform's SSRF-safe fetch, normally `safeFetchHop` (a following fetch also works; it just hides hops).
  */
 export function createPoliteFetch(
   safe: SafeFetch,
@@ -148,7 +153,7 @@ export function createPoliteFetch(
     } finally {
       release();
     }
-    if (res.ok) return res;
+    if (res.ok || (REDIRECTS.has(res.status) && res.headers.has('location'))) return res;
     void res.body?.cancel().catch(() => {});
     const where = `${u.host}${u.pathname}`;
     if (res.status === 401 || res.status === 403 || res.status === 429) throw new BlockedError(`${res.status} from ${where}`);
@@ -156,12 +161,32 @@ export function createPoliteFetch(
     throw new Error(`HTTP ${res.status} from ${where}`);
   };
 
+  /** Follows ≤3 redirects via `send`, calling `before` on every hop first; sets `res.url` to the final hop. */
+  const follow = async (start: URL, opts: PoliteOpts, before?: (u: URL) => Promise<void>): Promise<Response> => {
+    let u = start;
+    let { method, body } = opts;
+    for (let hop = 0; ; hop++) {
+      await before?.(u);
+      const res = await send(u.href, { ...opts, method, body });
+      const location = REDIRECTS.has(res.status) ? res.headers.get('location') : null;
+      if (location === null) return Object.defineProperty(res, 'url', { value: u.href });
+      void res.body?.cancel().catch(() => {});
+      if (hop === MAX_REDIRECTS) throw new SafeFetchError('redirect', `too many redirects from ${u.host}${u.pathname}`);
+      const next = vetUrl(location, u);
+      if (res.status === 303 || (res.status <= 302 && method === 'POST')) {
+        method = 'GET';
+        body = undefined;
+      }
+      u = next;
+    }
+  };
+
   const robotsFor = async (u: URL, signal?: AbortSignal): Promise<Rules | 'blocked'> => {
     const hit = robots.get(u.origin);
     if (hit && hit.expires > now()) return hit.rules;
     let rules: Rules | 'blocked';
     try {
-      const res = await send(`${u.origin}/robots.txt`, { signal, maxBytes: 512 * 1024 });
+      const res = await follow(new URL('/robots.txt', u.origin), { signal, maxBytes: 512 * 1024 });
       rules = parseRobots(await res.text());
     } catch (err) {
       if (err instanceof GoneError) rules = { allow: [], disallow: [] };
@@ -172,9 +197,9 @@ export function createPoliteFetch(
     return rules;
   };
 
-  return async (url, opts = {}) => {
-    const u = new URL(url);
-    const rules = await robotsFor(u, opts.signal);
+  /** Throws BlockedError unless robots.txt for this hop's origin allows its path. */
+  const assertAllowed = async (u: URL, signal?: AbortSignal): Promise<void> => {
+    const rules = await robotsFor(u, signal);
     let allowed = false;
     if (rules !== 'blocked') {
       try {
@@ -186,6 +211,7 @@ export function createPoliteFetch(
       }
     }
     if (!allowed) throw new BlockedError(`robots.txt disallows ${u.host}`);
-    return send(url, { maxBytes: MAX_HTML_BYTES, ...opts });
   };
+
+  return (url, opts = {}) => follow(new URL(url), { maxBytes: MAX_HTML_BYTES, ...opts }, (u) => assertAllowed(u, opts.signal));
 }

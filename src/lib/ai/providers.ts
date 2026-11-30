@@ -86,7 +86,7 @@ export async function webSearch(p: AiProvider, key: string, model: string, syste
   const payload =
     p === 'anthropic'
       ? { model, max_tokens: maxTokens, system, messages: [{ role: 'user', content: user }], tools: [{ type: 'web_search_20250305', name: 'web_search', max_uses: 3 }] }
-      : { model, instructions: system, input: user, max_output_tokens: maxTokens, store: false, tools: [{ type: 'web_search' }] };
+      : { model, instructions: system, input: user, max_output_tokens: maxTokens, store: false, tools: [{ type: 'web_search' }], max_tool_calls: 3 };
   return parse(p, await call(p, p === 'anthropic' ? '/v1/messages' : '/v1/responses', key, payload, WEB_SEARCH_MAX_BYTES));
 }
 

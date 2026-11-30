@@ -1,4 +1,4 @@
-# Pricekin — team contract (v0.12)
+# Pricekin — team contract (v0.14)
 
 Owner: `pricekin-lead`. Roles never edit this file; ask the lead. Changes are committed on `main` and announced to every role. Rule IDs (A/C/H/S/N/R) are what reviewers cite.
 
@@ -391,6 +391,14 @@ Subscription endpoints must be `https:`, port 443, host in an allowlist (`fcm.go
   - the owner's add form has no gift type;
   - an available card offers "I'll get it" and "Start a group gift" (goal + optional own amount);
   - a solo grabber sees "Turn into a group gift".
+
+## v0.14 amendments (security audit, 11-30)
+- **R1, redirects.** `trackUrl` refuses shortener/redirector links up front (400 "redirect/short links aren't supported; paste the store's own link"): known shorteners (`amzn.to`, `a.co`, `bit.ly`, `t.co`, `tinyurl.com`, `goo.gl`, `ow.ly`, `buff.ly`, `rebrand.ly`, …), `google.<tld>/url`, `go.skimresources.com`, `prf.hn`, and any `cleanUrl` redirector it couldn't unwrap (`isRedirectLink`, `cleanUrl.ts`). AI-discovered URLs hit the same check. At check time, a page whose final URL is on another retailer, or carries params `cleanUrl` would strip, makes the listing `gone`.
+- **S1/H12, redirects in ingest.** politeFetch follows redirects itself (≤3) over `safeFetchHop` (safeFetch for one hop: same vetting, a 3xx comes back unfollowed). Every hop is re-vetted (`vetUrl`, no https→http), robots-checked and host-spaced; `res.url` is the final hop. robots.txt redirects are followed the same way (host-spaced, not robots-checked). Other safeFetch callers are unchanged.
+- **trackUrl** also runs `assertSafeTarget`, so an explicit `https:80` / `http:443` writes no row.
+- **Price sanity:** a sub-cent price is not a price (`toCents` → null); Shopify integer cents cap at 2e9 like `toCents`. A DB error while storing a check result goes through the failure backoff (`error`), not a re-run every lease.
+- **H12, JSON-LD:** ProductGroup variants inherit only the fields the extractor reads (no full-group spread).
+- **AI:** OpenAI web search sends `max_tool_calls: 3` (matches Anthropic's `max_uses: 3`).
 
 ## Definition of done (every role)
 Own colocated tests green, `npm run typecheck` + `npm run lint` clean, gitreach_finish verdict in the `done` message. UI: no text overflow at the longest real string at 320 px wide; axe clean; signature-ui style.

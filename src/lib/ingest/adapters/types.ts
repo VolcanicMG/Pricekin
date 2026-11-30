@@ -12,6 +12,8 @@ export type Extracted = {
   imageUrl: string | null;
   unitQty: number | null;
   unitKind: string | null;
+  /** URL of the page/API response after redirects (R1: check.ts refuses a listing that redirects off-retailer). */
+  finalUrl?: string;
 };
 
 import type { PoliteFetch } from '../politeFetch';

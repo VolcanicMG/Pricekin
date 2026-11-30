@@ -1,10 +1,11 @@
-import { safeFetch } from '@/lib/net/safeFetch';
+import { safeFetchHop } from '@/lib/net/safeFetch';
 import { extract } from './adapters';
 import type { Extracted } from './adapters/types';
 import { instanceCurrency } from './currency';
 import { createPoliteFetch } from './politeFetch';
 
-const polite = createPoliteFetch(safeFetch);
+// politeFetch follows redirects itself, hop by hop (robots + host spacing per hop, R1 final URL)
+const polite = createPoliteFetch(safeFetchHop);
 
 /** Shared polite fetch for image downloads (same per-host spacing as page checks). */
 export const politeImageFetch = polite;

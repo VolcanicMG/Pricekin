@@ -287,6 +287,15 @@ describe('safeFetch against local servers (test seam: loopback allowed, any port
     await expect(sf(`${base}/r/4`)).rejects.toThrow(/too many redirects/);
   });
 
+  it('the one-hop variant returns a 3xx with its Location instead of following it', async () => {
+    hits = 0;
+    const once = _createSafeFetch({ vet: loopbackOnly, anyPort: true }, 300, false);
+    const res = await once(`${base}/ai-redirect`);
+    expect(res.status).toBe(302);
+    expect(res.headers.get('location')).toBe(`${base}/hit`);
+    expect(hits).toBe(0);
+  });
+
   it.each(['/to-private', '/to-metadata'])('refuses redirect %s', async (p) => {
     await expect(sf(`${base}${p}`)).rejects.toBeInstanceOf(UnsafeTargetError);
   });

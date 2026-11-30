@@ -85,6 +85,37 @@ describe('createPoliteFetch', () => {
     expect(sleeps).toEqual([5000, 5000]); // h.test: robots free, page waits 5 s
   });
 
+  it('R1/H12: follows redirects hop by hop: robots + host spacing per hop, res.url is the final hop', async () => {
+    const sleeps: number[] = [];
+    let t = 0;
+    const calls: string[] = [];
+    const safe: SafeFetch = async (url) => {
+      calls.push(url);
+      if (url === 'https://short.test/x') return new Response(null, { status: 302, headers: { location: 'https://store.test/p?id=1' } });
+      if (url === 'https://store.test/robots.txt') return new Response('User-agent: *\nDisallow: /blocked\n');
+      if (url === 'https://short.test/b') return new Response(null, { status: 301, headers: { location: 'https://store.test/blocked' } });
+      if (url === 'https://store.test/p?id=1') return new Response('page');
+      return new Response('', { status: 404 });
+    };
+    const f = createPoliteFetch(safe, { hostIntervalMs: 5000, now: () => t, sleep: async (ms) => { sleeps.push(ms); t += ms; } });
+    const res = await f('https://short.test/x');
+    expect(await res.text()).toBe('page');
+    expect(res.url).toBe('https://store.test/p?id=1');
+    expect(calls).toEqual(['https://short.test/robots.txt', 'https://short.test/x', 'https://store.test/robots.txt', 'https://store.test/p?id=1']);
+    expect(sleeps).toEqual([5000, 5000]); // each host: robots, then a spaced request
+    // a hop robots.txt disallows is never fetched
+    await expect(f('https://short.test/b')).rejects.toBeInstanceOf(BlockedError);
+    expect(calls).not.toContain('https://store.test/blocked');
+  });
+
+  it('R1: redirect hops are re-vetted (no https→http, no private targets) and capped at 3', async () => {
+    const hop = (loc: string): SafeFetch => async (url) =>
+      url.endsWith('/robots.txt') ? new Response('', { status: 404 }) : new Response(null, { status: 302, headers: { location: loc } });
+    await expect(createPoliteFetch(hop('http://k.test/p'), opts)('https://k.test/p')).rejects.toThrow(/https→http/);
+    await expect(createPoliteFetch(hop('https://10.0.0.1/'), opts)('https://k.test/p')).rejects.toMatchObject({ name: 'UnsafeTargetError' });
+    await expect(createPoliteFetch(hop('/again'), opts)('https://k.test/p')).rejects.toThrow(/too many redirects/);
+  });
+
   it('caps concurrency', async () => {
     let active = 0;
     let peak = 0;

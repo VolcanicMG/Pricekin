@@ -208,7 +208,7 @@ export function credentialsFor(hop: URL, first: URL, creds: Record<string, strin
 
 const safeUrl = (u: URL) => u.origin + u.pathname;
 
-function build(dispatcher: Dispatcher, policy: Policy, defaultTimeoutMs: number): SafeFetch {
+function build(dispatcher: Dispatcher, policy: Policy, defaultTimeoutMs: number, follow = true): SafeFetch {
   return async (url, opts = {}) => {
     const max = opts.maxBytes ?? MAX_BYTES;
     if (!Number.isSafeInteger(max) || max < 0) throw new SafeFetchError('bad_option', 'invalid maxBytes');
@@ -241,7 +241,7 @@ function build(dispatcher: Dispatcher, policy: Policy, defaultTimeoutMs: number)
           throw new SafeFetchError('redirect', `unexpected ${res.status} from ${safeUrl(current)}`);
         }
         const location = res.headers.get('location');
-        if (REDIRECTS.has(res.status) && location !== null) {
+        if (follow && REDIRECTS.has(res.status) && location !== null) {
           await res.body?.cancel();
           if (hop === MAX_REDIRECTS) throw new SafeFetchError('redirect', 'too many redirects');
           current = vetUrl(location, current, policy);
@@ -309,6 +309,13 @@ const agent = vettedAgent(isGlobalUnicast);
 export const safeFetch: SafeFetch = build(agent, REAL, TIMEOUT_MS);
 
 /**
+ * safeFetch for ONE hop: same vetting, headers, timeout and byte cap, but a 3xx comes back as-is (with its
+ * `Location`) instead of being followed. For callers that drive redirects themselves (politeFetch: robots.txt
+ * and host spacing per hop, final URL known); they must re-vet each hop with `vetUrl(location, current)`.
+ */
+export const safeFetchHop: SafeFetch = build(agent, REAL, TIMEOUT_MS, false);
+
+/**
  * The S1 vetted Agent itself (DNS answers and IP literals both vetted). Prefer safeFetch: raw callers
  * must add their own scheme/port checks, `redirect: 'error'`, timeout and byte cap.
  */
@@ -318,7 +325,7 @@ export const getVettedDispatcher: GetVettedDispatcher = () => agent;
  * @internal Test seam only: safeFetch with an injected address predicate, resolver, any port, and a default
  * timeout, so unit tests can hit local servers. Refuses to run outside vitest; lint bans importing it (P3-3).
  */
-export function _createSafeFetch(policy: Policy, timeoutMs = TIMEOUT_MS): SafeFetch {
+export function _createSafeFetch(policy: Policy, timeoutMs = TIMEOUT_MS, follow = true): SafeFetch {
   if (process.env.VITEST !== 'true' || process.env.NODE_ENV === 'production') throw new Error('_createSafeFetch is test-only');
-  return build(vettedAgent(policy.vet, policy.resolve), policy, timeoutMs);
+  return build(vettedAgent(policy.vet, policy.resolve), policy, timeoutMs, follow);
 }
