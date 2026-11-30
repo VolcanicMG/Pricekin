@@ -13,7 +13,8 @@ test('longest strings at 320 px: wishlist, item, group, notifications, account, 
   const id = uniq();
   const email = `${'e'.repeat(60)}-${id}@${'d'.repeat(60)}.invalid`;
   const { userId, token } = seedUser(LONG_WORD, email);
-  sql(`update users set role = 'admin' where id = '${userId}'`); // admin pages too (v0.13 two-factor panel)
+  // Admin pages too (v0.13 two-factor panel). Enrolled, so an earlier spec's 'admins' policy doesn't gate it.
+  sql(`update users set role = 'admin', totp_enabled = true where id = '${userId}'`);
   const groupId = sql(`insert into groups (name, created_by) values ('${'Ǥ'.repeat(100)}', '${userId}') returning id`).split('\n')[0];
   sql(`insert into group_members (group_id, user_id, role) values ('${groupId}', '${userId}', 'admin')`);
   const itemId = sql(
