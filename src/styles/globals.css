@@ -181,17 +181,16 @@ td { padding: 10px 8px; border-bottom: 1px solid var(--line); vertical-align: to
 .side-foot { display: flex; align-items: center; gap: 6px; padding: 10px 2px 0; border-top: 1px dashed var(--line-2); min-width: 0; }
 .side-foot > .btn-sm { margin-left: auto; }
 .side-toggle { width: 32px; min-height: 32px; color: var(--text-2); }
-/* tooltip for icon-only controls (hover + keyboard focus); rail links reuse their label span */
-.tip { position: relative; }
-.tip[data-tip]:is(:hover, :focus-visible)::after, .app-rail .side-link:is(:hover, :focus-visible) > .side-label {
-  content: attr(data-tip); position: absolute; left: calc(100% + 8px); top: 50%; transform: translateY(-50%); z-index: 40;
-  display: block; width: max-content; max-width: 220px; padding: 5px 9px; border-radius: var(--r-sm); background: var(--text); color: var(--bg);
-  font: 600 13px/1.3 var(--font-body); white-space: normal; text-transform: none; letter-spacing: 0; overflow-wrap: anywhere; pointer-events: none; box-shadow: 0 6px 18px rgba(0, 0, 0, 0.25);
+/* rail tooltip: fixed-position, placed by SideNav next to the hovered/focused control (the rail itself scrolls) */
+.rail-tip {
+  position: fixed; z-index: 60; transform: translateY(-50%); width: max-content; max-width: 220px; padding: 5px 9px;
+  border-radius: var(--r-sm); background: var(--text); color: var(--bg); font: 600 13px/1.3 var(--font-body);
+  overflow-wrap: anywhere; pointer-events: none; box-shadow: 0 6px 18px rgba(0, 0, 0, 0.25);
 }
 /* collapsed rail (wide screens only; the narrow drawer is always full) */
 @media (min-width: 900px) {
   .app-rail { grid-template-columns: 60px minmax(0, 1fr); }
-  .app-rail .side { padding: 12px 8px 10px; overflow: visible; align-items: center; }
+  .app-rail .side { padding: 12px 8px 10px; overflow-x: hidden; overflow-y: auto; align-items: center; }
   .app-rail .side-head { flex-direction: column; padding: 0 0 6px; gap: 8px; }
   .app-rail .side-head .brand { width: 32px; height: 32px; justify-content: center; }
   .app-rail .side-head .brand-word { display: none; }

@@ -4,7 +4,7 @@ import { gzipSync } from 'node:zlib';
 import { fetch as undiciFetch } from 'undici';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
-  _createSafeFetch, assertSafeTarget, createLookup, credentialsFor, getVettedDispatcher, isGlobalUnicast, isPushHost, safeFetch,
+  _createSafeFetch, assertSafeTarget, createLookup, credentialsFor, getVettedDispatcher, isGlobalOrLan, isGlobalUnicast, isPushHost, safeFetch,
   SafeFetchError, UnsafeTargetError, vetUrl,
 } from './safeFetch';
 
@@ -108,6 +108,16 @@ describe('assertSafeTarget', () => {
 
   it.each(['https://shop.example.com/p/1?x=y', 'http://bestbuy.com/', 'https://8.8.8.8/', 'http://example.com:80/'])(
     'accepts %s', (u) => expect(() => assertSafeTarget(u)).not.toThrow());
+});
+
+describe('isGlobalOrLan (v0.20: the SearXNG client only)', () => {
+  it.each(['8.8.8.8', '10.0.0.20', '172.16.5.5', '192.168.1.10', '127.0.0.1', '100.64.1.1', '::1', 'fd12:3456::1', '2606:4700::1111'])('allows %s', (ip) => {
+    expect(isGlobalOrLan(ip)).toBe(true);
+  });
+  it.each(['169.254.169.254', 'fe80::1', 'fd00:ec2::254', '0.0.0.0', '0.1.2.3', '::', '::ffff:10.0.0.1', '::ffff:169.254.169.254',
+    '::10.0.0.1', '64:ff9b::a9fe:a9fe', '64:ff9b:1::1', '2002:a9fe:a9fe::1', '2001::1', '224.0.0.1', 'ff02::1', 'fe80::1%eth0', 'nope'])('refuses %s', (ip) => {
+    expect(isGlobalOrLan(ip)).toBe(false);
+  });
 });
 
 describe('credentialsFor / isPushHost (S1b, v0.8 N1)', () => {

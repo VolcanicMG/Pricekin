@@ -2,7 +2,7 @@ import { createServer, type IncomingMessage, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterAll, describe, expect, it } from 'vitest';
 import { safeFetch } from '@/lib/net/safeFetch';
-import { DEFAULT_SEARXNG_URL, parseSearxngResponse, searxngBaseUrl, searxngDeps, searxngSource } from './searxngSource';
+import { DEFAULT_SEARXNG_URL, parseSearxngResponse, SearchUnavailable, searxngBaseUrl, searxngDeps, searxngSource } from './searxngSource';
 
 const real = searxngDeps.fetch;
 afterAll(() => { searxngDeps.fetch = real; });
@@ -39,6 +39,11 @@ describe('parseSearxngResponse (strict, bounded, normalized)', () => {
     expect(out[1]).toEqual({ url: 'https://b.test/', title: 'y'.repeat(1000), snippets: [] });
     expect(out.length).toBeLessThanOrEqual(20);
     expect(parseSearxngResponse({ results: {} })).toEqual([]);
+    expect(parseSearxngResponse({ results: [], unresponsive_engines: [] })).toEqual([]);
+  });
+  it('no results while engines were unresponsive is an outage, not "no match" (review M1)', () => {
+    expect(() => parseSearxngResponse({ results: [], unresponsive_engines: [['google', 'CAPTCHA']] })).toThrow(SearchUnavailable);
+    expect(parseSearxngResponse({ results: [{ url: 'https://a.test/p', title: 'T' }], unresponsive_engines: [['google', 'CAPTCHA']] })).toHaveLength(1);
     expect(parseSearxngResponse('nope')).toEqual([]);
   });
 });

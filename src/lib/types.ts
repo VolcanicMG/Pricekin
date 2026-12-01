@@ -70,12 +70,12 @@ export type SearchSourceName = 'searxng' | 'brave' | 'off';
 
 /**
  * v0.20 GET /api/admin/search-fallback: the chosen source and limits (Brave monthly cap, SearXNG daily budget), Brave's
- * key status (C4), SearXNG's target host (from SEARXNG_URL; never a token) and health as last seen by the worker, usage (this UTC month / today for the chosen source,
+ * key status (C4), SearXNG's target host and health as last reported by the worker (SEARXNG_URL is worker-only env; never a token), usage (this UTC month / today for the chosen source,
  * today's budget) and the schedule (listings covered, high priority, due now, next search).
  */
 export type SearchFallbackStatus = {
   source: SearchSourceName; monthlyCap: number; searxngDailyBudget: number;
-  braveKey: SecretStatus; searxng: { host: string; okAt: string | null; error: string | null; errorAt: string | null };
+  braveKey: SecretStatus; searxng: { host: string | null; okAt: string | null; error: string | null; errorAt: string | null };
   month: string; usedThisMonth: number; usedToday: number; budgetToday: number;
   covered: number; hot: number; due: number; nextSearchAt: string | null;
 };

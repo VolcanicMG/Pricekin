@@ -9,11 +9,11 @@ export async function logout() {
   location.assign('/login');
 }
 
-/** Text button; `compact` = icon only with an aria-label and tooltip (the collapsed sidebar rail). */
+/** Text button; `compact` = icon only with an aria-label and a `data-tip` the rail tooltip reads (the collapsed sidebar rail). */
 export function LogoutButton({ compact = false }: { compact?: boolean }) {
   if (compact) {
     return (
-      <button type="button" className="btn btn-icon tip side-logout" aria-label="Log out" data-tip="Log out" onClick={logout}>
+      <button type="button" className="btn btn-icon side-logout" aria-label="Log out" data-tip="Log out" onClick={logout}>
         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden focusable="false">
           <path d="M14 4.5H18a1.5 1.5 0 0 1 1.5 1.5v12a1.5 1.5 0 0 1-1.5 1.5h-4" /><path d="M10 8l-4 4 4 4M6 12h9" />
         </svg>

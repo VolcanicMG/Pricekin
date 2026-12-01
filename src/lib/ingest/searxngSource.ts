@@ -1,17 +1,8 @@
 import 'server-only';
-import { BlockList, isIP } from 'node:net';
+import { isIP } from 'node:net';
 import { Agent, buildConnector, fetch as undiciFetch, type Dispatcher } from 'undici';
-import { createLookup, readCapped } from '@/lib/net/safeFetch';
+import { createLookup, isGlobalOrLan, readCapped } from '@/lib/net/safeFetch';
 import { HIT_LIMITS, type SearchHit, type SearchSource } from './searchMatch';
-
-/** The host[:port] Admin may show for SEARXNG_URL (never a token; the URL can't carry credentials). */
-export function searxngHost(): string {
-  try {
-    return new URL(searxngBaseUrl()).host;
-  } catch {
-    return 'invalid SEARXNG_URL';
-  }
-}
 
 /** Compose default: the `searxng` service on the internal `search_net` network. */
 export const DEFAULT_SEARXNG_URL = 'http://searxng:8080';
@@ -37,14 +28,28 @@ export function searxngBaseUrl(raw: string | undefined = process.env.SEARXNG_URL
   return u.href.replace(/\/+$/, '');
 }
 
+/** Every engine failed or was suspended: an outage, not an empty answer. */
+export class SearchUnavailable extends Error {
+  constructor() {
+    super('searxng: engines unavailable');
+    this.name = 'SearchUnavailable';
+  }
+}
+
 const str = (v: unknown): string | null => (typeof v === 'string' ? v.slice(0, HIT_LIMITS.text) : null);
 
 /**
  * Strictly parses a SearXNG `format=json` response (`results[]`: `url`, `title`, `content`) into normalized hits.
  * Images, thumbnails, engine metadata and every other field are ignored.
+ * @throws SearchUnavailable when there are no results and some engines were unresponsive (CAPTCHA, suspended, …).
  */
 export function parseSearxngResponse(json: unknown): SearchHit[] {
-  const results = (json as { results?: unknown } | null)?.results;
+  const o = json as { results?: unknown; unresponsive_engines?: unknown } | null;
+  const results = o?.results;
+  // nothing back because engines were blocked/suspended is an outage, not "no match" (the listing keeps its turn)
+  if ((!Array.isArray(results) || !results.length) && Array.isArray(o?.unresponsive_engines) && o.unresponsive_engines.length) {
+    throw new SearchUnavailable();
+  }
   if (!Array.isArray(results)) return [];
   const out: SearchHit[] = [];
   for (const r of results.slice(0, HIT_LIMITS.results)) {
@@ -57,34 +62,26 @@ export function parseSearxngResponse(json: unknown): SearchHit[] {
   return out;
 }
 
-// Even the operator's own SearXNG never resolves to link-local / cloud-metadata addresses.
-const metadata = new BlockList();
-metadata.addSubnet('169.254.0.0', 16, 'ipv4');
-metadata.addSubnet('fe80::', 10, 'ipv6');
-metadata.addAddress('fd00:ec2::254', 'ipv6');
-const notMetadata = (ip: string) => {
-  const fam = isIP(ip);
-  return fam !== 0 && !ip.includes('%') && !metadata.check(ip, fam === 4 ? 'ipv4' : 'ipv6');
-};
 const defaultPort = (u: URL) => u.port || (u.protocol === 'https:' ? '443' : '80');
 
 /**
  * v0.20 split deploy: the ONLY private-network allowance in the app. A dispatcher that connects solely to the exact
  * host and port of `SEARXNG_URL` (checked on every connection, so a redirect or rebinding can't move it elsewhere),
- * whose DNS answers may be private/LAN (operator's choice) but never link-local/metadata. safeFetch is unchanged.
+ * whose addresses may be global or LAN/loopback (`isGlobalOrLan`) but never link-local/metadata, unspecified or
+ * v4-embedding v6 forms. safeFetch is unchanged.
  * @param base The validated `SEARXNG_URL`.
  */
 export function searxngDispatcher(base: string): Dispatcher {
   const target = new URL(base);
   const host = target.hostname.replace(/^\[(.*)\]$/, '$1').toLowerCase();
   const port = defaultPort(target);
-  const connect = buildConnector({ lookup: createLookup(notMetadata) });
+  const connect = buildConnector({ lookup: createLookup(isGlobalOrLan) });
   return new Agent({
     connect: (opts, cb) => {
       const h = opts.hostname.replace(/^\[(.*)\]$/, '$1').toLowerCase();
       const p = String(opts.port || (opts.protocol === 'https:' ? 443 : 80));
       if (h !== host || p !== port || opts.protocol !== target.protocol) return cb(new Error('searxng: target not allowed'), null);
-      if (isIP(h) && !notMetadata(h)) return cb(new Error('searxng: target not allowed'), null);
+      if (isIP(h) && !isGlobalOrLan(h)) return cb(new Error('searxng: target not allowed'), null);
       connect(opts, cb);
     },
   });
@@ -124,11 +121,13 @@ export function searxngSource(base: string = searxngBaseUrl()): SearchSource & {
       const p = new URLSearchParams({ q, format: 'json', safesearch: '1', language: 'en-US' });
       const r = await get(`${base}/search?${p}`, dispatcher, signal);
       if (r.status !== 200) throw new Error(`searxng: HTTP ${r.status}`);
+      let json: unknown;
       try {
-        return parseSearxngResponse(JSON.parse(r.text));
+        json = JSON.parse(r.text);
       } catch {
         throw new Error('searxng: bad response');
       }
+      return parseSearxngResponse(json);
     },
     async health(signal) {
       const r = await get(`${base}/healthz`, dispatcher, signal);

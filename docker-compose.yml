@@ -62,7 +62,8 @@ services:
   worker:
     build: .
     command: ["npm", "run", "worker"]
-    env_file: [{ path: .env.app, required: false }]
+    # .env.worker: worker-only settings (SEARXNG_URL, SEARXNG_TOKEN); the app never sees them
+    env_file: [{ path: .env.app, required: false }, { path: .env.worker, required: false }]
     environment:
       APP_KEY_FILE: /run/secrets/app_key
     secrets: [app_key]
@@ -70,16 +71,18 @@ services:
     networks: [worker_db, worker_out, search_net]
     depends_on:
       migrate: { condition: service_completed_successfully }
-      # waits for a healthy SearXNG, but required: false, so a broken or removed searxng never blocks page checks
-      # (split deploys drop the service and set SEARXNG_URL); search fallbacks just pause and Admin shows it
+      # only with the `search` profile; required: false, so a missing or broken searxng never blocks page checks
+      # (split deploys set SEARXNG_URL instead); search fallbacks just pause and Admin shows it
       searxng: { condition: service_healthy, required: false }
     restart: unless-stopped
 
-  # v0.20 search price fallback: internal metasearch (definition in deploy/searxng/compose.yml, shared with the
-  # standalone split deploy). Only the worker reaches it (search_net, internal); searxng_out is its own egress to the
-  # search engines. No app, db or nginx network, no published port. Secret key: generated on first boot.
+  # v0.20 search price fallback (experimental, off by default): internal metasearch, opt-in with
+  # `docker compose --profile search up -d`. Definition in deploy/searxng/compose.yml (shared with the standalone split
+  # deploy). Only the worker reaches it (search_net, internal); searxng_out is its own egress to the search engines.
+  # No app, db or nginx network, no published port. Secret key: generated per boot.
   searxng:
     extends: { file: deploy/searxng/compose.yml, service: searxng }
+    profiles: [search]
     ports: !reset []
     networks: [search_net, searxng_out]
 
@@ -124,7 +127,6 @@ networks:
 
 volumes:
   pgdata:
-  searxng_secret:
 
 secrets:
   # `openssl rand -base64 32 > secrets/app_key` (README "Deploy").

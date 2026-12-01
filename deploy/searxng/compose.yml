@@ -2,13 +2,15 @@
 #  - bundled: the root docker-compose.yml `extends` this service onto the internal `search_net` (no ports);
 #  - standalone server (README "Split deploy"): `docker compose -f deploy/searxng/compose.yml up -d` on its own box,
 #    publishing on SEARXNG_PUBLISH (default 127.0.0.1:8888). Bind it to a private address only: with the limiter off
-#    it is an open proxy for anyone who can reach it. Nothing else to set: the secret key is generated on first boot.
+#    it is an open proxy for anyone who can reach it. Nothing else to set: a secret key is generated on every boot.
 name: pricekin-searxng
 
 services:
   searxng:
     image: searxng/searxng:2026.11.19-368baa340@sha256:5b72d7ef63a3d214c2a690016ecf53a17f1ab7f02dcc4a1de1669837d9340fc9
     entrypoint: ["/bin/sh", "/pricekin/entrypoint.sh"]
+    # the image's own searxng user (uid/gid 977): no root, so no CA-store update and no chown, neither needed
+    user: "977:977"
     environment:
       # don't chown the read-only mounts (no CAP_CHOWN anyway)
       FORCE_OWNERSHIP: "false"
@@ -18,10 +20,11 @@ services:
     volumes:
       - ./settings.yml:/etc/searxng/settings.yml:ro
       - ./entrypoint.sh:/pricekin/entrypoint.sh:ro
-      - searxng_secret:/var/lib/pricekin-searxng
     read_only: true
+    # tmpfs over the image's VOLUME paths too, so no anonymous volume is left behind
     tmpfs:
       - /tmp
+      - /etc/searxng
       - /var/cache/searxng
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
@@ -37,6 +40,3 @@ services:
     ports:
       - "${SEARXNG_PUBLISH:-127.0.0.1:8888}:8080"
     restart: unless-stopped
-
-volumes:
-  searxng_secret:

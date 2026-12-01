@@ -241,6 +241,8 @@ describe('checkListing', () => {
     };
     await checkListing(l.id, sig);
     expect((await row(l.id)).status).toBe('gone');
+    // a neutral reason, not "redirects" (review L10)
+    expect((await query<{ fail_reason: string }>('select fail_reason from listings where id = $1', [l.id]))[0]!.fail_reason).toBe('network');
   });
 
   it('queues one image download for a product without an image', async () => {

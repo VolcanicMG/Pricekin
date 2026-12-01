@@ -52,10 +52,15 @@ function keyOf(u: URL, retailer: string): Key {
   if (retailer === 'target.com') {
     // ?preselect= picks a variant (its own TCIN) on a parent product page
     const pre = u.searchParams.get('preselect');
-    return { store: 'target', id: pre && /^\d{4,}$/.test(pre) ? pre : /\/A-(\d{4,})(?:[/?#]|$)/.exec(path)?.[1] ?? null };
+    const tcin = /\/A-(\d{4,})(?:[/?#]|$)/.exec(path)?.[1] ?? null;
+    // a path id and a query id that disagree name two products: no match
+    if (pre && tcin && pre !== tcin) return { store: 'target', id: null };
+    return { store: 'target', id: pre && /^\d{4,}$/.test(pre) ? pre : tcin };
   }
   if (retailer === 'bestbuy.com') {
     const sku = u.searchParams.get('skuId');
+    const dotP = /\/(\d{4,})\.p$/.exec(path)?.[1];
+    if (sku && dotP && sku !== dotP) return { store: 'bestbuy', id: null };
     const id = (sku && /^\d{4,}$/.test(sku) ? sku : null)
       ?? /\/sku\/(\d{4,})(?:\/|$)/.exec(path)?.[1]
       ?? /\/(\d{4,})\.p$/.exec(path)?.[1]
@@ -83,6 +88,8 @@ export function sameProduct(listingUrl: string, resultUrl: string): boolean {
     mine = new URL(listingUrl);
     const raw = new URL(resultUrl);
     if (raw.protocol !== 'https:' && raw.protocol !== 'http:') return false;
+    // a shortener/redirector is refused before cleanUrl could unwrap it
+    if (isRedirectLink(raw.href)) return false;
     const clean = cleanUrl(resultUrl).url;
     if (isRedirectLink(clean)) return false;
     theirs = new URL(clean);
@@ -104,10 +111,12 @@ const SYMBOLS: Record<string, string[]> = {
   USD: ['US$', '$'], CAD: ['CA$', 'C$', '$'], AUD: ['AU$', 'A$', '$'], NZD: ['NZ$', '$'], GBP: ['£'], EUR: ['€'],
 };
 const esc = (s: string) => s.replace(/[$.*+?^()[\]{}|\\]/g, '\\$&');
-const AMOUNT = String.raw`(\d{1,3}(?:,\d{3})+|\d{1,7})(?:\.(\d{2}))?(?!\d)`;
+// "$19.9" or "$19.995" is malformed, not $19 / $19.99
+const AMOUNT = String.raw`(\d{1,3}(?:,\d{3})+|\d{1,7})(?:\.(\d{2}))?(?!\d)(?![.,]\d)`;
 // context that makes an amount not the current price
-const BEFORE_NOT_PRICE = /(?:\bwas|\breg\.?|\bregular(?:ly)?|\blist(?:\s+price)?|\bmsrp|\borig(?:inal(?:ly)?)?|\bcompare(?:d)?(?:\s+(?:at|to))?|\bsave|\bsavings|\bover|\borders?|\bspend|\bshipping|\bdelivery|\bcredit|\breward|\bgift\s*card|\bfrom|\bstarting\s+at|\bas\s+low\s+as|\bup\s+to)\s*:?\s*$/i;
-const AFTER_NOT_PRICE = /^\s*(?:off\b|\/\s*mo|per\s+month|a\s+month|\/\s*month|monthly|or\s+more|\+)/i;
+const BEFORE_NOT_PRICE = /(?:\bwas|\breg\.?|\bregular(?:ly)?|\blist(?:\s+price)?|\bmsrp|\borig(?:inal(?:ly)?)?|\bcompare(?:d)?(?:\s+(?:at|to))?|\bsave|\bsavings|\bover|\borders?|\bspend|\bshipping|\bdelivery|\bcredit|\breward|\bgift\s*card|\bfrom|\bstarting\s+at|\bas\s+low\s+as|\bup\s+to|\bfor|\d+\s*\/)\s*:?\s*$/i;
+// discounts, instalments, unit prices ("$0.12/count", "/oz"), and a range whose second number has no symbol ("$10 - 20")
+const AFTER_NOT_PRICE = /^\s*(?:off\b|\/\s*mo|per\s+month|a\s+month|\/\s*month|monthly|or\s+more|\+|\/\s*(?:count|ct|ea|each|oz|fl\.?\s*oz|lb|kg|g|ml|l|unit|pack|pk|ft|sq\.?\s*ft)\b|per\s+(?:count|ounce|oz|pound|lb|each|unit)\b|(?:[-–—]|to)\s*\d)/i;
 const BEFORE_CURRENT = /(?:\bnow|\bsale(?:\s+price)?|\bcurrent(?:\s+price)?|\bour\s+price|\bprice)\s*:?\s*$/i;
 const OUT_OF_STOCK = /\b(?:out of stock|sold out|currently unavailable|no longer available)\b/i;
 

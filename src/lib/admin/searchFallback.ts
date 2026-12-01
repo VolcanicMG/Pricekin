@@ -2,7 +2,6 @@ import 'server-only';
 import { audit } from '@/lib/audit/audit';
 import { secretStatus } from '@/lib/crypto/secrets';
 import { query, tx } from '@/lib/db';
-import { searxngHost } from '@/lib/ingest/searxngSource';
 import { SEARCH_SETTINGS_KEY, searchConfig, searchSchedule, type SearchConfig } from '@/lib/ingest/searchPrice';
 import type { SearchFallbackStatus } from '@/lib/types';
 import { putSetting } from './settings';
@@ -16,10 +15,10 @@ export async function searchFallbackStatus(): Promise<SearchFallbackStatus> {
        from search_usage where source = $1 and day >= date_trunc('month', now() at time zone 'UTC')::date`,
     [cfg.source],
   );
-  const [h] = await query<{ ok_at: Date | null; error: string | null; error_at: Date | null }>("select ok_at, error, error_at from search_health where source = 'searxng'");
+  const [h] = await query<{ target: string | null; ok_at: Date | null; error: string | null; error_at: Date | null }>("select target, ok_at, error, error_at from search_health where source = 'searxng'");
   return {
     ...cfg, braveKey,
-    searxng: { host: searxngHost(), okAt: h?.ok_at?.toISOString() ?? null, error: h?.error ?? null, errorAt: h?.error_at?.toISOString() ?? null },
+    searxng: { host: h?.target ?? null, okAt: h?.ok_at?.toISOString() ?? null, error: h?.error ?? null, errorAt: h?.error_at?.toISOString() ?? null },
     month: u!.month, usedThisMonth: u!.used, ...(await searchSchedule(cfg)),
   };
 }

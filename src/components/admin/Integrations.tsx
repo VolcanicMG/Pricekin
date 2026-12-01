@@ -52,7 +52,7 @@ export function SecretRow({ name, label, status, onChanged }: { name: SecretName
 }
 
 const SOURCES = [
-  { id: 'searxng', label: 'SearXNG (built in)' },
+  { id: 'searxng', label: 'SearXNG (self-hosted)' },
   { id: 'brave', label: 'Brave Search API' },
   { id: 'off', label: 'Off' },
 ] as const;
@@ -72,12 +72,13 @@ function SearchPrices() {
   const health = d?.searxng.errorAt && (!d.searxng.okAt || d.searxng.errorAt > d.searxng.okAt)
     ? { label: 'Unreachable', tone: 'wait' as const, text: `Last error ${when(d.searxng.errorAt, true)}: ${d.searxng.error ?? 'unknown'}` }
     : d?.searxng.okAt ? { label: 'Reachable', tone: 'buy' as const, text: `Last answered ${when(d.searxng.okAt, true)}` }
-      : { label: 'Not checked yet', tone: 'unknown' as const, text: 'The worker checks it every few minutes while SearXNG is the source.' };
+      : { label: 'Not checked yet', tone: 'unknown' as const, text: 'The worker checks it every few minutes while SearXNG is the source. Start it with the `search` compose profile, or set SEARXNG_URL for a separate server.' };
   const cap = d ? (d.source === 'brave' ? d.monthlyCap : d.searxngDailyBudget) : 0;
   const used = d ? (d.source === 'brave' ? d.usedThisMonth : d.usedToday) : 0;
   return (
     <Panel title="Search prices">
       <p className="small muted">Some stores (Walmart, Best Buy, Target, Amazon and others) block Pricekin&apos;s page checks. Pricekin can instead look those listings up in search results, and keeps a price only when a result is that exact product page. <strong>Each lookup sends the product title and the store&apos;s domain to the search engines.</strong> Search prices can lag the store and are marked &ldquo;via search&rdquo;.</p>
+      <p className="note small" style={{ margin: 0 }}><strong>Experimental, off by default.</strong> Search snippets rarely contain prices: in a 16-product test (Walmart, Target, Best Buy, Amazon) the product&apos;s own page came back 9 times and none of those snippets had a price (README, &ldquo;Honest limits&rdquo;). Expect few or no prices from it.</p>
       <Note error={st.error} retry={st.reload} />
       {d && (
         <div className="stack">
@@ -103,7 +104,7 @@ function SearchPrices() {
               <>
                 <p className="small muted" style={{ margin: 0 }}>Pricekin&apos;s own SearXNG service asks Google, Bing and DuckDuckGo, at most one search every 8 seconds. No monthly cap; a daily budget. Upstream engines don&apos;t allow automated searching and may block it; when they do, coverage drops.</p>
                 <div className="row-between">
-                  <span className="small" style={{ minWidth: 0, overflowWrap: 'anywhere' }}>SearXNG at <span className="mono">{d.searxng.host}</span>. {health.text}</span>
+                  <span className="small" style={{ minWidth: 0, overflowWrap: 'anywhere' }}>{d.searxng.host ? <>SearXNG at <span className="mono">{d.searxng.host}</span>. </> : null}{health.text}</span>
                   <Status label={health.label} tone={health.tone} />
                 </div>
                 <Field key={`b${d.searxngDailyBudget}`} label="Daily search budget" name="searxngDailyBudget" id="searxng-budget" type="number" min={0} max={10000} step={1} required defaultValue={d.searxngDailyBudget} hint="Default 500. Urgent listings go first; everything else is searched daily while the budget lasts. 0 pauses searches." />

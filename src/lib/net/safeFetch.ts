@@ -75,6 +75,29 @@ export function isGlobalUnicast(ip: string): boolean {
   return false;
 }
 
+// v0.20 split deploy: private ranges an operator's own SearXNG may live on (nothing else is added).
+const lan4 = new BlockList();
+for (const [net, p] of [['10.0.0.0', 8], ['172.16.0.0', 12], ['192.168.0.0', 16], ['127.0.0.0', 8], ['100.64.0.0', 10]] as const) lan4.addSubnet(net, p, 'ipv4');
+const lan6 = new BlockList();
+lan6.addAddress('::1', 'ipv6');
+lan6.addSubnet('fc00::', 7, 'ipv6');
+const metadata6 = new BlockList();
+metadata6.addAddress('fd00:ec2::254', 'ipv6');
+
+/**
+ * v0.20: global unicast (`isGlobalUnicast`) or a plain LAN/loopback address (RFC 1918, CGNAT, 127/8, ::1, ULA). Still
+ * refuses link-local/metadata (169.254/16, fe80::/10, fd00:ec2::254), 0.0.0.0/8, ::, multicast, zone IDs and every
+ * v4-embedding v6 form (mapped, compatible, NAT64, 6to4, Teredo). Only the SearXNG client uses it.
+ * @param ip a bare IP string (no brackets)
+ */
+export function isGlobalOrLan(ip: string): boolean {
+  if (isGlobalUnicast(ip)) return true;
+  if (ip.includes('%')) return false;
+  const fam = isIP(ip);
+  if (fam === 4) return lan4.check(ip, 'ipv4');
+  return fam === 6 && lan6.check(ip, 'ipv6') && !metadata6.check(ip, 'ipv6');
+}
+
 type Resolve = (host: string, opts: { all: true }, cb: (err: NodeJS.ErrnoException | null, addrs: LookupAddress[]) => void) => void;
 
 /**

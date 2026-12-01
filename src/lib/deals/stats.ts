@@ -1,16 +1,19 @@
 import 'server-only';
 import { query } from '@/lib/db';
 import type { DealStats, GetDealStats } from '@/lib/types';
+import { SEARCH_POINT_FRESH_DAYS } from '@/lib/ingest/caps';
 import { scoreDeal, T } from './score';
 
 import { visibleListing } from './visibility';
 
 /**
- * L-8: ok listings, plus failed ('error') ones while their last point is fresh; v0.20: plus fresh search-fallback points
- * (`source = 'search'`) whatever the page status (blocked/unsupported). `d` is the max-age-days placeholder. Needs aliases `l`, `pp`.
+ * L-8: ok listings, plus failed ('error') ones while their last point is fresh (`d`, the max-age-days placeholder); v0.20:
+ * plus search-fallback points (`source = 'search'`) younger than SEARCH_POINT_FRESH_DAYS (longest cold interval + 1 day),
+ * whatever the page status except `gone`. Needs aliases `l`, `pp`.
  */
 export const PRICEABLE = (d: string): string =>
-  `(l.status = 'ok' or ((l.status = 'error' or pp.source = 'search') and pp.observed_at >= now() - make_interval(days => ${d}::int)))`;
+  `(l.status = 'ok' or (l.status = 'error' and pp.observed_at >= now() - make_interval(days => ${d}::int))
+    or (pp.source = 'search' and l.status <> 'gone' and pp.observed_at >= now() - interval '${SEARCH_POINT_FRESH_DAYS} days'))`;
 
 type Latest = { status: string; source: string; age_days: number; product_id: string; listing_id: string; retailer: string; price_cents: number; in_stock: boolean; list_price_cents: number | null };
 

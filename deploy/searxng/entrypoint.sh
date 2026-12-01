@@ -1,14 +1,15 @@
 #!/bin/sh
-# Pricekin wrapper for the SearXNG image: generates server.secret_key on first boot into the `searxng_secret` named
-# volume (never committed, no operator step) and hands it to SearXNG as SEARXNG_SECRET, then runs the image's own
-# entrypoint. Same file for the bundled service and a standalone server (deploy/searxng/compose.yml).
+# Pricekin wrapper for the SearXNG image: a fresh server.secret_key on every boot (it only signs SearXNG's own UI
+# cookies, which nothing here uses), kept in tmpfs, never on disk or in git, no operator step. Validated, then handed to
+# SearXNG as SEARXNG_SECRET before the image's own entrypoint runs. Same file for the bundled and standalone setups.
 set -eu
-f=/var/lib/pricekin-searxng/secret_key
-if [ ! -s "$f" ]; then
-  umask 077
-  head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > "$f.tmp"
-  mv "$f.tmp" "$f"
+SEARXNG_SECRET=$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')
+case "$SEARXNG_SECRET" in
+  *[!0-9a-f]*) echo "pricekin: generated secret key is not hex; refusing to start" >&2; exit 1 ;;
+esac
+if [ "${#SEARXNG_SECRET}" -ne 64 ]; then
+  echo "pricekin: generated secret key is not 64 hex characters; refusing to start" >&2
+  exit 1
 fi
-SEARXNG_SECRET=$(cat "$f")
 export SEARXNG_SECRET
 exec /usr/local/searxng/entrypoint.sh "$@"

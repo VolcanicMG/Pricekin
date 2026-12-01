@@ -21,9 +21,9 @@ set -a; . ./.env.app; set +a
 npm run dev                        # and `npm run worker` in a second shell (same export)
 ```
 
-Native worker runs reach SearXNG through the override's `127.0.0.1:8888` port: `docker compose up -d searxng` and `SEARXNG_URL=http://127.0.0.1:8888` in `.env.app`.
+Search prices (experimental, off by default) on a native worker: `docker compose --profile search up -d searxng` (the override publishes `127.0.0.1:8888`), `cp .env.worker.example .env.worker` with `SEARXNG_URL=http://127.0.0.1:8888`, and export it in the worker's shell too.
 
-Env is split so each container sees only its own secrets: `.env.app` (app + worker), `.env.db` (db); `DATABASE_URL_MIGRATE` is held only by the one-shot `migrate` service, interpolated from the root `.env`. Networks: `edge` (nginx, app), `app_db` / `worker_db` (internal), `app_out` / `worker_out` (egress), `search_net` (internal: worker ↔ searxng only), `searxng_out` (searxng's own egress); nginx can't reach db, the worker can't reach app, and searxng reaches nothing of Pricekin's. `pricekin_app` has `statement_timeout` 5s and `idle_in_transaction_session_timeout` 10s (the worker may `set local` longer).
+Env is split so each container sees only its own secrets: `.env.app` (app + worker), `.env.worker` (worker only: `SEARXNG_URL`, `SEARXNG_TOKEN`), `.env.db` (db); `DATABASE_URL_MIGRATE` is held only by the one-shot `migrate` service, interpolated from the root `.env`. Networks: `edge` (nginx, app), `app_db` / `worker_db` (internal), `app_out` / `worker_out` (egress), `search_net` (internal: worker ↔ searxng only), `searxng_out` (searxng's own egress); nginx can't reach db, the worker can't reach app, and searxng reaches nothing of Pricekin's. `pricekin_app` has `statement_timeout` 5s and `idle_in_transaction_session_timeout` 10s (the worker may `set local` longer).
 
 Database roles: the `db` container's first boot runs `db/bootstrap.sql` as the superuser (extensions, roles `pricekin_migrate` / `pricekin_app`, default privileges) and sets the role passwords from `PRICEKIN_MIGRATE_DB_PASSWORD` and `PRICEKIN_APP_DB_PASSWORD`. Migrations then run as `pricekin_migrate`. The app connects as `pricekin_app` (`DATABASE_URL`), which has DML only, no DDL, and only INSERT/SELECT on `audit_log`. For a database the container didn't create, run `db/bootstrap.sql` once as a superuser and set the two passwords yourself.
 
@@ -33,7 +33,7 @@ Checks: `npm run typecheck`, `npm run lint`, `npm test` (needs `db-test`), `npm 
 
 ## Deploy
 
-One box, Docker Compose: `db` (Postgres 17), `migrate` (one-shot), `app` (Next.js), `worker`, `searxng` (search price fallback, internal only), `nginx` (TLS, the only public entry). SearXNG needs no setup: its config is committed (`deploy/searxng/settings.yml`) and its secret key is generated on first boot into the `searxng_secret` volume. To run SearXNG on another server instead, see [Split deploy](#split-deploy-eg-podstead).
+One box, Docker Compose: `db` (Postgres 17), `migrate` (one-shot), `app` (Next.js), `worker`, `nginx` (TLS, the only public entry), plus the optional `searxng` (experimental search price fallback, internal only) behind the `search` profile: `docker compose --profile search up -d`. Search prices are **off until an admin picks a source** in Admin → Integrations, because search snippets rarely contain prices (see Honest limits). SearXNG needs no setup when you do enable it: its config is committed (`deploy/searxng/settings.yml`), it runs as its own non-root user, and a fresh secret key is generated on every boot (memory only). To run SearXNG on another server instead, see [Split deploy](#split-deploy-eg-podstead).
 
 1. **Prerequisites.** Linux host with Docker Engine + Compose v2, ports 80/443 free, a DNS name pointing at the box, `openssl`, and [`age`](https://age-encryption.org) for backups.
 2. **App key** (encrypts secrets at rest; lose it and they're gone):
@@ -61,7 +61,7 @@ One box, Docker Compose: `db` (Postgres 17), `migrate` (one-shot), `app` (Next.j
    ```sh
    docker compose up -d --build
    ```
-   `migrate` runs first; app and worker start only after it exits 0; the worker also waits for `searxng`'s healthcheck (if SearXNG fails, page checks still run once it gives up; only search prices pause, and Admin → Integrations shows it); nginx waits for app's healthcheck.
+   `migrate` runs first; app and worker start only after it exits 0; with the `search` profile the worker also waits for `searxng`'s healthcheck (if SearXNG is absent or fails, page checks still run; only search prices pause, and Admin → Integrations shows it); nginx waits for app's healthcheck.
 7. **First run.** While no user exists the app mints a setup token:
    ```sh
    docker compose logs app | grep 'setup token'
@@ -98,13 +98,13 @@ Pricekin and SearXNG can run as separate servers. Nothing in Admin changes: the 
   ```sh
   SEARXNG_PUBLISH=10.0.0.20:8888 docker compose -f compose.yml up -d   # a private/LAN address, never 0.0.0.0 on a public box
   ```
-  It generates and keeps its own secret key; nothing else to set. **With the limiter off it is an open proxy for anyone who can reach it**: listen only on a private network, or firewall the port so only the Pricekin worker's address gets in.
-- **Pricekin server:** in `.env.app`
+  It generates a fresh secret key on every boot; nothing else to set. **With the limiter off it is an open proxy for anyone who can reach it**: listen only on a private network, or firewall the port so only the Pricekin worker's address gets in.
+- **Pricekin server:** in `.env.worker` (worker only; `cp .env.worker.example .env.worker`)
   ```sh
   SEARXNG_URL=http://10.0.0.20:8888   # http(s), no credentials/query; may be a private or LAN address
   SEARXNG_TOKEN=                      # optional: sent as "Authorization: Bearer <token>" on every SearXNG request
   ```
-  and drop the bundled `searxng` service (`docker compose up -d --scale searxng=0`, or delete it in your override). The worker's SearXNG client is the app's only private-network exception: it connects solely to that exact host and port (re-checked on every connection), never to link-local/metadata addresses, follows no redirects, uses only `/search` and `/healthz`, 10 s and 1 MB per call.
+  and start the stack without the `search` profile (plain `docker compose up -d`). With a token, use `https://` or an IP-literal `SEARXNG_URL`, so a spoofed DNS answer can't collect it. The worker's SearXNG client is the app's only private-network exception: it connects solely to that exact host and port (re-checked on every connection), only to global or LAN/loopback addresses (never link-local/metadata, unspecified or v4-embedding IPv6), follows no redirects, uses only `/search` and `/healthz`, 10 s and 1 MB per call.
 - **Can't keep the network private?** Put a reverse proxy in front of SearXNG that requires the token, for example nginx:
   ```nginx
   location / {
@@ -119,7 +119,8 @@ Pricekin and SearXNG can run as separate servers. Nothing in Admin changes: the 
 - **No self-hosted box stops a volumetric DDoS.** Put an upstream proxy (e.g. Cloudflare free tier) in front and enable the documented real-IP toggle.
 - **Amazon blocks automatic price checks, so Pricekin never fetches Amazon product pages.** An Amazon link still saves (wishlist items included, tracking and affiliate parameters stripped), but its listing is marked *unsupported* and never checked; the item and product page show a [camelcamelcamel](https://camelcamelcamel.com) link for Amazon's price history instead. Walmart and others that answer 403/429 end up *blocked*.
 - **Search prices are a fallback: they lag and don't cover everything.** For stores that block page checks (Walmart, Best Buy, Target, Costco, Home Depot, Amazon and others), the worker looks the listing up in search results (`site:<store> "<product title>"`, so the title and the store's domain go to the search engines) and keeps a price only from the result whose URL is that exact product page, never from another result. Those prices are marked "via search · may lag". Admin → Integrations picks the source:
-  - **SearXNG (default, bundled):** a self-hosted metasearch service that queries Google, Bing and DuckDuckGo. **It scrapes those engines, which their terms prohibit**, and they rate-limit or CAPTCHA it; SearXNG then suspends that engine for a while, and coverage drops. A live check on 2026-12-01 (16 products across Walmart, Target, Best Buy and Amazon, from one home IP) found Google refusing access from the first query and DuckDuckGo answering with a CAPTCHA from the fourth, so only Bing answered; 9 of 16 searches returned the product's own page, and none of those snippets carried a price. Expect few or no SearXNG prices until upstream engines cooperate; Brave's API is the more dependable source. Budget: 500 searches/day by default, at least 8 s apart.
+  - **Off (default).** Experimental: snippets rarely contain prices (below).
+  - **SearXNG (bundled, `search` profile):** a self-hosted metasearch service that queries Google, Bing and DuckDuckGo. **It scrapes those engines, which their terms prohibit**, and they rate-limit or CAPTCHA it; SearXNG then suspends that engine for a while, and coverage drops. A live check on 2026-12-01 (16 products across Walmart, Target, Best Buy and Amazon, from one home IP) found Google refusing access from the first query and DuckDuckGo answering with a CAPTCHA from the fourth, so only Bing answered; 9 of 16 searches returned the product's own page, and none of those snippets carried a price. Expect few or no SearXNG prices until upstream engines cooperate; Brave's API is the more dependable source. Budget: 500 searches/day by default, at least 8 s apart.
   - **Brave Search API (optional):** an official API key (Admin → Integrations); 900 queries/month by default (inside Brave's included $5 credit), spread evenly over the month.
   - Listings for an occasion in the next 30 days, with a target price, or whose search price changed in the last week are searched daily; the rest every 4 days on Brave, daily on SearXNG while the budget lasts.
   - Search engines re-crawl on their own schedule, many snippets carry no price or several, and some products never show up. Pricekin still never fetches Amazon pages or works around a store's bot wall.

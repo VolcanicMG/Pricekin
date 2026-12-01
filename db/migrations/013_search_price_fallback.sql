@@ -23,9 +23,11 @@ create table search_usage (
   primary key (day, source)
 );
 
--- Last success / last (generic, capped) error per source, for Admin's health line. Never a key or a query.
+-- Last success / last (generic, capped) error per source, for Admin's health line, and SearXNG's target host as the
+-- worker sees it (SEARXNG_URL is worker-only env). Never a key, token or query.
 create table search_health (
   source   text primary key check (source in ('searxng', 'brave')),
+  target   text null check (length(target) <= 300),
   ok_at    timestamptz null,
   error    text null check (length(error) <= 200),
   error_at timestamptz null

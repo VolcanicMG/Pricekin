@@ -1,7 +1,7 @@
 'use client';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode, type SyntheticEvent } from 'react';
 import type { ThemePref } from '@/lib/theme';
 import { Bell, useUnread } from './Bell';
 import { LogoutButton } from './LogoutButton';
@@ -94,6 +94,17 @@ export function SideNav({ admin, theme, children }: { admin: boolean; theme: The
 
   const toggleCollapsed = () => writeCollapsed(!collapsed);
 
+  // Rail tooltips: one fixed-position label next to the hovered/focused control, so the rail can keep scrolling
+  // (overflow-y: auto) on short screens without clipping them. Wide screens only; the drawer shows full labels.
+  const [tip, setTip] = useState<{ text: string; top: number; left: number } | null>(null);
+  const showTip = (e: SyntheticEvent) => {
+    const el = (e.target as HTMLElement).closest<HTMLElement>('[data-tip]');
+    if (!collapsed || !el || window.matchMedia(NARROW).matches) return setTip(null);
+    const r = el.getBoundingClientRect();
+    setTip({ text: el.dataset.tip!, top: r.top + r.height / 2, left: r.right + 8 });
+  };
+  const hideTip = () => setTip(null);
+
   const shut = () => { restoreFocus.current = true; setOpen(false); };
   const isCurrent = (href: string) => path === href || path.startsWith(`${href}/`);
 
@@ -112,7 +123,8 @@ export function SideNav({ admin, theme, children }: { admin: boolean; theme: The
       </header>
 
       <div className="scrim" hidden={!open} onClick={shut} />
-      <aside id={navId} className={`side ${open ? 'side-open' : ''}`} aria-label="Sidebar">
+      <aside id={navId} className={`side ${open ? 'side-open' : ''}`} aria-label="Sidebar"
+        onMouseOver={showTip} onFocus={showTip} onMouseLeave={hideTip} onBlur={hideTip} onScroll={hideTip}>
         <div className="side-head">
           <a href="/search" className="brand" aria-label="Pricekin home">
             <span className="dot dot-live" aria-hidden />
@@ -121,7 +133,7 @@ export function SideNav({ admin, theme, children }: { admin: boolean; theme: The
           <button ref={closeBtn} type="button" className="btn btn-icon side-close" aria-label="Close menu" onClick={shut}>
             <Icon name="close" />
           </button>
-          <button type="button" className="btn btn-icon side-toggle tip" aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'} aria-expanded={!collapsed} aria-controls={`${navId}-nav`} data-tip={collapsed ? 'Expand sidebar' : 'Collapse sidebar'} onClick={toggleCollapsed}>
+          <button type="button" className="btn btn-icon side-toggle" aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'} aria-expanded={!collapsed} aria-controls={`${navId}-nav`} data-tip={collapsed ? 'Expand sidebar' : 'Collapse sidebar'} onClick={toggleCollapsed}>
             <Icon name={collapsed ? 'expand' : 'collapse'} />
           </button>
         </div>
@@ -132,7 +144,7 @@ export function SideNav({ admin, theme, children }: { admin: boolean; theme: The
               <ul aria-labelledby={`${navId}-${g.label}`}>
                 {g.items.map((it) => (
                   <li key={it.href}>
-                    <Link prefetch={false} href={it.href} className="side-link" aria-current={isCurrent(it.href) ? 'page' : undefined} aria-label={it.label} title={collapsed ? undefined : it.label} onClick={() => setOpen(false)}>
+                    <Link prefetch={false} href={it.href} className="side-link" aria-current={isCurrent(it.href) ? 'page' : undefined} aria-label={it.label} title={collapsed ? undefined : it.label} data-tip={it.label} onClick={() => setOpen(false)}>
                       <Icon name={it.icon} />
                       <span className="trunc side-label" aria-hidden>{it.label}</span>
                     </Link>
@@ -148,6 +160,7 @@ export function SideNav({ admin, theme, children }: { admin: boolean; theme: The
           <LogoutButton compact={collapsed} />
         </div>
       </aside>
+      {tip && <div className="rail-tip" style={{ top: tip.top, left: tip.left }} aria-hidden>{tip.text}</div>}
 
       <main id="main" className="page" inert={open}>{children}</main>
     </div>

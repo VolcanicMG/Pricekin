@@ -34,7 +34,7 @@ export function imageJob(fetch: ImageFetch): JobHandler {
 export const jobs: JobHandlers = {
   ...savedSearchJobs,
   'catalog.image_sweep': async (_payload, signal) => void (await sweepOrphanImages({ signal })),
-  // v0.20 Brave Search price fallback (no-op without a key)
+  // v0.20 search price fallback: off by default; a no-op while off or when the chosen source isn't usable
   'catalog.search_prices': async (_payload, signal) => {
     const { runSearchPrices } = await import('./searchPrice');
     await runSearchPrices(signal);

@@ -49,7 +49,8 @@ export function failReasonOf(err: unknown): FailReason {
   if (err instanceof BlockedError) return /^robots\.txt/.test(msg) ? 'robots' : 'blocked';
   if (err instanceof PageTooLargeError) return 'too_large';
   if (err instanceof GoneError) return /redirect/i.test(msg) ? 'redirect' : 'not_found';
-  if (e?.name === 'UnsafeTargetError') return 'redirect';
+  // the store's address isn't one we connect to: say "couldn't connect", not "redirects" (review L10)
+  if (e?.name === 'UnsafeTargetError') return 'network';
   if (e?.name === 'SafeFetchError') return e.reason === 'redirect' ? 'redirect' : e.reason === 'too_large' ? 'too_large' : 'network';
   if (/^HTTP \d{3}/.test(msg)) return 'http';
   return /schema\.org Product|no usable|not a Shopify product|missing title\/price|invalid JSON/i.test(msg) ? 'no_product' : 'network';

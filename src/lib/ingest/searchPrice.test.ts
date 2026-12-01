@@ -8,7 +8,7 @@ import { braveDeps } from './braveSource';
 import { checkListing } from './check';
 import { ingestDeps } from './deps';
 import type { SearchHit } from './searchMatch';
-import { dailyBudget, runSearchPrices, searchDeps, searchFallbackOn } from './searchPrice';
+import { dailyBudget, runSearchPrices, searchConfig, searchDeps, searchFallbackOn } from './searchPrice';
 
 const KEY = 'brave-test-key-DO-NOT-LEAK-7f3a';
 const sig = new AbortController().signal;
@@ -199,8 +199,58 @@ describe('runSearchPrices (v0.20, source-agnostic)', () => {
     expect(await searchFallbackOn()).toBe(false);
     await runSearchPrices(sig);
     expect(braveDeps.fetch).not.toHaveBeenCalled();
+    // SearXNG counts as on only once the worker saw it healthy, and not after a newer error (review L10)
     await setCfg({ source: 'searxng' });
+    expect(await searchFallbackOn()).toBe(false);
+    await query("insert into search_health (source, ok_at) values ('searxng', now() - interval '1 minute')");
     expect(await searchFallbackOn()).toBe(true);
+    await query("update search_health set error = 'searxng: request failed', error_at = now() where source = 'searxng'");
+    expect(await searchFallbackOn()).toBe(false);
+  });
+
+  it('defaults to off until an admin picks a source', async () => {
+    await query("delete from app_settings where key = 'search_fallback'");
+    expect((await searchConfig()).source).toBe('off');
+    await listing('https://www.walmart.com/ip/Sony/888888888');
+    await runSearchPrices(sig);
+    expect(queries).toHaveLength(0);
+  });
+
+  it('review M1: a failed search keeps the listing\'s turn, refunds the query and stops the run', async () => {
+    const a = await listing('https://shop-m1.test/p/a', { title: 'M1 first', checkedDaysAgo: 3 });
+    await listing('https://shop-m1.test/p/b', { title: 'M1 second', checkedDaysAgo: 2 });
+    searchDeps.source = async () => ({ name: 'fake', search: async (q) => { queries.push(q); throw new Error('searxng: engines unavailable'); }, health: async () => undefined });
+    await runSearchPrices(sig);
+    expect(queries).toHaveLength(1);
+    const [r] = await query<{ days: number }>('select extract(epoch from now() - search_checked_at) / 86400 as days from listings where id = $1', [a.id]);
+    expect(Number(r!.days)).toBeGreaterThan(2.9);
+    expect(await query('select queries from search_usage')).toEqual([{ queries: 0 }]);
+    expect((await query<{ error: string }>("select error from search_health where source = 'searxng'"))[0]!.error).toBe('searxng: engines unavailable');
+  });
+
+  it('review M2: an error listing with a fresh page price is not searched; a page→search flip on a fresh page point sends no PriceChange', async () => {
+    const fresh = await listing('https://shop-m2.test/p/fresh', { status: 'error', reason: 'no_product', title: 'M2 fresh page price' });
+    await query("insert into price_points (listing_id, observed_at, price_cents, in_stock) values ($1, now() - interval '1 day', 5000, true)", [fresh.id]);
+    const blocked = await listing('https://shop-m2.test/p/blocked', { status: 'blocked', reason: 'blocked', title: 'M2 blocked' });
+    await query("insert into price_points (listing_id, observed_at, price_cents, in_stock) values ($1, now() - interval '1 hour', 5000, true)", [blocked.id]);
+    reply = (q) => (q.includes('M2 blocked') ? [hit('https://shop-m2.test/p/blocked', 'M2', 'Now $45.00')] : []);
+    const seen: PriceChange[] = [];
+    await runSearchPrices(sig, { notify: async (e) => void seen.push(e) });
+    expect(queries).toEqual(['site:shop-m2.test "M2 blocked"']);
+    expect(await points(blocked.id)).toEqual([{ price_cents: 5000, source: 'page' }, { price_cents: 4500, source: 'search' }]);
+    expect(seen).toEqual([]);
+  });
+
+  it('review L3: stale (> cold interval + 1 day) search points and gone listings are not priced', async () => {
+    const old = await listing('https://shop-l3.test/p/old', { title: 'L3 old' });
+    await query("insert into price_points (listing_id, observed_at, price_cents, in_stock, source) values ($1, now() - interval '6 days', 1000, true, 'search')", [old.id]);
+    const recent = await listing('https://shop-l3.test/p/recent', { title: 'L3 recent' });
+    await query("insert into price_points (listing_id, observed_at, price_cents, in_stock, source) values ($1, now() - interval '4 days', 2000, true, 'search')", [recent.id]);
+    const gone = await listing('https://shop-l3.test/p/gone', { status: 'gone', title: 'L3 gone' });
+    await query("insert into price_points (listing_id, observed_at, price_cents, in_stock, source) values ($1, now() - interval '1 hour', 3000, true, 'search')", [gone.id]);
+    expect((await getDealStats(old.productId, user)).current).toBeNull();
+    expect((await getDealStats(recent.productId, user)).current).toMatchObject({ cents: 2000, viaSearch: true });
+    expect((await getDealStats(gone.productId, user)).current).toBeNull();
   });
 
   it('SearXNG health: an unreachable service is recorded and nothing is searched', async () => {
@@ -224,6 +274,8 @@ describe('runSearchPrices (v0.20, source-agnostic)', () => {
       if (i++ === 0) throw new Error(`boom x-subscription-token: ${KEY}`);
       return new Response(`{"error":"${KEY}"}`, { status: 401 });
     }) as typeof braveDeps.fetch;
+    // a failure stops the run (review M1): the second run meets the 401
+    await runSearchPrices(sig);
     await runSearchPrices(sig);
     spy.mockRestore();
     expect(logs.length).toBe(2);

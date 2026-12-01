@@ -8,7 +8,8 @@ describe('sameProduct (deterministic URL matching)', () => {
     ['https://www.walmart.com/ip/Sony-WH-1000XM6/123456789', 'https://www.walmart.com/ip/sony-headphones-black/123456789?athbdg=L1600&utm_source=x'],
     ['https://www.walmart.com/ip/123456789', 'https://walmart.com/ip/Anything/123456789'],
     ['https://www.target.com/p/anker-737/-/A-87654321', 'https://www.target.com/p/anker-power-bank/-/A-87654321#lnk=sametab'],
-    ['https://www.target.com/p/x/-/A-1111111?preselect=2222222', 'https://www.target.com/p/y/-/A-3333333?preselect=2222222'],
+    ['https://www.target.com/p/x/-/A-2222222?preselect=2222222', 'https://www.target.com/p/y/-/A-2222222'],
+    ['https://www.bestbuy.com/site/a/6505727.p?skuId=6505727', 'https://www.bestbuy.com/site/b/6505727.p?skuId=6505727&intl=nosplash'],
     ['https://www.bestbuy.com/site/sony-wh/6505727.p?skuId=6505727', 'https://www.bestbuy.com/site/sony/6505727.p'],
     ['https://www.bestbuy.com/product/apple-airpods-pro/J3ZYG6LQ7P', 'https://www.bestbuy.com/product/airpods/J3ZYG6LQ7P'],
     ['https://www.amazon.com/dp/B0DXYZ1234', 'https://www.amazon.com/Sony-Headphones/dp/B0DXYZ1234/ref=sr_1_1?tag=aff-20'],
@@ -34,6 +35,13 @@ describe('sameProduct (deterministic URL matching)', () => {
     ['https://shop.test/', 'https://shop.test/'],
     ['https://www.walmart.com/ip/x/123456789', 'https://goto.walmart.com/c/1/2/3?u=https%3A%2F%2Fwww.walmart.com%2Fip%2Fx%2F123456789'],
     ['https://shop.test/products/a', 'javascript:alert(1)'],
+    // v0.20 review L1: a path id and a query id that disagree never match
+    ['https://www.target.com/p/x/-/A-1111111?preselect=2222222', 'https://www.target.com/p/y/-/A-3333333?preselect=2222222'],
+    ['https://www.target.com/p/x/-/A-2222222', 'https://www.target.com/p/y/-/A-3333333?preselect=2222222'],
+    ['https://www.bestbuy.com/site/a/6505727.p?skuId=6505727', 'https://www.bestbuy.com/site/a/6505727.p?skuId=6505728'],
+    // L2: shortener/redirector refused before cleanUrl can unwrap it
+    ['https://www.amazon.com/dp/B0DXYZ1234', 'https://amzn.to/3abcdEF'],
+    ['https://www.walmart.com/ip/x/123456789', 'https://click.linksynergy.com/deeplink?murl=https%3A%2F%2Fwww.walmart.com%2Fip%2Fx%2F123456789'],
     ['https://shop.test/products/a', 'not a url'],
   ])('rejects %s vs %s', (mine, theirs) => {
     expect(sameProduct(mine, theirs)).toBe(false);
@@ -57,6 +65,17 @@ describe('extractPrice (one result, clear rules)', () => {
     expect(p({ snippets: ['Options from $199'] })).toBeNull();
     expect(p({ snippets: ['Now $10.00 now $12.00'] })).toBeNull();
     expect(p({ snippets: ['No price here'] })).toBeNull();
+  });
+  it('v0.20 review M4: multi-buy, symbol-less ranges, malformed cents and unit prices are not the price', () => {
+    expect(p({ snippets: ['Buy 2 for $10'] })).toBeNull();
+    expect(p({ snippets: ['3/$10 on select flavors'] })).toBeNull();
+    expect(p({ snippets: ['$10 - 20 depending on size'] })).toBeNull();
+    expect(p({ snippets: ['$10 to 20'] })).toBeNull();
+    expect(p({ snippets: ['Now $19.9'] })).toBeNull();
+    expect(p({ snippets: ['$0.12/count'] })).toBeNull();
+    expect(p({ snippets: ['$3.49 /oz', '$5.99/lb', '$1.00/ea', '$0.50 / ct'] })).toBeNull();
+    // the real price beside a unit price still wins
+    expect(p({ snippets: ['$12.99 ($0.12/count)'] })).toEqual({ cents: 1299, inStock: true });
   });
   it('same price twice is one price; sold out is out of stock', () => {
     expect(p({ title: '$59.99', snippets: ['Only $59.99. Sold out online'] })).toEqual({ cents: 5999, inStock: false });

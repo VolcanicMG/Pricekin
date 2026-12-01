@@ -4,13 +4,14 @@ import { getSecret } from '@/lib/crypto/secrets';
 import { query, tx } from '@/lib/db';
 import type { OnPriceChange, PriceChange, SearchSourceName } from '@/lib/types';
 import { braveSource } from './braveSource';
-import { JOB_TIMEOUT_MS } from './caps';
+import { T } from '@/lib/deals/score';
+import { JOB_TIMEOUT_MS, SEARCH_COLD_EVERY_DAYS, SEARCH_HOT_EVERY_DAYS } from './caps';
 import { emitPriceChange } from './check';
 import { amazonAsin } from './cleanUrl';
 import { instanceCurrency } from './currency';
 import { safeMessage } from './errors';
 import { buildQuery, priceFromHits, SEARCH_FAIL_REASONS, type SearchSource } from './searchMatch';
-import { searxngSource } from './searxngSource';
+import { searxngBaseUrl, searxngSource } from './searxngSource';
 
 /** `app_settings` key holding the admin's `SearchConfig`. */
 export const SEARCH_SETTINGS_KEY = 'search_fallback';
@@ -18,7 +19,7 @@ export const SEARCH_SETTINGS_KEY = 'search_fallback';
 export const DEFAULT_MONTHLY_CAP = 900;
 /** SearXNG default daily budget (no monthly cap: it costs nothing, but upstream engines rate-limit). */
 export const DEFAULT_SEARXNG_DAILY = 500;
-/** Admin source choice + limits. SearXNG is the default source (v0.20). */
+/** Admin source choice + limits. Off until an admin picks a source (snippets rarely carry prices: README live check). */
 export type SearchConfig = { source: SearchSourceName; monthlyCap: number; searxngDailyBudget: number };
 type Live = Exclude<SearchSourceName, 'off'>;
 type Source = SearchSource & { health?: (signal: AbortSignal) => Promise<void> };
@@ -26,14 +27,17 @@ type Source = SearchSource & { health?: (signal: AbortSignal) => Promise<void> }
 /** Per-source pacing: Brave ~1 query/s; SearXNG ≥8 s apart so upstream engines don't rate-limit it. */
 const SPACING_MS: Record<Live, number> = { brave: 1100, searxng: 8000 };
 /** Days between searches of one listing: high priority daily; the rest every 4 days on Brave (hard cap), daily on SearXNG while the budget allows. */
-export const HOT_EVERY_DAYS = 1;
-export const COLD_EVERY_DAYS: Record<Live, number> = { brave: 4, searxng: 1 };
+export const HOT_EVERY_DAYS = SEARCH_HOT_EVERY_DAYS;
+export const COLD_EVERY_DAYS: Record<Live, number> = SEARCH_COLD_EVERY_DAYS;
 /** Listings looked up per run, at most (runs are every 5 minutes, each inside the job time box). */
 const MAX_PER_RUN = 30;
 const MARGIN_MS = 15_000;
 
 /** Statuses (and `error` reasons) whose page check can't give us a price: bot wall, no product, connection trouble. Tracked listings only. */
-const ELIGIBLE = `(l.status in ('blocked', 'unsupported') or (l.status = 'error' and l.fail_reason in (${SEARCH_FAIL_REASONS.map((r) => `'${r}'`).join(', ')})))
+const ELIGIBLE = `(l.status in ('blocked', 'unsupported') or (l.status = 'error' and l.fail_reason in (${SEARCH_FAIL_REASONS.map((r) => `'${r}'`).join(', ')})
+    -- a recent page price still stands (stats use it): no search needed yet (review M2)
+    and not exists (select 1 from price_points x where x.listing_id = l.id and x.source = 'page'
+                     and x.observed_at >= now() - interval '${T.staleErrorDays} days')))
   and exists (select 1 from listing_trackers t where t.listing_id = l.id)`;
 /**
  * High priority (searched daily): the own listing of an active wishlist item whose occasion is within 30 days, a product
@@ -61,20 +65,26 @@ export function dailyBudget(cap: number, usedBeforeToday: number, now: Date = ne
   return Math.ceil(Math.max(0, cap - usedBeforeToday) / daysLeft);
 }
 
-/** The admin's choice and limits (defaults: SearXNG, 900/month for Brave, 500/day for SearXNG). */
+/** The admin's choice and limits (defaults: off, 900/month for Brave, 500/day for SearXNG). */
 export async function searchConfig(): Promise<SearchConfig> {
   const [r] = await query<{ value: Partial<Record<keyof SearchConfig, unknown>> | null }>('select value from app_settings where key = $1', [SEARCH_SETTINGS_KEY]);
   const v = r?.value ?? {};
   const n = (x: unknown, d: number) => (typeof x === 'number' && Number.isInteger(x) && x >= 0 ? x : d);
-  const source = v.source === 'brave' || v.source === 'off' || v.source === 'searxng' ? v.source : 'searxng';
+  const source = v.source === 'brave' || v.source === 'searxng' ? v.source : 'off';
   return { source, monthlyCap: n(v.monthlyCap, DEFAULT_MONTHLY_CAP), searxngDailyBudget: n(v.searxngDailyBudget, DEFAULT_SEARXNG_DAILY) };
 }
 
-/** True when the fallback can produce prices: SearXNG chosen, or Brave chosen with a stored key. Reads no secret value. */
+/**
+ * True when the fallback can produce prices right now (review L10): SearXNG chosen and its last health check (worker,
+ * every 5 min) succeeded within the hour with no newer error, or Brave chosen with a stored key. Reads no secret value.
+ */
 export async function searchFallbackOn(): Promise<boolean> {
   const { source } = await searchConfig();
-  if (source === 'searxng') return true;
-  return source === 'brave' && (await query("select 1 from app_secrets where name = 'brave_key'")).length > 0;
+  if (source === 'brave') return (await query("select 1 from app_secrets where name = 'brave_key'")).length > 0;
+  if (source !== 'searxng') return false;
+  return (await query(
+    "select 1 from search_health where source = 'searxng' and ok_at > now() - interval '1 hour' and (error_at is null or ok_at > error_at)",
+  )).length > 0;
 }
 
 /** This UTC month's queries for one source: before today and today. */
@@ -103,16 +113,28 @@ async function takeQuery(source: string, budget: number): Promise<boolean> {
   )).length > 0;
 }
 
-/** Records the source's last success or (generic, capped) error for Admin's health line. */
+/**
+ * Records the source's last success or (generic, capped) error for Admin's health line, plus SearXNG's target host as
+ * the worker sees it (SEARXNG_URL is worker-only env, review L6; a URL can't carry credentials, so no token).
+ */
 async function recordHealth(source: string, err?: unknown): Promise<void> {
+  const target = source === 'searxng' ? new URL(searxngBaseUrl()).host : null;
   if (err === undefined) {
-    await query('insert into search_health (source, ok_at) values ($1, now()) on conflict (source) do update set ok_at = now()', [source]);
+    await query(
+      'insert into search_health (source, ok_at, target) values ($1, now(), $2) on conflict (source) do update set ok_at = now(), target = $2',
+      [source, target],
+    );
   } else {
     await query(
-      'insert into search_health (source, error, error_at) values ($1, $2, now()) on conflict (source) do update set error = $2, error_at = now()',
-      [source, safeMessage(err, 120)],
+      'insert into search_health (source, error, error_at, target) values ($1, $2, now(), $3) on conflict (source) do update set error = $2, error_at = now(), target = $3',
+      [source, safeMessage(err, 120), target],
     );
   }
+}
+
+/** Gives back one counted query (a search that never produced an answer). */
+async function untakeQuery(source: string): Promise<void> {
+  await query(`update search_usage set queries = greatest(queries - 1, 0) where day = ${TODAY} and source = $1`, [source]);
 }
 
 /**
@@ -178,8 +200,9 @@ export async function searchSchedule(cfg: SearchConfig): Promise<{ covered: numb
 async function writePoint(l: Due, cents: number, inStock: boolean): Promise<PriceChange | null> {
   return tx(async (db) => {
     await db.query('select 1 from listings where id = $1 for update', [l.id]);
-    const { rows: [prev] } = await db.query<{ price_cents: number; in_stock: boolean }>(
-      'select price_cents, in_stock from price_points where listing_id = $1 order by observed_at desc limit 1', [l.id],
+    const { rows: [prev] } = await db.query<{ price_cents: number; in_stock: boolean; fresh_page: boolean }>(
+      `select price_cents, in_stock, source = 'page' and observed_at >= now() - make_interval(days => $2) as fresh_page
+         from price_points where listing_id = $1 order by observed_at desc limit 1`, [l.id, T.staleErrorDays],
     );
     const { rows: [pt] } = await db.query<{ observed_at: Date }>(
       `insert into price_points (listing_id, observed_at, price_cents, in_stock, source) values ($1, now(), $2, $3, 'search')
@@ -187,6 +210,8 @@ async function writePoint(l: Due, cents: number, inStock: boolean): Promise<Pric
       [l.id, cents, inStock],
     );
     if (!pt || (prev && prev.price_cents === cents && prev.in_stock === inStock)) return null;
+    // page → search on a still-fresh page price is a source switch, not a price change (review M2)
+    if (prev?.fresh_page) return null;
     // a moving price keeps the listing on the daily schedule for a week
     if (prev && prev.price_cents !== cents) await db.query('update listings set search_changed_at = now() where id = $1', [l.id]);
     return { productId: l.product_id, productIds: [l.product_id], listingId: l.id, retailer: l.retailer, previousCents: prev?.price_cents ?? null, cents, inStock, observedAt: pt.observed_at };
@@ -247,9 +272,13 @@ export async function runSearchPrices(signal: AbortSignal, opts: { notify?: OnPr
       await searchListing(l, source, currency, signal, opts.notify);
       await recordHealth(live);
     } catch (err) {
+      // no answer: the listing keeps its turn, the query isn't charged, and the run stops (review M1)
+      await query('update listings set search_checked_at = $2 where id = $1', [l.id, l.prev_checked]);
+      await untakeQuery(live);
       if (signal.aborted) throw err;
       await recordHealth(live, err);
       console.error(JSON.stringify({ msg: 'search price lookup failed', source: source.name, listingId: l.id, retailer: l.retailer, error: safeMessage(err, 200) }));
+      return;
     }
   }
 }
