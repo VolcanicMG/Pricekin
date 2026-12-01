@@ -1,4 +1,5 @@
 'use client';
+import { ViaSearch } from '../catalog/CheckReason';
 import Link from 'next/link';
 import { useState, type ReactNode } from 'react';
 import type { GroupDetail, InviteRow, ItemType, Me, MemberItem, Occasion, OwnerItem, RevealAsk } from '@/lib/types';
@@ -181,7 +182,7 @@ const isTaken = (i: MemberItem) => (i.mode === 'solo' ? i.claim !== 'none' : i.f
 
 /** The item's price and deal verdict, or a quiet hint for why there isn't one. Amazon links are never price-checked (v0.18). */
 function PriceLine({ item, link = false }: { item: Pick<OwnerItem, 'url' | 'product'>; link?: boolean }) {
-  if (item.product?.cents != null) return <span className="row ai-price"><span className="mono">{money(item.product.cents)}</span>{item.product.verdict !== 'unknown' && <VerdictBadge verdict={item.product.verdict} />}</span>;
+  if (item.product?.cents != null) return <span className="row ai-price"><span className="mono">{money(item.product.cents)}</span>{item.product.verdict !== 'unknown' && <VerdictBadge verdict={item.product.verdict} />}{item.product.viaSearch && <ViaSearch />}</span>;
   const camel = item.url ? camelUrlFor(item.url) : null;
   const hint = !item.url ? 'No store link yet' : camel ? 'Price unavailable' : 'Checking price…';
   return <span className="small dim ai-hint">{hint}{link && camel && <> <ExtLink url={camel}>History ↗</ExtLink></>}</span>;

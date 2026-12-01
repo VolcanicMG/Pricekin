@@ -1,5 +1,6 @@
 'use client';
-import type { SecretName, SecretStatus } from '@/lib/types';
+import { useState } from 'react';
+import type { SearchFallbackStatus, SearchSourceName, SecretName, SecretStatus } from '@/lib/types';
 import { api, useApi, when } from '../api';
 import { ConfirmButton, Field, Note, useAction } from '../forms';
 import { Panel, Status } from '../ui';
@@ -50,6 +51,100 @@ export function SecretRow({ name, label, status, onChanged }: { name: SecretName
   );
 }
 
+const SOURCES = [
+  { id: 'searxng', label: 'SearXNG (built in)' },
+  { id: 'brave', label: 'Brave Search API' },
+  { id: 'off', label: 'Off' },
+] as const;
+
+/**
+ * v0.20 search prices: source picker (SearXNG default / Brave / Off), its limits (step-up), Brave's write-only key,
+ * SearXNG health as the worker last saw it, usage and the schedule. Lookups send the product title and store domain out.
+ */
+function SearchPrices() {
+  const st = useApi<SearchFallbackStatus>('/api/admin/search-fallback');
+  const { run, busy, error, ok, dialog } = useAction();
+  const d = st.data;
+  const [pick, setPick] = useState<SearchSourceName | null>(null);
+  const source = pick ?? d?.source ?? 'searxng';
+  const ready = !!d && (d.source === 'searxng' || (d.source === 'brave' && d.braveKey.configured));
+  const next = !d || d.source === 'off' ? 'search prices are off' : !ready ? 'once a key is added' : d.nextSearchAt ? `next search ${inWords(d.nextSearchAt)}` : d.covered ? 'no searches left this month' : 'nothing to search yet';
+  const health = d?.searxng.errorAt && (!d.searxng.okAt || d.searxng.errorAt > d.searxng.okAt)
+    ? { label: 'Unreachable', tone: 'wait' as const, text: `Last error ${when(d.searxng.errorAt, true)}: ${d.searxng.error ?? 'unknown'}` }
+    : d?.searxng.okAt ? { label: 'Reachable', tone: 'buy' as const, text: `Last answered ${when(d.searxng.okAt, true)}` }
+      : { label: 'Not checked yet', tone: 'unknown' as const, text: 'The worker checks it every few minutes while SearXNG is the source.' };
+  const cap = d ? (d.source === 'brave' ? d.monthlyCap : d.searxngDailyBudget) : 0;
+  const used = d ? (d.source === 'brave' ? d.usedThisMonth : d.usedToday) : 0;
+  return (
+    <Panel title="Search prices">
+      <p className="small muted">Some stores (Walmart, Best Buy, Target, Amazon and others) block Pricekin&apos;s page checks. Pricekin can instead look those listings up in search results, and keeps a price only when a result is that exact product page. <strong>Each lookup sends the product title and the store&apos;s domain to the search engines.</strong> Search prices can lag the store and are marked &ldquo;via search&rdquo;.</p>
+      <Note error={st.error} retry={st.reload} />
+      {d && (
+        <div className="stack">
+          <form
+            className="stack-sm"
+            onSubmit={(e) => {
+              e.preventDefault();
+              const f = new FormData(e.currentTarget);
+              const body = { source, monthlyCap: Number(f.get('monthlyCap') ?? d.monthlyCap), searxngDailyBudget: Number(f.get('searxngDailyBudget') ?? d.searxngDailyBudget) };
+              void run(async () => { await api('/api/admin/search-fallback', { method: 'PUT', body }); setPick(null); await st.reload(); }, 'Saved.');
+            }}
+          >
+            <fieldset className="seg">
+              <legend className="label">Source</legend>
+              {SOURCES.map((o) => (
+                <label key={o.id} className="seg-opt">
+                  <input type="radio" name="source" value={o.id} checked={source === o.id} onChange={() => setPick(o.id)} />
+                  <span>{o.label}</span>
+                </label>
+              ))}
+            </fieldset>
+            {source === 'searxng' && (
+              <>
+                <p className="small muted" style={{ margin: 0 }}>Pricekin&apos;s own SearXNG service asks Google, Bing and DuckDuckGo, at most one search every 8 seconds. No monthly cap; a daily budget. Upstream engines don&apos;t allow automated searching and may block it; when they do, coverage drops.</p>
+                <div className="row-between">
+                  <span className="small" style={{ minWidth: 0, overflowWrap: 'anywhere' }}>SearXNG at <span className="mono">{d.searxng.host}</span>. {health.text}</span>
+                  <Status label={health.label} tone={health.tone} />
+                </div>
+                <Field key={`b${d.searxngDailyBudget}`} label="Daily search budget" name="searxngDailyBudget" id="searxng-budget" type="number" min={0} max={10000} step={1} required defaultValue={d.searxngDailyBudget} hint="Default 500. Urgent listings go first; everything else is searched daily while the budget lasts. 0 pauses searches." />
+              </>
+            )}
+            {source === 'brave' && (
+              <>
+                <p className="small muted" style={{ margin: 0 }}>Uses about 30 searches/day at the default cap, spread evenly over the month. Items with an occasion in the next 30 days, a target price, or a price that just changed are searched daily; everything else every 4 days. So 30 searches a day cover about 30 urgent items, or about 120 of the rest.</p>
+                <Field key={`c${d.monthlyCap}`} label="Monthly query cap" name="monthlyCap" id="brave-cap" type="number" min={0} max={1000000} step={1} required defaultValue={d.monthlyCap} hint="Default 900 stays inside Brave's included $5 (about 1,000 queries) monthly credit. 0 pauses searches." />
+              </>
+            )}
+            <div><button className="btn btn-sm" disabled={busy}>Save</button></div>
+          </form>
+          {source === 'brave' && <SecretRow name="brave_key" label="Brave Search API key" status={d.braveKey} onChanged={st.reload} />}
+          <div className="stack-sm">
+            <strong>{d.source === 'brave' ? `This month (${d.month})` : 'Today'}</strong>
+            {d.source !== 'off' && (
+              <>
+                <progress className="pk-meter" max={Math.max(cap, 1)} value={Math.min(used, cap)} aria-label={d.source === 'brave' ? 'Monthly search budget used' : 'Daily search budget used'} />
+                <span className="mono small">{d.source === 'brave' ? `${d.usedThisMonth} of ${d.monthlyCap} searches used this month · today ${d.usedToday} of ${d.budgetToday}` : `${d.usedToday} of ${d.searxngDailyBudget} searches used today`}</span>
+              </>
+            )}
+            <span className="small">{d.covered} listing{d.covered === 1 ? '' : 's'} covered · {next}</span>
+            {d.covered > 0 && <span className="small muted">{d.hot} searched daily · {d.due} due now</span>}
+          </div>
+        </div>
+      )}
+      <Note error={error} ok={ok} />
+      {dialog}
+    </Panel>
+  );
+}
+
+/** "in 3 hours" / "in 2 days" / "within the hour" for a future ISO time. */
+function inWords(iso: string): string {
+  const min = (new Date(iso).getTime() - Date.now()) / 60_000;
+  if (min < 60) return 'within the hour';
+  if (min < 48 * 60) return `in ${Math.round(min / 60)} hour${Math.round(min / 60) === 1 ? '' : 's'}`;
+  return `in ${Math.round(min / 1440)} days`;
+}
+
 /** Web push (N1): POST /api/admin/push generates (rotate: POST /api/admin/push/rotate, step-up) the VAPID keypair server-side; the private key is never shown. */
 export function Integrations() {
   const push = useApi<{ enabled: boolean; vapidPublicKey: string | null }>('/api/admin/push');
@@ -62,22 +157,25 @@ export function Integrations() {
       await push.reload();
     }, done);
   return (
-    <Panel title="Push notifications">
-      <p className="small muted">Pricekin generates its own push keys. Turning push on lets members get alerts on their devices. Turning it off only pauses sending: devices stay signed up and get alerts again when you turn it back on. Rotating the keys signs every device out of push.</p>
-      <Note error={push.error} retry={push.reload} />
-      {push.data && (
-        <div className="stack-sm">
-          <Status label={on ? 'Push is on' : 'Push is off'} tone={on ? 'buy' : 'unknown'} />
-          {push.data.vapidPublicKey && <span className="trunc mono small dim" title={push.data.vapidPublicKey}>Public key {push.data.vapidPublicKey}</span>}
-          <div className="row" style={{ gap: 8 }}>
-            {!on && <button type="button" className="btn btn-primary" disabled={busy} onClick={() => act('/api/admin/push', 'POST', 'Push is on.')}>Turn on push</button>}
-            {push.data.vapidPublicKey && <ConfirmButton className="btn btn-sm" confirm="Rotate keys" disabled={busy} onConfirm={() => act('/api/admin/push/rotate', 'POST', 'Keys rotated. Members need to turn push on again.')}>Rotate keys</ConfirmButton>}
-            {on && <ConfirmButton confirm="Turn off push" disabled={busy} onConfirm={() => act('/api/admin/push', 'DELETE', 'Push is off. Devices stay signed up.')}>Turn off</ConfirmButton>}
+    <div className="stack">
+      <SearchPrices />
+      <Panel title="Push notifications">
+        <p className="small muted">Pricekin generates its own push keys. Turning push on lets members get alerts on their devices. Turning it off only pauses sending: devices stay signed up and get alerts again when you turn it back on. Rotating the keys signs every device out of push.</p>
+        <Note error={push.error} retry={push.reload} />
+        {push.data && (
+          <div className="stack-sm">
+            <Status label={on ? 'Push is on' : 'Push is off'} tone={on ? 'buy' : 'unknown'} />
+            {push.data.vapidPublicKey && <span className="trunc mono small dim" title={push.data.vapidPublicKey}>Public key {push.data.vapidPublicKey}</span>}
+            <div className="row" style={{ gap: 8 }}>
+              {!on && <button type="button" className="btn btn-primary" disabled={busy} onClick={() => act('/api/admin/push', 'POST', 'Push is on.')}>Turn on push</button>}
+              {push.data.vapidPublicKey && <ConfirmButton className="btn btn-sm" confirm="Rotate keys" disabled={busy} onConfirm={() => act('/api/admin/push/rotate', 'POST', 'Keys rotated. Members need to turn push on again.')}>Rotate keys</ConfirmButton>}
+              {on && <ConfirmButton confirm="Turn off push" disabled={busy} onConfirm={() => act('/api/admin/push', 'DELETE', 'Push is off. Devices stay signed up.')}>Turn off</ConfirmButton>}
+            </div>
           </div>
-        </div>
-      )}
-      <Note error={error} ok={ok} />
-      {dialog}
-    </Panel>
+        )}
+        <Note error={error} ok={ok} />
+        {dialog}
+      </Panel>
+    </div>
   );
 }

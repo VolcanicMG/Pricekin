@@ -37,10 +37,12 @@ const PRODUCTS: Record<string, ProductPage> = {
     id: 'p1', title: LONG.title, brand: 'Sony', category: 'headphones', gtin: '0027242923782', model: 'WH1000XM6/B', unitQty: null, unitKind: null, imageId: null,
     listings: [
       { id: 'l1', retailer: 'crutchfield.com', url: 'https://www.crutchfield.com/p_sony-wh1000xm6.html', status: 'ok', hadAffiliateTag: false, currentCents: last('l1'), inStock: true, lastCheckedAt: iso(40 * 60_000) },
-      { id: 'l2', retailer: 'amazon.com', url: null, status: 'unsupported', hadAffiliateTag: true, currentCents: null, inStock: null, lastCheckedAt: null },
+      { id: 'l2', retailer: 'amazon.com', url: null, status: 'unsupported', hadAffiliateTag: true, currentCents: 35_999, inStock: true, lastCheckedAt: null, viaSearch: true, failReason: 'amazon' },
       { id: 'l3', retailer: 'refurbished-electronics-outlet-store.example.co.uk', url: 'https://refurbished-electronics-outlet-store.example.co.uk/products/wh1000xm6', status: 'ok', hadAffiliateTag: false, currentCents: last('l3'), inStock: true, lastCheckedAt: iso(3 * 3_600_000) },
-      { id: 'l6', retailer: 'very-large-catalog-pages.audio-specialists-warehouse.example.com', url: null, status: 'unsupported', hadAffiliateTag: false, currentCents: null, inStock: null, lastCheckedAt: iso(5 * DAY) },
+      { id: 'l6', retailer: 'very-large-catalog-pages.audio-specialists-warehouse.example.com', url: null, status: 'unsupported', hadAffiliateTag: false, currentCents: null, inStock: null, lastCheckedAt: iso(5 * DAY), failReason: 'too_large' },
+      { id: 'l7', retailer: 'bestbuy.com', url: null, status: 'error', hadAffiliateTag: false, currentCents: null, inStock: null, lastCheckedAt: iso(2 * 3_600_000), failReason: 'no_product' },
     ],
+    searchFallback: true,
     deal: {
       productId: 'p1', currency: 'USD',
       current: { cents: last('l1'), retailer: 'crutchfield.com', listingId: 'l1', inStock: true },
@@ -51,7 +53,7 @@ const PRODUCTS: Record<string, ProductPage> = {
       ],
       percentile365: 18,
       fakeSale: null,
-      otherRetailers: [{ retailer: 'refurbished-electronics-outlet-store.example.co.uk', cents: last('l3'), listingId: 'l3' }],
+      otherRetailers: [{ retailer: 'refurbished-electronics-outlet-store.example.co.uk', cents: last('l3'), listingId: 'l3' }, { retailer: 'amazon.com', cents: 35_999, listingId: 'l2', viaSearch: true }],
       seasonal: 'Headphones usually dip around Black Friday; this price is already near that low.',
       verdict: 'buy',
       reasons: [
@@ -66,10 +68,11 @@ const PRODUCTS: Record<string, ProductPage> = {
   p2: {
     externalHistory: null,
     id: 'p2', title: 'LG 65" C5 OLED evo 4K Smart TV', brand: 'LG', category: 'tv', gtin: null, model: 'OLED65C5PUA', unitQty: null, unitKind: null, imageId: null,
-    listings: [{ id: 'l4', retailer: 'walmart.com', url: 'https://www.walmart.com/ip/123', status: 'ok', hadAffiliateTag: false, currentCents: last('l4'), inStock: true, lastCheckedAt: iso(5 * 3_600_000) }],
+    listings: [{ id: 'l4', retailer: 'walmart.com', url: null, status: 'blocked', hadAffiliateTag: false, currentCents: last('l4'), inStock: true, lastCheckedAt: iso(5 * 3_600_000), viaSearch: true, failReason: 'blocked' }],
+    searchFallback: true,
     deal: {
       productId: 'p2', currency: 'USD',
-      current: { cents: last('l4'), retailer: 'walmart.com', listingId: 'l4', inStock: true },
+      current: { cents: last('l4'), retailer: 'walmart.com', listingId: 'l4', inStock: true, viaSearch: true },
       listCents: 249_999,
       windows: [
         { days: 30, lowCents: 84_900, medianCents: 89_900, highCents: 99_900, points: 9 },
@@ -87,7 +90,11 @@ const PRODUCTS: Record<string, ProductPage> = {
   p3: {
     externalHistory: null,
     id: 'p3', title: 'Anker 737 Power Bank (PowerCore 24K)', brand: 'Anker', category: 'accessories', gtin: '0194644098551', model: 'A1289', unitQty: null, unitKind: null, imageId: null,
-    listings: [{ id: 'l5', retailer: 'target.com', url: 'https://www.target.com/p/-/A-1', status: 'ok', hadAffiliateTag: false, currentCents: 11_999, inStock: false, lastCheckedAt: iso(DAY) }],
+    listings: [
+      { id: 'l5', retailer: 'target.com', url: 'https://www.target.com/p/-/A-1', status: 'ok', hadAffiliateTag: false, currentCents: 11_999, inStock: false, lastCheckedAt: iso(DAY) },
+      { id: 'l8', retailer: 'costco.com', url: null, status: 'error', hadAffiliateTag: false, currentCents: null, inStock: null, lastCheckedAt: iso(3 * 3_600_000), failReason: 'network' },
+    ],
+    searchFallback: false,
     deal: {
       productId: 'p3', currency: 'USD', current: { cents: 11_999, retailer: 'target.com', listingId: 'l5', inStock: false }, listCents: null,
       windows: [], percentile365: null, fakeSale: null, otherRetailers: [], seasonal: null,
@@ -127,7 +134,7 @@ let watches: Watch[] = [
 
 let mine: MyListingRow[] = PRODUCTS.p1!.listings.slice(0, 2).concat(PRODUCTS.p1!.listings.slice(3), PRODUCTS.p3!.listings).map((l) => {
   const p = Object.values(PRODUCTS).find((x) => x.listings.some((y) => y.id === l.id))!;
-  return { listingId: l.id, productId: p.id, title: p.title, retailer: l.retailer, url: l.url, status: l.status, currentCents: l.currentCents, trackedAt: iso(40 * DAY), lastCheckedAt: l.lastCheckedAt };
+  return { listingId: l.id, productId: p.id, title: p.title, retailer: l.retailer, url: l.url, status: l.status, currentCents: l.currentCents, trackedAt: iso(40 * DAY), lastCheckedAt: l.lastCheckedAt, viaSearch: l.viaSearch, failReason: l.failReason, searchFallback: p.searchFallback };
 });
 
 function product(id: string): ProductPage {

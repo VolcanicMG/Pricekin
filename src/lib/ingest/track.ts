@@ -57,8 +57,8 @@ export async function trackUrl(url: string, userId: string): Promise<{ productId
     const productId = await createPlaceholderProduct(db, clean);
     // C1-2: had_affiliate_tag is set only at creation
     const { rows: [l] } = await db.query<{ id: string }>(
-      `insert into listings (product_id, retailer, url, had_affiliate_tag, status, next_check_at, created_by, external_id)
-       values ($1, $2, $3, $4, $6, case when $6 = 'ok' then now() else 'infinity'::timestamptz end, $5, $7)
+      `insert into listings (product_id, retailer, url, had_affiliate_tag, status, next_check_at, created_by, external_id, fail_reason)
+       values ($1, $2, $3, $4, $6, case when $6 = 'ok' then now() else 'infinity'::timestamptz end, $5, $7, case when $6 = 'ok' then null else 'amazon' end)
        on conflict do nothing returning id`,
       [productId, retailer, clean, stripped, userId, asin ? 'unsupported' : 'ok', asin],
     );

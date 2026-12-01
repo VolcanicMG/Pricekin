@@ -20,4 +20,6 @@ export const RECURRING: { kind: string; everyMs: number }[] = [
   { kind: 'wishlist.occasion_lifecycle', everyMs: 3_600_000 },
   { kind: 'catalog.saved_search', everyMs: 3_600_000 },
   { kind: 'catalog.image_sweep', everyMs: 3_600_000 },
+  // v0.20: short runs (≤45 s, SearXNG queries ≥8 s apart) often enough to spend the daily budget
+  { kind: 'catalog.search_prices', everyMs: 300_000 },
 ];

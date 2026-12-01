@@ -1,7 +1,7 @@
 'use client';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import type { ThemePref } from '@/lib/theme';
 import { Bell, useUnread } from './Bell';
 import { LogoutButton } from './LogoutButton';
@@ -17,6 +17,8 @@ const ICONS = {
   admin: <><path d="M12 3l7.5 3v5.5c0 4.6-3.2 8-7.5 9.5-4.3-1.5-7.5-4.9-7.5-9.5V6z" /><path d="M9 12l2 2 4-4" /></>,
   menu: <path d="M4 7h16M4 12h16M4 17h16" />,
   close: <path d="M6 6l12 12M18 6L6 18" />,
+  collapse: <><rect x="3.5" y="4.5" width="17" height="15" rx="2" /><path d="M9 4.5v15M15.5 10l-2 2 2 2" /></>,
+  expand: <><rect x="3.5" y="4.5" width="17" height="15" rx="2" /><path d="M9 4.5v15M13.5 10l2 2-2 2" /></>,
 } satisfies Record<string, ReactNode>;
 type IconName = keyof typeof ICONS;
 
@@ -38,16 +40,36 @@ const GROUPS: { label: string; items: Item[] }[] = [
 ];
 const ADMIN: Item = { href: '/admin', label: 'Admin', icon: 'admin' };
 const NARROW = '(max-width: 899.98px)';
+// Wide-screen rail preference; per browser, never sent anywhere. `memo` covers blocked storage (this page only).
+const COLLAPSE_KEY = 'pk_side_collapsed';
+const COLLAPSE_EVENT = 'pk-side-collapsed';
+let memo = false;
+const readCollapsed = () => {
+  try { return localStorage.getItem(COLLAPSE_KEY) === '1'; } catch { return memo; }
+};
+const writeCollapsed = (v: boolean) => {
+  memo = v;
+  try { localStorage.setItem(COLLAPSE_KEY, v ? '1' : '0'); } catch { /* storage blocked */ }
+  window.dispatchEvent(new Event(COLLAPSE_EVENT));
+};
+const subscribeCollapsed = (cb: () => void) => {
+  window.addEventListener('storage', cb);
+  window.addEventListener(COLLAPSE_EVENT, cb);
+  return () => { window.removeEventListener('storage', cb); window.removeEventListener(COLLAPSE_EVENT, cb); };
+};
 
 /**
  * Signed-in chrome. Wide screens: a sticky left sidebar (brand, grouped nav, bell/theme/logout at the foot).
  * Narrow screens: a slim top bar (menu, brand, bell) whose menu opens the same sidebar as a drawer; while open,
  * the rest of the page is `inert` (focus stays in the drawer), Esc/scrim/link closes it and focus returns to the menu button.
+ * Wide screens can collapse the sidebar to an icon-only rail (remembered in localStorage); rail links carry an
+ * `aria-label` and show their label as a tooltip on hover and keyboard focus. The drawer is always full width.
  */
 export function SideNav({ admin, theme, children }: { admin: boolean; theme: ThemePref; children: ReactNode }) {
   const path = usePathname();
   const unread = useUnread();
   const [open, setOpen] = useState(false);
+  const collapsed = useSyncExternalStore(subscribeCollapsed, readCollapsed, () => false);
   const menuBtn = useRef<HTMLButtonElement>(null);
   const closeBtn = useRef<HTMLButtonElement>(null);
   const navId = useId();
@@ -70,11 +92,13 @@ export function SideNav({ admin, theme, children }: { admin: boolean; theme: The
     return () => { document.removeEventListener('keydown', onKey); mq.removeEventListener('change', close); };
   }, [open]);
 
+  const toggleCollapsed = () => writeCollapsed(!collapsed);
+
   const shut = () => { restoreFocus.current = true; setOpen(false); };
   const isCurrent = (href: string) => path === href || path.startsWith(`${href}/`);
 
   return (
-    <div className="app">
+    <div className={`app ${collapsed ? 'app-rail' : ''}`}>
       <a href="#main" className="skip-link" inert={open}>Skip to content</a>
       <header className="topbar" inert={open}>
         <button ref={menuBtn} type="button" className="btn btn-icon" aria-label="Menu" aria-expanded={open} aria-controls={navId} onClick={() => setOpen(true)}>
@@ -97,17 +121,20 @@ export function SideNav({ admin, theme, children }: { admin: boolean; theme: The
           <button ref={closeBtn} type="button" className="btn btn-icon side-close" aria-label="Close menu" onClick={shut}>
             <Icon name="close" />
           </button>
+          <button type="button" className="btn btn-icon side-toggle tip" aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'} aria-expanded={!collapsed} aria-controls={`${navId}-nav`} data-tip={collapsed ? 'Expand sidebar' : 'Collapse sidebar'} onClick={toggleCollapsed}>
+            <Icon name={collapsed ? 'expand' : 'collapse'} />
+          </button>
         </div>
-        <nav className="side-nav" aria-label="Primary">
+        <nav id={`${navId}-nav`} className="side-nav" aria-label="Primary">
           {groups.map((g) => (
             <div key={g.label} className="side-group">
               <p className="side-group-label" id={`${navId}-${g.label}`}>{g.label}</p>
               <ul aria-labelledby={`${navId}-${g.label}`}>
                 {g.items.map((it) => (
                   <li key={it.href}>
-                    <Link prefetch={false} href={it.href} className="side-link" aria-current={isCurrent(it.href) ? 'page' : undefined} onClick={() => setOpen(false)}>
+                    <Link prefetch={false} href={it.href} className="side-link" aria-current={isCurrent(it.href) ? 'page' : undefined} aria-label={it.label} title={collapsed ? undefined : it.label} onClick={() => setOpen(false)}>
                       <Icon name={it.icon} />
-                      <span className="trunc">{it.label}</span>
+                      <span className="trunc side-label" aria-hidden>{it.label}</span>
                     </Link>
                   </li>
                 ))}
@@ -118,7 +145,7 @@ export function SideNav({ admin, theme, children }: { admin: boolean; theme: The
         <div className="side-foot">
           <Bell unread={unread} />
           <ThemeCycle initial={theme} />
-          <LogoutButton />
+          <LogoutButton compact={collapsed} />
         </div>
       </aside>
 

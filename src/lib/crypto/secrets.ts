@@ -18,6 +18,7 @@ const MAX_SECRET = 8192;
 const ENV_FALLBACK: Partial<Record<SecretName, string | null>> = {
   ai_key: 'AI_API_KEY',
   vapid_private_key: null,
+  brave_key: null,
 };
 const NAMES = Object.keys(ENV_FALLBACK) as SecretName[];
 

@@ -197,7 +197,7 @@ describe('write-only secrets (C4-C6)', () => {
     process.env.EBAY_CLIENT_ID = 'ignored-now';
     await setSecret('vapid_private_key', 'db-vapid-value', null);
     const status = await secretStatus();
-    expect(status.map((s) => s.name).sort()).toEqual(['ai_key', 'vapid_private_key']);
+    expect(status.map((s) => s.name).sort()).toEqual(['ai_key', 'brave_key', 'vapid_private_key']);
     for (const s of status) expect(Object.keys(s).sort()).toEqual(['configured', 'name', 'source', 'updatedAt']);
     expect(status.find((s) => s.name === 'vapid_private_key')).toMatchObject({ configured: true, source: 'db' });
     expect(status.find((s) => s.name === 'ai_key')).toEqual({ name: 'ai_key', configured: true, source: 'env', updatedAt: null });

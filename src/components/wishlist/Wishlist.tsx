@@ -1,4 +1,5 @@
 'use client';
+import { ViaSearch } from '../catalog/CheckReason';
 import Link from 'next/link';
 import { useState } from 'react';
 import type { Group, ItemType, Notification as Notif, Occasion, OwnerItem } from '@/lib/types';
@@ -112,6 +113,7 @@ function OwnerItemRow({ item, ctx, onChange }: { item: OwnerItem; ctx: Ctx; onCh
           <>
             <span className="mono">{money(item.product.cents)}</span>
             <VerdictBadge verdict={item.product.verdict} />
+            {item.product.viaSearch && <ViaSearch />}
           </>
         )}
         {item.url && <ExtLink url={item.url}>Store link ↗</ExtLink>}

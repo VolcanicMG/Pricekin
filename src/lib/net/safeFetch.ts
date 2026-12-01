@@ -30,9 +30,11 @@ const TIMEOUT_MS = 5_000;
 const MAX_TIMEOUT_MS = 10_000;
 const MAX_BYTES = 2 * 1024 * 1024;
 const NEVER_HEADERS = new Set(['cookie', 'proxy-authorization', 'host', 'user-agent']);
-const CRED_HEADERS = new Set(['authorization', 'x-api-key', 'crypto-key']);
+const CRED_HEADERS = new Set(['authorization', 'x-api-key', 'crypto-key', 'x-subscription-token']);
 // S1b: the only hosts that may receive caller credentials (https, default port).
 const AI_HOSTS = new Set(['api.anthropic.com', 'api.openai.com']);
+// v0.20: the Brave Search key goes only here, only as `x-subscription-token`.
+const BRAVE_HOST = 'api.search.brave.com';
 const PUSH_HOSTS = new Set(['fcm.googleapis.com', 'updates.push.services.mozilla.com']);
 const PUSH_SUFFIXES = ['.push.apple.com', '.notify.windows.com'];
 const REDIRECTS = new Set([301, 302, 303, 307, 308]);
@@ -187,7 +189,8 @@ export function isPushHost(url: string | URL): boolean {
 
 /**
  * S1b: which caller credential headers may go to this hop. AI hosts get `authorization`/`x-api-key`;
- * N1 push hosts get only `authorization: vapid …` and `crypto-key`; anything else, or any
+ * N1 push hosts get only `authorization: vapid …` and `crypto-key`; `api.search.brave.com` gets only
+ * `x-subscription-token` (v0.20); anything else, or any
  * cross-origin hop, gets none.
  * @param hop the URL about to be requested
  * @param first the caller's original URL
@@ -199,6 +202,8 @@ export function credentialsFor(hop: URL, first: URL, creds: Record<string, strin
   if (AI_HOSTS.has(hop.hostname)) {
     if (creds.authorization !== undefined) out.authorization = creds.authorization;
     if (creds['x-api-key'] !== undefined) out['x-api-key'] = creds['x-api-key'];
+  } else if (hop.hostname === BRAVE_HOST) {
+    if (creds['x-subscription-token'] !== undefined) out['x-subscription-token'] = creds['x-subscription-token'];
   } else if (isPushHost(hop)) {
     if (creds.authorization !== undefined && /^vapid /i.test(creds.authorization)) out.authorization = creds.authorization;
     if (creds['crypto-key'] !== undefined) out['crypto-key'] = creds['crypto-key'];
@@ -300,8 +305,8 @@ const agent = vettedAgent(isGlobalUnicast);
  * http(s) on the scheme-default port, manual redirects (≤3, each re-vetted, never https→http) or
  * `redirect:'error'` (any 3xx rejects), one budget across all hops (`timeoutMs`, default 5 s, cap 10 s,
  * merged with `opts.signal`), fixed UA, no proxy env. Cookie/proxy-auth/host headers are always dropped;
- * credential headers (`authorization`, `x-api-key`, `crypto-key`) require `redirect:'error'` (else
- * rejected) and are sent only per `credentialsFor`: AI hosts, or VAPID auth to N1 push hosts (S1b/v0.8);
+ * credential headers (`authorization`, `x-api-key`, `crypto-key`, `x-subscription-token`) require `redirect:'error'` (else
+ * rejected) and are sent only per `credentialsFor`: AI hosts, VAPID auth to N1 push hosts (S1b/v0.8), or Brave Search (v0.20);
  * silently dropped for any other host. Web push can therefore deliver through safeFetch directly. The returned Response is fully buffered: at most
  * `opts.maxBytes` (default 2 MB) of decoded body, `content-encoding`/`content-length` removed.
  * @throws UnsafeTargetError for a refused target; SafeFetchError for every other failure

@@ -21,7 +21,9 @@ set -a; . ./.env.app; set +a
 npm run dev                        # and `npm run worker` in a second shell (same export)
 ```
 
-Env is split so each container sees only its own secrets: `.env.app` (app + worker), `.env.db` (db); `DATABASE_URL_MIGRATE` is held only by the one-shot `migrate` service, interpolated from the root `.env`. Networks: `edge` (nginx, app), `app_db` / `worker_db` (internal), `app_out` / `worker_out` (egress); nginx can't reach db and the worker can't reach app. `pricekin_app` has `statement_timeout` 5s and `idle_in_transaction_session_timeout` 10s (the worker may `set local` longer).
+Native worker runs reach SearXNG through the override's `127.0.0.1:8888` port: `docker compose up -d searxng` and `SEARXNG_URL=http://127.0.0.1:8888` in `.env.app`.
+
+Env is split so each container sees only its own secrets: `.env.app` (app + worker), `.env.db` (db); `DATABASE_URL_MIGRATE` is held only by the one-shot `migrate` service, interpolated from the root `.env`. Networks: `edge` (nginx, app), `app_db` / `worker_db` (internal), `app_out` / `worker_out` (egress), `search_net` (internal: worker ↔ searxng only), `searxng_out` (searxng's own egress); nginx can't reach db, the worker can't reach app, and searxng reaches nothing of Pricekin's. `pricekin_app` has `statement_timeout` 5s and `idle_in_transaction_session_timeout` 10s (the worker may `set local` longer).
 
 Database roles: the `db` container's first boot runs `db/bootstrap.sql` as the superuser (extensions, roles `pricekin_migrate` / `pricekin_app`, default privileges) and sets the role passwords from `PRICEKIN_MIGRATE_DB_PASSWORD` and `PRICEKIN_APP_DB_PASSWORD`. Migrations then run as `pricekin_migrate`. The app connects as `pricekin_app` (`DATABASE_URL`), which has DML only, no DDL, and only INSERT/SELECT on `audit_log`. For a database the container didn't create, run `db/bootstrap.sql` once as a superuser and set the two passwords yourself.
 
@@ -31,7 +33,7 @@ Checks: `npm run typecheck`, `npm run lint`, `npm test` (needs `db-test`), `npm 
 
 ## Deploy
 
-One box, Docker Compose: `db` (Postgres 17), `migrate` (one-shot), `app` (Next.js), `worker`, `nginx` (TLS, the only public entry).
+One box, Docker Compose: `db` (Postgres 17), `migrate` (one-shot), `app` (Next.js), `worker`, `searxng` (search price fallback, internal only), `nginx` (TLS, the only public entry). SearXNG needs no setup: its config is committed (`deploy/searxng/settings.yml`) and its secret key is generated on first boot into the `searxng_secret` volume. To run SearXNG on another server instead, see [Split deploy](#split-deploy-eg-podstead).
 
 1. **Prerequisites.** Linux host with Docker Engine + Compose v2, ports 80/443 free, a DNS name pointing at the box, `openssl`, and [`age`](https://age-encryption.org) for backups.
 2. **App key** (encrypts secrets at rest; lose it and they're gone):
@@ -59,7 +61,7 @@ One box, Docker Compose: `db` (Postgres 17), `migrate` (one-shot), `app` (Next.j
    ```sh
    docker compose up -d --build
    ```
-   `migrate` runs first; app and worker start only after it exits 0; nginx waits for app's healthcheck.
+   `migrate` runs first; app and worker start only after it exits 0; the worker also waits for `searxng`'s healthcheck (if SearXNG fails, page checks still run once it gives up; only search prices pause, and Admin → Integrations shows it); nginx waits for app's healthcheck.
 7. **First run.** While no user exists the app mints a setup token:
    ```sh
    docker compose logs app | grep 'setup token'
@@ -88,11 +90,39 @@ One box, Docker Compose: `db` (Postgres 17), `migrate` (one-shot), `app` (Next.j
     ```
     Once rekey reports no leftovers you may clear `APP_KEY_OLD` and `up -d` again. **Retiring an old key forgets which emails belonged to deleted accounts under it, so those emails can register again** (security F6). Keep old keys in `APP_KEY_OLD` if that matters.
 
+### Split deploy (e.g. Podstead)
+
+Pricekin and SearXNG can run as separate servers. Nothing in Admin changes: the target is operator env only.
+
+- **SearXNG server:** copy `deploy/searxng/` (`compose.yml`, `settings.yml`, `entrypoint.sh`) and run
+  ```sh
+  SEARXNG_PUBLISH=10.0.0.20:8888 docker compose -f compose.yml up -d   # a private/LAN address, never 0.0.0.0 on a public box
+  ```
+  It generates and keeps its own secret key; nothing else to set. **With the limiter off it is an open proxy for anyone who can reach it**: listen only on a private network, or firewall the port so only the Pricekin worker's address gets in.
+- **Pricekin server:** in `.env.app`
+  ```sh
+  SEARXNG_URL=http://10.0.0.20:8888   # http(s), no credentials/query; may be a private or LAN address
+  SEARXNG_TOKEN=                      # optional: sent as "Authorization: Bearer <token>" on every SearXNG request
+  ```
+  and drop the bundled `searxng` service (`docker compose up -d --scale searxng=0`, or delete it in your override). The worker's SearXNG client is the app's only private-network exception: it connects solely to that exact host and port (re-checked on every connection), never to link-local/metadata addresses, follows no redirects, uses only `/search` and `/healthz`, 10 s and 1 MB per call.
+- **Can't keep the network private?** Put a reverse proxy in front of SearXNG that requires the token, for example nginx:
+  ```nginx
+  location / {
+    if ($http_authorization != "Bearer <SEARXNG_TOKEN>") { return 403; }
+    proxy_pass http://127.0.0.1:8888;
+  }
+  ```
+
 ## Honest limits
 
 - **Anonymity holds against other app users, not the server operator.** Anyone with database or host access can see who grabbed what. A second account needs an admin's approval, so an alt account needs the admin's help.
 - **No self-hosted box stops a volumetric DDoS.** Put an upstream proxy (e.g. Cloudflare free tier) in front and enable the documented real-IP toggle.
 - **Amazon blocks automatic price checks, so Pricekin never fetches Amazon product pages.** An Amazon link still saves (wishlist items included, tracking and affiliate parameters stripped), but its listing is marked *unsupported* and never checked; the item and product page show a [camelcamelcamel](https://camelcamelcamel.com) link for Amazon's price history instead. Walmart and others that answer 403/429 end up *blocked*.
+- **Search prices are a fallback: they lag and don't cover everything.** For stores that block page checks (Walmart, Best Buy, Target, Costco, Home Depot, Amazon and others), the worker looks the listing up in search results (`site:<store> "<product title>"`, so the title and the store's domain go to the search engines) and keeps a price only from the result whose URL is that exact product page, never from another result. Those prices are marked "via search · may lag". Admin → Integrations picks the source:
+  - **SearXNG (default, bundled):** a self-hosted metasearch service that queries Google, Bing and DuckDuckGo. **It scrapes those engines, which their terms prohibit**, and they rate-limit or CAPTCHA it; SearXNG then suspends that engine for a while, and coverage drops. A live check on 2026-12-01 found no matchable result with a price for one Walmart, one Target and one Best Buy product. Budget: 500 searches/day by default, at least 8 s apart.
+  - **Brave Search API (optional):** an official API key (Admin → Integrations); 900 queries/month by default (inside Brave's included $5 credit), spread evenly over the month.
+  - Listings for an occasion in the next 30 days, with a target price, or whose search price changed in the last week are searched daily; the rest every 4 days on Brave, daily on SearXNG while the budget lasts.
+  - Search engines re-crawl on their own schedule, many snippets carry no price or several, and some products never show up. Pricekin still never fetches Amazon pages or works around a store's bot wall.
 - **Pages Pricekin can't read are checked less, not forever.** A page over 2 MB is marked *unsupported* after 3 failed checks; its tracker or an admin can press "Check again". A page without a readable schema.org Product (it may be a bot wall) keeps retrying with backoff, at most once a day.
 - **Short and redirect links can't be tracked.** `amzn.to`, `bit.ly`, `google.com/url?…` and affiliate click-trackers are refused; paste the store's own product link. This applies to wishlist item links too. A tracked page that later redirects to a short link or an affiliate-tagged URL is marked gone. A store link becomes clickable only after its first successful price check, and stops being clickable once the listing is gone or blocked.
 - **Search covers this instance's tracked products only.** It is not a web-wide product search.

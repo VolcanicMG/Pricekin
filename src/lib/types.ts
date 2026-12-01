@@ -62,8 +62,23 @@ export type RouteHandler<A extends AuthLevel = AuthLevel> = (req: Request, ctx: 
 
 // ───────────── platform ─────────────
 
-/** Names in `app_secrets` (C1-C6). `ai_key`'s AAD is `ai_key|<provider>` (v0.4). */
-export type SecretName = 'ai_key' | 'vapid_private_key';
+/** Names in `app_secrets` (C1-C6). `ai_key`'s AAD is `ai_key|<provider>` (v0.4). `brave_key` (v0.20): Brave Search API key. */
+export type SecretName = 'ai_key' | 'vapid_private_key' | 'brave_key';
+
+/** v0.20 search price fallback source: SearXNG (default, operator's internal service), Brave (API key) or off. */
+export type SearchSourceName = 'searxng' | 'brave' | 'off';
+
+/**
+ * v0.20 GET /api/admin/search-fallback: the chosen source and limits (Brave monthly cap, SearXNG daily budget), Brave's
+ * key status (C4), SearXNG's target host (from SEARXNG_URL; never a token) and health as last seen by the worker, usage (this UTC month / today for the chosen source,
+ * today's budget) and the schedule (listings covered, high priority, due now, next search).
+ */
+export type SearchFallbackStatus = {
+  source: SearchSourceName; monthlyCap: number; searxngDailyBudget: number;
+  braveKey: SecretStatus; searxng: { host: string; okAt: string | null; error: string | null; errorAt: string | null };
+  month: string; usedThisMonth: number; usedToday: number; budgetToday: number;
+  covered: number; hot: number; due: number; nextSearchAt: string | null;
+};
 
 /**
  * One audit_log row to write (H11). The action namespace excludes grabs and reveals by type (A8).
@@ -168,13 +183,14 @@ export type Verdict = 'buy' | 'fair' | 'wait' | 'unknown';
 /** Deal math for one product (formula in docs/deal-score.md). Never carries grab data (A7). */
 export interface DealStats {
   productId: string; currency: string;
-  current: { cents: number; retailer: string; listingId: string; inStock: boolean } | null;
+  /** `viaSearch` (v0.20): the price came from a search result snippet, not a page check (may lag). */
+  current: { cents: number; retailer: string; listingId: string; inStock: boolean; viaSearch?: boolean } | null;
   listCents: number | null;
   /** Only windows with data. */
   windows: { days: 30 | 90 | 365; lowCents: number; medianCents: number; highCents: number; points: number }[];
   percentile365: number | null;
   fakeSale: { flagged: boolean; reason?: string } | null;
-  otherRetailers: { retailer: string; cents: number; listingId: string }[];
+  otherRetailers: { retailer: string; cents: number; listingId: string; viaSearch?: boolean }[];
   seasonal: string | null;
   verdict: Verdict; reasons: string[]; historyDays: number;
 }
@@ -203,6 +219,9 @@ export type PriceChange = {
 /** v0.18 `unsupported`: never fetched (Amazon product pages) or over MAX_HTML_BYTES after repeated checks; not rechecked unless someone asks (`POST /api/listings/:id/recheck`). */
 export type ListingStatus = 'ok' | 'blocked' | 'gone' | 'error' | 'unsupported';
 
+/** v0.20 `listings.fail_reason`: why the last page check failed (null after a success). */
+export type FailReason = 'blocked' | 'robots' | 'no_product' | 'too_large' | 'redirect' | 'not_found' | 'network' | 'http' | 'amazon';
+
 /** GET /api/products/:id. */
 export type ProductPage = {
   id: string;
@@ -215,8 +234,11 @@ export type ProductPage = {
   unitKind: string | null;
   imageId: string | null;
   /** `url` is null unless the listing had a successful check and isn't gone/blocked (R1, v0.15): render the retailer as plain text. */
-  listings: { id: string; retailer: string; url: string | null; status: ListingStatus; hadAffiliateTag: boolean; currentCents: number | null; inStock: boolean | null; lastCheckedAt: string | null }[];
+  /** v0.20: `viaSearch` = the latest price came from search results; `failReason` = why the last page check failed. */
+  listings: { id: string; retailer: string; url: string | null; status: ListingStatus; hadAffiliateTag: boolean; currentCents: number | null; inStock: boolean | null; lastCheckedAt: string | null; viaSearch?: boolean; failReason?: FailReason | null }[];
   deal: DealStats;
+  /** v0.20: the search price fallback is on (SearXNG, or Brave with a key): prices for stores that block page checks. */
+  searchFallback?: boolean;
   /** v0.8: plain outbound link to camelcamelcamel for Amazon listings with an ASIN; never fetched. */
   externalHistory: { label: 'camelcamelcamel'; url: string } | null;
 };
@@ -236,6 +258,10 @@ export type MyListingRow = {
   currentCents: number | null;
   trackedAt: string;
   lastCheckedAt: string | null;
+  /** v0.20: see ProductPage.listings / searchFallback. */
+  viaSearch?: boolean;
+  failReason?: FailReason | null;
+  searchFallback?: boolean;
 };
 
 // ───────────── wishlist ─────────────
@@ -267,7 +293,7 @@ export type ItemType = (typeof import('@/lib/search/categories').CATEGORIES)[num
 /** Where an item's type came from; anything but `owner` is a guess the owner can fix in one click. */
 export type ItemTypeSource = 'owner' | 'product' | 'rules' | 'ai';
 /** The linked product as the viewer sees it (A7 viewer-relative deal stats; never grab-derived). */
-export type ItemProduct = { imageId: string | null; cents: number | null; verdict: Verdict };
+export type ItemProduct = { imageId: string | null; cents: number | null; verdict: Verdict; viaSearch?: boolean };
 
 /** Fields of an item everyone allowed to see it gets. */
 type ItemFields = {

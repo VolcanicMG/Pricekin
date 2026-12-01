@@ -122,7 +122,7 @@ export function parseCandidates(text: string): Candidate[] | null {
 async function storeLinks(listingIds: string[]): Promise<Map<string, string>> {
   if (!listingIds.length) return new Map();
   const rows = await query<{ id: string; url: string; status: string; has_price: boolean }>(
-    'select l.id, l.url, l.status, exists (select 1 from price_points pp where pp.listing_id = l.id) as has_price from listings l where l.id = any($1::uuid[])',
+    "select l.id, l.url, l.status, exists (select 1 from price_points pp where pp.listing_id = l.id and pp.source = 'page') as has_price from listings l where l.id = any($1::uuid[])",
     [listingIds],
   );
   const out = new Map<string, string>();

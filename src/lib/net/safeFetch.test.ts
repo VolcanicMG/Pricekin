@@ -128,6 +128,16 @@ describe('credentialsFor / isPushHost (S1b, v0.8 N1)', () => {
       expect(for1(s, { authorization: 'VAPID t=a, k=b' })).toEqual({ authorization: 'VAPID t=a, k=b' });
     });
 
+  it('v0.20: api.search.brave.com gets only x-subscription-token; no other host ever does', () => {
+    const c = { 'x-subscription-token': 'bk', authorization: 'Bearer k', 'x-api-key': 'k' };
+    expect(for1('https://api.search.brave.com/res/v1/web/search?q=x', c)).toEqual({ 'x-subscription-token': 'bk' });
+    for (const s of ['https://api.anthropic.com/v1/messages', 'https://fcm.googleapis.com/fcm/send/a', 'https://api.search.brave.com.evil.test/',
+      'https://search.brave.com/', 'http://api.search.brave.com/', 'https://api.search.brave.com:8443/']) {
+      expect(for1(s, { 'x-subscription-token': 'bk' })).toEqual({});
+    }
+    expect(credentialsFor(u('https://evil.test/'), u('https://api.search.brave.com/'), { 'x-subscription-token': 'bk' })).toEqual({});
+  });
+
   it('drops a non-vapid authorization to a push host', () => {
     expect(for1('https://fcm.googleapis.com/fcm/send/abc', { authorization: 'Bearer k' })).toEqual({});
     expect(for1('https://fcm.googleapis.com/fcm/send/abc', { authorization: 'WebPush jwt' })).toEqual({});

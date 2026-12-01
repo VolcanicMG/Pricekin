@@ -7,7 +7,7 @@ import {
 } from './caps';
 import { amazonAsin, hasAffiliateParams, isRedirectLink, REDIRECT_LINK_MESSAGE } from './cleanUrl';
 import { ingestDeps } from './deps';
-import { BlockedError, GoneError, PageTooLargeError, safeMessage } from './errors';
+import { BlockedError, failReasonOf, GoneError, PageTooLargeError, safeMessage } from './errors';
 import type { Extracted } from './adapters/types';
 import { attachProduct, enqueueImage } from './match';
 import { notifyPriceChange } from './priceChange';
@@ -41,7 +41,7 @@ export async function checkListing(listingId: string, signal: AbortSignal, deps:
   const [l] = await query<Row>('select id, product_id, retailer, url, external_id, status, fail_count, too_large_count from listings where id = $1', [listingId]);
   if (!l || (l.status !== 'ok' && l.status !== 'error')) return;
   if (amazonAsin(l.url)) {
-    await pool.query("update listings set status = 'unsupported', last_checked_at = now(), next_check_at = 'infinity' where id = $1", [l.id]);
+    await pool.query("update listings set status = 'unsupported', fail_reason = 'amazon', last_checked_at = now(), next_check_at = 'infinity' where id = $1", [l.id]);
     return;
   }
 
@@ -68,14 +68,20 @@ export async function checkListing(listingId: string, signal: AbortSignal, deps:
     await recordFailure(l, err);
     return;
   }
-  if (change) {
-    // one change for the target plus every placeholder merged into it (wishlist may still hold those ids)
-    const merged = await query<{ id: string }>('select id from products where merged_into = $1', [change.productId]);
-    try {
-      await (deps.notify ?? notifyPriceChange)({ ...change, productIds: [change.productId, ...merged.map((m) => m.id)] });
-    } catch (err) {
-      console.error(JSON.stringify({ msg: 'onPriceChange failed', listingId: l.id, error: safeMessage(err, 300) }));
-    }
+  if (change) await emitPriceChange(change, deps.notify);
+}
+
+/**
+ * Sends one price change for the target product plus every placeholder merged into it (wishlist may still hold
+ * those ids). Notification failures are logged, never thrown. Shared by page checks and the v0.20 search fallback.
+ * @param notify Overrides `notifyPriceChange` (tests).
+ */
+export async function emitPriceChange(change: PriceChange, notify?: OnPriceChange): Promise<void> {
+  const merged = await query<{ id: string }>('select id from products where merged_into = $1', [change.productId]);
+  try {
+    await (notify ?? notifyPriceChange)({ ...change, productIds: [change.productId, ...merged.map((m) => m.id)] });
+  } catch (err) {
+    console.error(JSON.stringify({ msg: 'onPriceChange failed', listingId: change.listingId, error: safeMessage(err, 300) }));
   }
 }
 
@@ -96,7 +102,7 @@ async function write(l: Row, ex: Extracted): Promise<PriceChange | null> {
       [l.id, ex.priceCents, ex.inStock, ex.listPriceCents],
     );
     await db.query(
-      `update listings set status = 'ok', fail_count = 0, too_large_count = 0, last_checked_at = now(),
+      `update listings set status = 'ok', fail_count = 0, too_large_count = 0, fail_reason = null, last_checked_at = now(),
               next_check_at = now() + make_interval(secs => $2::float8) where id = $1`,
       [l.id, nextInterval() / 1000],
     );
@@ -115,7 +121,7 @@ async function recordFailure(l: Row, err: unknown): Promise<void> {
   const fails = l.fail_count + 1;
   // ponytail: match by name until platform exports UnsafeTargetError; then use instanceof
   if (err instanceof GoneError || (err as Error)?.name === 'UnsafeTargetError') {
-    await pool.query("update listings set status = 'gone', fail_count = $2, last_checked_at = now(), next_check_at = 'infinity' where id = $1", [l.id, fails]);
+    await pool.query("update listings set status = 'gone', fail_count = $2, fail_reason = $3, last_checked_at = now(), next_check_at = 'infinity' where id = $1", [l.id, fails, failReasonOf(err)]);
     console.error(JSON.stringify({ msg: 'listing gone', listingId: l.id, retailer: l.retailer, error: safeMessage(err, 200) }));
     return;
   }
@@ -123,10 +129,10 @@ async function recordFailure(l: Row, err: unknown): Promise<void> {
   const tooLarge = l.too_large_count + (err instanceof PageTooLargeError ? 1 : 0);
   const status = err instanceof BlockedError && fails >= BLOCKED_AFTER ? 'blocked' : err instanceof PageTooLargeError && tooLarge >= UNSUPPORTED_AFTER ? 'unsupported' : 'error';
   await pool.query(
-    `update listings set status = $2, fail_count = $3, too_large_count = $5, last_checked_at = now(),
+    `update listings set status = $2, fail_count = $3, too_large_count = $5, fail_reason = $6, last_checked_at = now(),
             next_check_at = case when $2 = 'error' then now() + make_interval(secs => $4::float8) else 'infinity'::timestamptz end
       where id = $1`,
-    [l.id, status, fails, backoff(fails) / 1000, tooLarge],
+    [l.id, status, fails, backoff(fails) / 1000, tooLarge, failReasonOf(err)],
   );
   console.error(JSON.stringify({ msg: 'listing check failed', listingId: l.id, retailer: l.retailer, kind: (err as Error)?.name, error: safeMessage(err, 200) }));
 }

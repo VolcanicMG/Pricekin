@@ -5,6 +5,7 @@ import { api, ApiFailure, money, useApi, when } from '../api';
 import { Note, useAction } from '../forms';
 import { Empty, ExtLink, Panel, ProductImage, Status, Trunc, VerdictBadge } from '../ui';
 import { safeHref } from '@/lib/http/safeHref';
+import { CheckReason, ViaSearch } from './CheckReason';
 import { PriceChart } from './PriceChart';
 import { WatchEditor } from './WatchEditor';
 
@@ -59,6 +60,7 @@ function DealPanel({ deal }: { deal: Deal }) {
               <span className="row small" style={{ gap: 10 }}>
                 <Trunc text={c.retailer} className="muted" />
                 <Status label={c.inStock ? 'In stock' : 'Out of stock'} tone={c.inStock ? 'buy' : 'unknown'} />
+                {c.viaSearch && <ViaSearch />}
               </span>
             )}
             {deal.listCents !== null && <span className="mono dim small">list {money(deal.listCents, cur)}{off ? ` · ${off}% off` : ''}</span>}
@@ -137,13 +139,13 @@ export function RecheckButton({ listingId, onDone }: { listingId: string; onDone
   );
 }
 
-const STORE_NAME: Record<string, string> = { 'amazon.com': 'Amazon', 'walmart.com': 'Walmart' };
-
 function Listings({ product }: { product: ProductPage }) {
   const { deal } = product;
   // "Check again" only for its trackers or an admin; the two lookups run only when such a listing is on the page
   const retryable = product.listings.some((l) => l.status === 'unsupported' && !AMAZON_RETAILER.test(l.retailer));
-  const me = useApi<Me>(retryable ? '/api/me' : null);
+  // v0.20: admins get a link to set up the search fallback
+  const needsSetup = !product.searchFallback && product.listings.some((l) => l.status !== 'ok');
+  const me = useApi<Me>(retryable || needsSetup ? '/api/me' : null);
   const mine = useApi<MyListingRow[]>(retryable ? '/api/listings?mine' : null);
   const canRecheck = (id: string) => me.data?.role === 'admin' || !!mine.data?.some((m) => m.listingId === id);
   const row = (l: ProductPage['listings'][number]) => {
@@ -159,22 +161,12 @@ function Listings({ product }: { product: ProductPage }) {
           {l.id === deal.current?.listingId && <span className="badge badge-accent">best</span>}
           {cheaper && <span className="badge badge-buy">cheaper</span>}
           {l.inStock === false && <span className="badge">out of stock</span>}
+          {l.viaSearch && <ViaSearch />}
           {l.hadAffiliateTag && <span className="badge" title="Tracking or affiliate parameters removed" aria-description="Tracking or affiliate parameters removed">link cleaned</span>}
         </div>
         <span className="dim small mono">checked {when(l.lastCheckedAt, true)}</span>
-        {l.status === 'unsupported' && (
-          <p className="small muted" style={{ margin: 0 }}>
-            {AMAZON_RETAILER.test(l.retailer)
-              ? 'Amazon blocks automatic price checks, so Pricekin never fetches this page. Use the price history link below.'
-              : 'This page was too large to read several times in a row, so Pricekin stopped checking it.'}
-          </p>
-        )}
+        <CheckReason status={l.status} failReason={l.failReason} retailer={l.retailer} searchFallback={product.searchFallback} admin={me.data?.role === 'admin'} />
         {l.status === 'unsupported' && !AMAZON_RETAILER.test(l.retailer) && canRecheck(l.id) && <RecheckButton listingId={l.id} />}
-        {l.status === 'blocked' && (
-          <p className="small muted" style={{ margin: 0 }}>
-            {STORE_NAME[l.retailer] ?? 'This store'} blocks automated price checks, so Pricekin can&apos;t keep this price current. It never tries to get around that.
-          </p>
-        )}
       </li>
     );
   };

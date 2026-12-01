@@ -66,10 +66,22 @@ services:
     environment:
       APP_KEY_FILE: /run/secrets/app_key
     secrets: [app_key]
-    networks: [worker_db, worker_out]
+    # search_net: the only path to searxng (v0.20). SEARXNG_URL (operator env, default http://searxng:8080).
+    networks: [worker_db, worker_out, search_net]
     depends_on:
       migrate: { condition: service_completed_successfully }
+      # waits for a healthy SearXNG, but required: false, so a broken or removed searxng never blocks page checks
+      # (split deploys drop the service and set SEARXNG_URL); search fallbacks just pause and Admin shows it
+      searxng: { condition: service_healthy, required: false }
     restart: unless-stopped
+
+  # v0.20 search price fallback: internal metasearch (definition in deploy/searxng/compose.yml, shared with the
+  # standalone split deploy). Only the worker reaches it (search_net, internal); searxng_out is its own egress to the
+  # search engines. No app, db or nginx network, no published port. Secret key: generated on first boot.
+  searxng:
+    extends: { file: deploy/searxng/compose.yml, service: searxng }
+    ports: !reset []
+    networks: [search_net, searxng_out]
 
   # One-shot on every `up`; app + worker wait for it. Holds only the migrate credential (root .env).
   migrate:
@@ -107,9 +119,12 @@ networks:
   worker_db: { internal: true }
   app_out: {}
   worker_out: {}
+  search_net: { internal: true }
+  searxng_out: {}
 
 volumes:
   pgdata:
+  searxng_secret:
 
 secrets:
   # `openssl rand -base64 32 > secrets/app_key` (README "Deploy").

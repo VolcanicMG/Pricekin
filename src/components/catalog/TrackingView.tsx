@@ -2,10 +2,11 @@
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import { AMAZON_RETAILER } from '@/lib/ingest/cleanUrl';
-import type { MyListingRow, Watch } from '@/lib/types';
+import type { Me, MyListingRow, Watch } from '@/lib/types';
 import { api, ApiFailure, errorText, money, useApi, when } from '../api';
 import { ConfirmButton, Note, useAction } from '../forms';
 import { Empty, ExtLink, Panel, Status } from '../ui';
+import { CheckReason, ViaSearch } from './CheckReason';
 import { ListingStatus, RecheckButton } from './ProductView';
 import { WatchEditor } from './WatchEditor';
 
@@ -26,6 +27,8 @@ export function TrackingView() {
   const listings = useApi<MyListingRow[]>('/api/listings?mine');
   const watches = useApi<Watch[]>('/api/watches');
   const act = useAction();
+  // v0.20: admins get a link to set up the search fallback
+  const me = useApi<Me>(listings.data?.some((l) => l.status !== 'ok' && !l.searchFallback) ? '/api/me' : null);
   const row = done ? listings.data?.find((l) => l.listingId === done.listingId) : undefined;
   // v0.18: an unsupported listing (e.g. Amazon) is never checked, so there's nothing to wait for
   const pending = done ? row?.status !== 'unsupported' && row?.lastCheckedAt == null : false;
@@ -89,6 +92,7 @@ export function TrackingView() {
                     <Link prefetch={false} href={`/products/${l.productId}`} className="trunc grow" title={l.title}>{l.title}</Link>
                     <span className="mono nowrap" style={{ flex: 'none' }}>{money(l.currentCents)}</span>
                   </div>
+                  {l.viaSearch && <span><ViaSearch /></span>}
                   <div className="row-between small">
                     <span className="row" style={{ gap: 8, minWidth: 0 }}>
                       <ExtLink url={l.url} className="trunc muted" title={l.retailer}>{l.retailer}</ExtLink>
@@ -101,6 +105,7 @@ export function TrackingView() {
                       listings.setData((d) => d?.filter((x) => x.listingId !== l.listingId));
                     }, 'Untracked.')}>Untrack</ConfirmButton>
                   </div>
+                  <CheckReason status={l.status} failReason={l.failReason} retailer={l.retailer} searchFallback={l.searchFallback} admin={me.data?.role === 'admin'} />
                 </li>
               ))}
             </ul>

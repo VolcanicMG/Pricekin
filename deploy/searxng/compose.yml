@@ -1,0 +1,42 @@
+# SearXNG for Pricekin's search price fallback (v0.20). Two ways to run it, one definition:
+#  - bundled: the root docker-compose.yml `extends` this service onto the internal `search_net` (no ports);
+#  - standalone server (README "Split deploy"): `docker compose -f deploy/searxng/compose.yml up -d` on its own box,
+#    publishing on SEARXNG_PUBLISH (default 127.0.0.1:8888). Bind it to a private address only: with the limiter off
+#    it is an open proxy for anyone who can reach it. Nothing else to set: the secret key is generated on first boot.
+name: pricekin-searxng
+
+services:
+  searxng:
+    image: searxng/searxng:2026.11.19-368baa340@sha256:5b72d7ef63a3d214c2a690016ecf53a17f1ab7f02dcc4a1de1669837d9340fc9
+    entrypoint: ["/bin/sh", "/pricekin/entrypoint.sh"]
+    environment:
+      # don't chown the read-only mounts (no CAP_CHOWN anyway)
+      FORCE_OWNERSHIP: "false"
+      # one small worker process; a few threads for engine I/O
+      GRANIAN_WORKERS: "1"
+      GRANIAN_BLOCKING_THREADS: "4"
+    volumes:
+      - ./settings.yml:/etc/searxng/settings.yml:ro
+      - ./entrypoint.sh:/pricekin/entrypoint.sh:ro
+      - searxng_secret:/var/lib/pricekin-searxng
+    read_only: true
+    tmpfs:
+      - /tmp
+      - /var/cache/searxng
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 384m
+    cpus: 1.0
+    pids_limit: 128
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/healthz"]
+      interval: 15s
+      timeout: 5s
+      start_period: 20s
+      retries: 5
+    ports:
+      - "${SEARXNG_PUBLISH:-127.0.0.1:8888}:8080"
+    restart: unless-stopped
+
+volumes:
+  searxng_secret:

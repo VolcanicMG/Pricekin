@@ -53,6 +53,27 @@ describe('checkListing', () => {
     expect(h).toBeLessThan(7.3);
   });
 
+  it('v0.20: records why a check failed (fail_reason) and clears it on success', async () => {
+    const l = await listing();
+    const reason = async () => (await query<{ fail_reason: string | null }>('select fail_reason from listings where id = $1', [l.id]))[0]!.fail_reason;
+    const cases: [Error, string][] = [
+      [new BlockedError('403 from shop.test/x'), 'blocked'],
+      [new BlockedError('robots.txt disallows shop.test'), 'robots'],
+      [new Error('no schema.org Product found'), 'no_product'],
+      [new SafeFetchError('network', 'request failed (ECONNRESET): https://shop.test/x'), 'network'],
+      [new Error('HTTP 500 from shop.test/x'), 'http'],
+    ];
+    for (const [err, want] of cases) {
+      await query("update listings set status = 'error', fail_count = 0 where id = $1", [l.id]);
+      ingestDeps.extract = async () => { throw err; };
+      await checkListing(l.id, sig);
+      expect(await reason()).toBe(want);
+    }
+    ingestDeps.extract = async () => ex();
+    await checkListing(l.id, sig);
+    expect(await reason()).toBeNull();
+  });
+
   it('a throwing notify does not fail the check', async () => {
     const l = await listing();
     ingestDeps.extract = async () => ex();

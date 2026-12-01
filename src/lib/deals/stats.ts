@@ -5,11 +5,14 @@ import { scoreDeal, T } from './score';
 
 import { visibleListing } from './visibility';
 
-/** L-8: ok listings, plus failed ('error') ones while their last point is fresh; `d` is the max-age-days placeholder. Needs aliases `l`, `pp`. */
+/**
+ * L-8: ok listings, plus failed ('error') ones while their last point is fresh; v0.20: plus fresh search-fallback points
+ * (`source = 'search'`) whatever the page status (blocked/unsupported). `d` is the max-age-days placeholder. Needs aliases `l`, `pp`.
+ */
 export const PRICEABLE = (d: string): string =>
-  `(l.status = 'ok' or (l.status = 'error' and pp.observed_at >= now() - make_interval(days => ${d}::int)))`;
+  `(l.status = 'ok' or ((l.status = 'error' or pp.source = 'search') and pp.observed_at >= now() - make_interval(days => ${d}::int)))`;
 
-type Latest = { status: string; age_days: number; product_id: string; listing_id: string; retailer: string; price_cents: number; in_stock: boolean; list_price_cents: number | null };
+type Latest = { status: string; source: string; age_days: number; product_id: string; listing_id: string; retailer: string; price_cents: number; in_stock: boolean; list_price_cents: number | null };
 
 /**
  * Deal stats for many products as seen by `viewerId`, in a constant 4 queries (A7: listings created by others count
@@ -39,7 +42,7 @@ async function statsBatch(productIds: string[], scope: { key: 'l.product_id' | '
   const params = [productIds, ...scope.params];
   const visible = `${scope.key} = any($1::uuid[]) and ${scope.where}`;
   const latest = await query<Latest>(
-    `select distinct on (l.id) l.status, extract(epoch from now() - pp.observed_at) / 86400 as age_days, ${scope.key} as product_id, l.id as listing_id, l.retailer, pp.price_cents, pp.in_stock, pp.list_price_cents
+    `select distinct on (l.id) l.status, pp.source, extract(epoch from now() - pp.observed_at) / 86400 as age_days, ${scope.key} as product_id, l.id as listing_id, l.retailer, pp.price_cents, pp.in_stock, pp.list_price_cents
        from listings l join price_points pp on pp.listing_id = l.id
       where ${visible} and ${PRICEABLE(`$${params.length + 1}`)}
       order by l.id, pp.observed_at desc`,
@@ -61,7 +64,8 @@ async function statsBatch(productIds: string[], scope: { key: 'l.product_id' | '
   for (const productId of productIds) {
     const mine = latest.filter((r) => r.product_id === productId);
     const best = [...mine].sort((a, b) => Number(b.in_stock) - Number(a.in_stock) || a.price_cents - b.price_cents)[0];
-    const current = best ? { cents: best.price_cents, retailer: best.retailer, listingId: best.listing_id, inStock: best.in_stock } : null;
+    const viaSearch = (r: Latest) => (r.source === 'search' ? { viaSearch: true } : {});
+    const current = best ? { cents: best.price_cents, retailer: best.retailer, listingId: best.listing_id, inStock: best.in_stock, ...viaSearch(best) } : null;
     const byRetailer = new Map<string, Latest>();
     for (const r of mine) {
       if (!r.in_stock || !best || r.retailer === best.retailer) continue;
@@ -70,12 +74,14 @@ async function statsBatch(productIds: string[], scope: { key: 'l.product_id' | '
     }
     const others = [...byRetailer.values()]
       .sort((a, b) => a.price_cents - b.price_cents)
-      .map((r) => ({ retailer: r.retailer, cents: r.price_cents, listingId: r.listing_id }));
+      .map((r) => ({ retailer: r.retailer, cents: r.price_cents, listingId: r.listing_id, ...viaSearch(r) }));
     const score = scoreDeal({
-      now: new Date(), currency, current, staleDays: best?.status === 'error' ? Math.floor(best.age_days) : null, listCents: best?.list_price_cents ?? null, others,
+      now: new Date(), currency, current, staleDays: best?.status === 'error' && best.source !== 'search' ? Math.floor(best.age_days) : null, listCents: best?.list_price_cents ?? null, others,
       series: series.filter((r) => r.product_id === productId),
       firstSeen: firsts.find((r) => r.product_id === productId)?.first ?? null,
     });
+    // v0.20: the verdict may use search prices, but always says so
+    if (current?.viaSearch) score.reasons.push(`The ${current.retailer} price comes from search results, not a page check, so it may lag the store.`);
     out.set(productId, { productId, currency, current, listCents: best?.list_price_cents ?? null, otherRetailers: others, ...score });
   }
   return out;

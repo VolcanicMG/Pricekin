@@ -2,7 +2,8 @@ import 'server-only';
 import { query } from '@/lib/db';
 import { HttpError } from '@/lib/http/errors';
 import { AMAZON_RETAILER, amazonAsin, vouchedUrl } from '@/lib/ingest/cleanUrl';
-import type { ListingStatus, PriceHistory, ProductPage } from '@/lib/types';
+import { searchFallbackOn } from '@/lib/ingest/searchPrice';
+import type { FailReason, ListingStatus, PriceHistory, ProductPage } from '@/lib/types';
 import { getDealStats, resolveProductId } from './stats';
 import { visibleListing } from './visibility';
 
@@ -38,10 +39,11 @@ export async function getProductPage(requested: string, viewerId: string): Promi
     [id],
   );
   if (!p) throw new HttpError('not_found');
-  const ls = await query<{ id: string; retailer: string; url: string; external_id: string | null; status: ListingStatus; had_affiliate_tag: boolean; price_cents: number | null; in_stock: boolean | null; last_checked_at: Date | null }>(
-    `select l.id, l.retailer, l.url, l.external_id, l.status, l.had_affiliate_tag, pp.price_cents, pp.in_stock, l.last_checked_at
+  const ls = await query<{ id: string; retailer: string; url: string; external_id: string | null; status: ListingStatus; had_affiliate_tag: boolean; price_cents: number | null; in_stock: boolean | null; last_checked_at: Date | null; source: string | null; fail_reason: FailReason | null; has_page_price: boolean }>(
+    `select l.id, l.retailer, l.url, l.external_id, l.status, l.had_affiliate_tag, pp.price_cents, pp.in_stock, l.last_checked_at, pp.source, l.fail_reason,
+            exists (select 1 from price_points x where x.listing_id = l.id and x.source = 'page') as has_page_price
        from listings l left join lateral (
-         select price_cents, in_stock from price_points where listing_id = l.id order by observed_at desc limit 1) pp on true
+         select price_cents, in_stock, source from price_points where listing_id = l.id order by observed_at desc limit 1) pp on true
       where l.product_id = $1 and ${visibleListing('$2')} order by l.retailer, l.created_at, l.id`,
     [id, viewerId],
   );
@@ -49,9 +51,12 @@ export async function getProductPage(requested: string, viewerId: string): Promi
     id: p.id, title: p.title, brand: p.brand, category: p.category, gtin: p.gtin, model: p.model,
     unitQty: p.unit_qty == null ? null : Number(p.unit_qty), unitKind: p.unit_kind, imageId: p.image_id,
     listings: ls.map((l) => ({
-      id: l.id, retailer: l.retailer, url: vouchedUrl({ url: l.url, status: l.status, hasPrice: l.price_cents !== null }), status: l.status, hadAffiliateTag: l.had_affiliate_tag,
+      // R1: only a successful page check vouches for the URL; a search point never does
+      id: l.id, retailer: l.retailer, url: vouchedUrl({ url: l.url, status: l.status, hasPrice: l.has_page_price }), status: l.status, hadAffiliateTag: l.had_affiliate_tag,
       currentCents: l.price_cents, inStock: l.in_stock, lastCheckedAt: l.last_checked_at?.toISOString() ?? null,
+      viaSearch: l.source === 'search', failReason: l.status === 'ok' ? null : l.fail_reason,
     })),
+    searchFallback: await searchFallbackOn(),
     externalHistory: externalHistoryFor(ls),
     deal: await getDealStats(id, viewerId),
   };

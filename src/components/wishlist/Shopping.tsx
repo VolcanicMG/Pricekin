@@ -1,4 +1,5 @@
 'use client';
+import { ViaSearch } from '../catalog/CheckReason';
 import type { Group, GroupBudget, MyGrab, RevealRequestForGrabber } from '@/lib/types';
 import { api, money, toCents, useApi, when } from '../api';
 import { Field, Note, useAction } from '../forms';
@@ -61,11 +62,12 @@ function CheckRow({ g: { grab, item }, asks, onChange }: { g: MyGrab; asks: Reve
           <ExtLink url={item.url} className="trunc"><Trunc as="strong" text={item.title} /></ExtLink>
           <Trunc className="small dim" text={`For ${item.owner.displayName}`} />
         </span>
-        <span className="row" style={{ gap: 6 }}>
+        <span className="row" style={{ gap: 6, flex: 'none' }}>
           {!active && <span className="badge">{item.status}</span>}
           {item.mode === 'group' ? <span className="mono small">{money(grab.amountCents)}</span> : item.product && <span className="mono small">{money(item.product.cents)}</span>}
         </span>
       </div>
+      {item.mode !== 'group' && item.product?.viaSearch && <span><ViaSearch /></span>}
       <fieldset className="wl-fieldset seg" disabled={busy || item.status === 'removed'}>
         <legend className="sr-only">Checklist for {item.title}</legend>
         {(['reserved', 'bought', 'wrapped'] as const).map((c) => (

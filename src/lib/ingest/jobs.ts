@@ -34,6 +34,11 @@ export function imageJob(fetch: ImageFetch): JobHandler {
 export const jobs: JobHandlers = {
   ...savedSearchJobs,
   'catalog.image_sweep': async (_payload, signal) => void (await sweepOrphanImages({ signal })),
+  // v0.20 Brave Search price fallback (no-op without a key)
+  'catalog.search_prices': async (_payload, signal) => {
+    const { runSearchPrices } = await import('./searchPrice');
+    await runSearchPrices(signal);
+  },
   'catalog.image': async (payload, signal) => {
     const { politeImageFetch } = await import('./deps');
     return imageJob(politeImageFetch)(payload, signal);

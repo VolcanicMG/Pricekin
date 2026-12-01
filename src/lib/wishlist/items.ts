@@ -78,7 +78,7 @@ export async function productsFor(rows: { id: string; product_id: string | null;
   for (const r of rows) {
     if (!r.product_id) continue;
     const d = r.listing_id ? own.get(r.listing_id) : byProduct.get(r.product_id);
-    out.set(r.id, { imageId: r.image_id, cents: d?.current?.cents ?? null, verdict: d?.verdict ?? 'unknown' });
+    out.set(r.id, { imageId: r.image_id, cents: d?.current?.cents ?? null, verdict: d?.verdict ?? 'unknown', viaSearch: d?.current?.viaSearch === true });
   }
   return out;
 }

@@ -23,7 +23,7 @@ const prod = (cents: number, verdict: 'buy' | 'fair' | 'wait' | 'unknown' = 'fai
 // A1: owner items carry item fields only.
 const ownerItems: OwnerItem[] = ([
   { ...base, id: 'i-1', title: LONG.title, url: LONG.url, notes: 'Black, not silver. The over-ear ones, not the earbuds.', priority: 5, productId: 'p-1', occasionId: 'o-xmas', groupIds: ['g-fam', 'g-work'], type: 'headphones', typeSource: 'product', product: prod(27999, 'buy') },
-  { ...base, id: 'i-2', title: 'Stand mixer', url: 'https://www.amazon.com/KitchenAid-Artisan-Tilt-Head-Stand-Mixer/dp/B00005UP2P?th=1', productId: 'p-amz', occasionId: 'o-long', groupIds: ['g-fam'], type: 'kitchen', typeSource: 'rules', product: { imageId: null, cents: null, verdict: 'unknown' as const } },
+  { ...base, id: 'i-2', title: 'Stand mixer', url: 'https://www.amazon.com/KitchenAid-Artisan-Tilt-Head-Stand-Mixer/dp/B00005UP2P?th=1', productId: 'p-amz', occasionId: 'o-long', groupIds: ['g-fam'], type: 'kitchen', typeSource: 'rules', product: { imageId: null, cents: 37_999, verdict: 'fair' as const, viaSearch: true } },
   { ...base, id: 'i-3', title: 'Wool socks', url: null, priority: 1, groupIds: [], type: 'clothing', typeSource: 'owner' },
   { ...base, id: 'i-6', title: LONG.title, url: 'https://www.crutchfield.com/p_158WH1KM6B/Sony-WH-1000XM6-Black.html', priority: 2, groupIds: ['g-fam'], trackNote: 'track_limit' },
   { ...base, id: 'i-7', title: 'Reading lamp', url: 'https://www.target.com/p/brass-reading-lamp/-/A-90210', priority: 2, groupIds: ['g-work'], trackNote: 'untracked' },
@@ -40,7 +40,7 @@ const mbase = {
 // Every view-matrix variant, plus long owner/title strings.
 const memberItems: MemberItem[] = [
   { ...mbase, id: 'm-1', owner: max, title: LONG.title, url: LONG.url, productId: 'p-1', notes: 'Size M please', type: 'headphones', typeSource: 'product', product: prod(27999, 'buy'), occasion: { name: LONG.occasion, onDate: '2027-03-14' }, mode: 'solo', targetCents: null, viewer: 'member', claim: 'none' },
-  { ...mbase, id: 'm-2', owner: max, title: 'Cast iron pan', type: 'kitchen', typeSource: 'rules', product: { imageId: 'img-1', cents: 4499, verdict: 'wait' as const }, priority: 4, mode: 'solo', targetCents: null, viewer: 'member', claim: 'reserved' },
+  { ...mbase, id: 'm-2', owner: max, title: 'Cast iron pan', type: 'kitchen', typeSource: 'rules', product: { imageId: 'img-1', cents: 4499, verdict: 'wait' as const, viaSearch: true }, priority: 4, mode: 'solo', targetCents: null, viewer: 'member', claim: 'reserved' },
   { ...mbase, id: 'm-3', owner: max, title: 'Board game', url: 'https://www.amazon.com/dp/B07YQ2RHRB', type: 'toys', typeSource: 'rules', occasion: null, mode: 'solo', targetCents: null, viewer: 'member', claim: 'bought' },
   { ...mbase, id: 'm-4', owner: ana, title: 'Rain jacket', type: 'clothing', typeSource: 'rules', product: prod(12900), mode: 'solo', targetCents: null, viewer: 'grabber', claim: 'reserved', myGrab: grab({ id: 'gr-4', note: 'Check REI sale first' }) },
   { ...mbase, id: 'm-5', owner: ana, title: 'Espresso machine', type: 'kitchen', typeSource: 'owner', product: prod(59900, 'unknown'), occasion: { name: 'Housewarming', onDate: '2026-12-12' }, mode: 'group', targetCents: 59900, funded: 'open', viewer: 'member', contributors: 2 },

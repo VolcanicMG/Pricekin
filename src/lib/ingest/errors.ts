@@ -1,3 +1,5 @@
+import type { FailReason } from '@/lib/types';
+
 /** 403/429 or robots.txt disallow: never retried around (S-rules: no bot-protection evasion). */
 export class BlockedError extends Error {
   constructor(message = 'blocked') {
@@ -33,4 +35,22 @@ export function safeMessage(err: unknown, max = 500): string {
     .replace(/(^|[^a-z0-9])([a-z_-]*(?:token|secret|key)|password|authorization)=[^\s&"'<>]+/gi, '$1$2=[redacted]')
     .replace(/\bbearer\s+[\w.~+/=^#-]+/gi, 'bearer [redacted]')
     .slice(0, max);
+}
+
+
+/**
+ * Maps a page-check failure to its `fail_reason` by error type (messages only to split robots.txt from 403/429,
+ * and adapter "no product" from other errors).
+ * @param err What `extract` (or the R1 final-URL check) threw.
+ */
+export function failReasonOf(err: unknown): FailReason {
+  const e = err as { name?: unknown; reason?: unknown; message?: unknown } | null;
+  const msg = typeof e?.message === 'string' ? e.message : '';
+  if (err instanceof BlockedError) return /^robots\.txt/.test(msg) ? 'robots' : 'blocked';
+  if (err instanceof PageTooLargeError) return 'too_large';
+  if (err instanceof GoneError) return /redirect/i.test(msg) ? 'redirect' : 'not_found';
+  if (e?.name === 'UnsafeTargetError') return 'redirect';
+  if (e?.name === 'SafeFetchError') return e.reason === 'redirect' ? 'redirect' : e.reason === 'too_large' ? 'too_large' : 'network';
+  if (/^HTTP \d{3}/.test(msg)) return 'http';
+  return /schema\.org Product|no usable|not a Shopify product|missing title\/price|invalid JSON/i.test(msg) ? 'no_product' : 'network';
 }
