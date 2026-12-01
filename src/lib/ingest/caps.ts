@@ -16,7 +16,7 @@ export const ERROR_BACKOFF_BASE_MS = 15 * 60_000;
 export const ERROR_BACKOFF_MAX_MS = 24 * 3600_000;
 /** Consecutive 403/429 before a listing is parked as `blocked`. */
 export const BLOCKED_AFTER = 3;
-/** v0.18: consecutive unreadable checks (page too large, no parseable product) before a listing is `unsupported`. */
+/** v0.18: failed checks (fail_count) ending in a page over MAX_HTML_BYTES before a listing is `unsupported`. A page with no readable product never parks: it backs off as `error`, at most ERROR_BACKOFF_MAX_MS (a day) apart. */
 export const UNSUPPORTED_AFTER = 3;
 
 /** Global in-flight outbound fetch cap and per-host spacing (H12). */

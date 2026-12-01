@@ -19,6 +19,7 @@ import { __resetRateLimitsForTests } from '@/lib/http/rateLimit';
 import { GET as aiModelsGET } from '@/app/api/admin/ai/models/route';
 import { GET as aiGET } from '@/app/api/admin/ai/route';
 import { POST as aiTestPOST } from '@/app/api/admin/ai/test/route';
+import { vapidPublicKey } from '@/lib/notify/push';
 import { listAudit } from './auditLog';
 import { normalizeRetailer } from './settings';
 
@@ -314,9 +315,9 @@ describe('invites, audit, secrets, push', () => {
     expect((await call(secretDELETE, a.cookie, { method: 'DELETE', params: { name: 'ai_key' } })).status).toBe(204);
   });
 
-  it('push: enable is idempotent, rotate makes a new pair, disable removes both halves', async () => {
+  it('push: enable is idempotent, rotate makes a new pair, off keeps the pair and on reuses it (v0.18)', async () => {
     const a = await admin();
-    expect(await json(await call(pushGET, a.cookie))).toEqual({ vapidPublicKey: null });
+    expect(await json(await call(pushGET, a.cookie))).toEqual({ enabled: false, vapidPublicKey: null });
     const k1 = (await json(await call(pushPOST, a.cookie, { method: 'POST' }))).vapidPublicKey as string;
     expect(k1).toMatch(/^[\w-]{80,100}$/);
     expect((await json(await call(pushPOST, a.cookie, { method: 'POST', body: {} }))).vapidPublicKey).toBe(k1);
@@ -326,10 +327,20 @@ describe('invites, audit, secrets, push', () => {
     expect((await call(pushPOST, a.cookie, { method: 'POST', body: { rotate: true } })).status).toBe(400);
     const k2 = (await json(await call(pushRotatePOST, a.cookie, { method: 'POST' }))).vapidPublicKey;
     expect(k2).not.toBe(k1);
-    expect(await json(await call(pushGET, a.cookie))).toEqual({ vapidPublicKey: k2 });
+    expect(await json(await call(pushGET, a.cookie))).toEqual({ enabled: true, vapidPublicKey: k2 });
+
+    // a member's device subscription survives off → on: same keys, no re-subscribe
+    const m = await mkUser();
+    const endpoint = `https://fcm.googleapis.com/fcm/send/${n}-${Date.now()}`;
+    await query("insert into push_subscriptions (user_id, endpoint, keys) values ($1, $2, '{}'::jsonb)", [m, endpoint]);
     expect((await call(pushDELETE, a.cookie, { method: 'DELETE' })).status).toBe(204);
-    expect(await json(await call(pushGET, a.cookie))).toEqual({ vapidPublicKey: null });
-    expect(await query("select 1 from app_secrets where name = 'vapid_private_key'")).toHaveLength(0);
+    expect(await json(await call(pushGET, a.cookie))).toEqual({ enabled: false, vapidPublicKey: k2 });
+    expect(await query("select 1 from app_secrets where name = 'vapid_private_key'")).toHaveLength(1);
+    expect(await vapidPublicKey()).toBeNull(); // nothing sends while off
+    expect((await call(pushDELETE, a.cookie, { method: 'DELETE' })).status).toBe(204); // idempotent
+    expect((await json(await call(pushPOST, a.cookie, { method: 'POST' }))).vapidPublicKey).toBe(k2);
+    expect(await vapidPublicKey()).toBe(k2);
+    expect(await query('select 1 from push_subscriptions where endpoint = $1', [endpoint])).toHaveLength(1);
   });
 
   it('v0.18 push: on/off need no step-up, rotate does; members get 404 everywhere', async () => {

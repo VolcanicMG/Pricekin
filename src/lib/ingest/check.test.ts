@@ -2,11 +2,11 @@ import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { pool, query } from '@/lib/db';
 import type { PriceChange } from '@/lib/types';
 import type { Extracted } from './adapters/types';
-import { checkListing } from './check';
+import { checkListing, recheckListing } from './check';
 import { ingestDeps } from './deps';
 import { SafeFetchError } from '@/lib/net/safeFetch';
 import { UNSUPPORTED_AFTER } from './caps';
-import { BlockedError, GoneError, UnreadableError } from './errors';
+import { BlockedError, GoneError } from './errors';
 
 afterAll(() => pool.end());
 const real = ingestDeps.extract;
@@ -266,20 +266,61 @@ describe('v0.18 unsupported', () => {
     expect([(await row(l!.id)).status, await never(l!.id)]).toEqual(['unsupported', true]);
   });
 
-  it('a page too large or without a readable product goes unsupported after UNSUPPORTED_AFTER checks, not endless retries', async () => {
-    for (const err of [new SafeFetchError('too_large', 'body exceeds 2097152 bytes'), new UnreadableError()]) {
-      const l = await listing();
-      ingestDeps.extract = async () => { throw err; };
-      for (let i = 1; i < UNSUPPORTED_AFTER; i++) {
-        await checkListing(l.id, sig);
-        expect((await row(l.id)).status).toBe('error');
-      }
+  it('a body over MAX_HTML_BYTES goes unsupported after UNSUPPORTED_AFTER checks, not endless retries', async () => {
+    const l = await listing();
+    ingestDeps.extract = async () => { throw new SafeFetchError('too_large', 'body exceeds 2097152 bytes'); };
+    for (let i = 1; i < UNSUPPORTED_AFTER; i++) {
       await checkListing(l.id, sig);
-      const r = await row(l.id);
-      expect([r.status, r.fail_count, await never(l.id)]).toEqual(['unsupported', UNSUPPORTED_AFTER, true]);
-      await checkListing(l.id, sig); // left alone from now on
-      expect((await row(l.id)).fail_count).toBe(UNSUPPORTED_AFTER);
+      expect((await row(l.id)).status).toBe('error');
     }
+    await checkListing(l.id, sig);
+    const r = await row(l.id);
+    expect([r.status, r.fail_count, await never(l.id)]).toEqual(['unsupported', UNSUPPORTED_AFTER, true]);
+    await checkListing(l.id, sig); // left alone from now on
+    expect((await row(l.id)).fail_count).toBe(UNSUPPORTED_AFTER);
+  });
+
+  it('a page with no readable product (maybe a bot wall) never parks: error, backing off to at most a day', async () => {
+    const l = await listing();
+    ingestDeps.extract = async () => { throw new Error('no schema.org Product found'); };
+    for (let i = 0; i < 12; i++) await checkListing(l.id, sig);
+    const r = await row(l.id);
+    expect([r.status, r.fail_count]).toEqual(['error', 12]);
+    const h = (r.next_check_at.getTime() - Date.now()) / 3600_000;
+    expect(h).toBeGreaterThan(18);
+    expect(h).toBeLessThan(29); // 24 h cap ±20 % jitter
+  });
+
+  it('Check again: trackers or admins only (404 otherwise), one shot, never for Amazon', async () => {
+    const mk = async (role: 'admin' | 'member') => (await query<{ id: string }>(
+      "insert into users (email, display_name, password_hash, status, role) values ($1, 'T', 'x', 'active', $2) returning id", [`rc${++n}-${Date.now()}@test`, role],
+    ))[0]!.id;
+    const tracker = await mk('member');
+    const other = await mk('member');
+    const admin = await mk('admin');
+    const l = await listing();
+    await query("update listings set status = 'unsupported', fail_count = $2, next_check_at = 'infinity' where id = $1", [l.id, UNSUPPORTED_AFTER]);
+    await query('insert into listing_trackers (listing_id, user_id) values ($1, $2)', [l.id, tracker]);
+    await expect(recheckListing(l.id, { userId: other, role: 'member' })).rejects.toMatchObject({ code: 'not_found' });
+    await recheckListing(l.id, { userId: tracker, role: 'member' });
+    expect(await row(l.id)).toMatchObject({ status: 'error', fail_count: UNSUPPORTED_AFTER - 1 });
+    expect((await row(l.id)).next_check_at.getTime()).toBeLessThanOrEqual(Date.now() + 1000);
+    await expect(recheckListing(l.id, { userId: tracker, role: 'member' })).rejects.toMatchObject({ code: 'conflict' });
+    // one shot: another too-large page parks it straight away
+    ingestDeps.extract = async () => { throw new SafeFetchError('too_large', 'body exceeds 2097152 bytes'); };
+    await checkListing(l.id, sig);
+    expect((await row(l.id)).status).toBe('unsupported');
+    await recheckListing(l.id, { userId: admin, role: 'admin' }); // admins need no tracker
+    ingestDeps.extract = async () => ex();
+    await checkListing(l.id, sig);
+    expect(await row(l.id)).toMatchObject({ status: 'ok', fail_count: 0 });
+
+    const [p] = await query<{ id: string }>("insert into products (title) values ('amz') returning id");
+    const [a] = await query<{ id: string }>(
+      "insert into listings (product_id, retailer, url, status, next_check_at) values ($1, 'amazon.com', $2, 'unsupported', 'infinity') returning id",
+      [p!.id, `https://www.amazon.com/dp/B0RC${String(n).padStart(6, '0')}`],
+    );
+    await expect(recheckListing(a!.id, { userId: admin, role: 'admin' })).rejects.toMatchObject({ code: 'conflict' });
   });
 
   it('other failures keep backing off as error', async () => {

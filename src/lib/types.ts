@@ -200,7 +200,7 @@ export type PriceChange = {
   observedAt: Date;
 };
 
-/** v0.18 `unsupported`: never fetched (Amazon product pages) or unreadable after repeated checks; never retried. */
+/** v0.18 `unsupported`: never fetched (Amazon product pages) or over MAX_HTML_BYTES after repeated checks; not rechecked unless someone asks (`POST /api/listings/:id/recheck`). */
 export type ListingStatus = 'ok' | 'blocked' | 'gone' | 'error' | 'unsupported';
 
 /** GET /api/products/:id. */

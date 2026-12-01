@@ -1,7 +1,7 @@
 'use client';
 import type { DealStats as Deal, ProductPage, Watch } from '@/lib/types';
-import { ApiFailure, money, useApi, when } from '../api';
-import { Note } from '../forms';
+import { api, ApiFailure, money, useApi, when } from '../api';
+import { Note, useAction } from '../forms';
 import { Empty, ExtLink, Panel, ProductImage, Status, Trunc, VerdictBadge } from '../ui';
 import { safeHref } from '@/lib/http/safeHref';
 import { PriceChart } from './PriceChart';
@@ -118,6 +118,24 @@ export function ListingStatus({ status }: { status: keyof typeof STATUS_BADGE })
   return <span className={`badge ${STATUS_BADGE[status]}`}>{status}</span>;
 }
 
+/**
+ * v0.18 "Check again" for an unsupported (non-Amazon) listing: one more check soon. Its trackers or an admin;
+ * anyone else gets Not found.
+ */
+export function RecheckButton({ listingId, onDone }: { listingId: string; onDone?: () => void }) {
+  const { run, busy, error, ok } = useAction();
+  if (ok) return <span className="small" role="status">{ok}</span>;
+  return (
+    <span className="row" style={{ gap: 6 }}>
+      <button type="button" className="btn btn-sm" disabled={busy} onClick={() => void run(async () => {
+        await api(`/api/listings/${encodeURIComponent(listingId)}/recheck`, { method: 'POST' });
+        onDone?.();
+      }, 'Checking it again soon.')}>Check again</button>
+      <Note error={error} />
+    </span>
+  );
+}
+
 const STORE_NAME: Record<string, string> = { 'amazon.com': 'Amazon', 'walmart.com': 'Walmart' };
 
 function Listings({ product }: { product: ProductPage }) {
@@ -142,9 +160,10 @@ function Listings({ product }: { product: ProductPage }) {
           <p className="small muted" style={{ margin: 0 }}>
             {/^amazon\./.test(l.retailer)
               ? 'Amazon blocks automatic price checks, so Pricekin never fetches this page. Use the price history link below.'
-              : 'Pricekin couldn\u2019t read a price from this page after several tries, so it stopped checking it.'}
+              : 'This page was too large to read several times in a row, so Pricekin stopped checking it.'}
           </p>
         )}
+        {l.status === 'unsupported' && !/^amazon\./.test(l.retailer) && <RecheckButton listingId={l.id} />}
         {l.status === 'blocked' && (
           <p className="small muted" style={{ margin: 0 }}>
             {STORE_NAME[l.retailer] ?? 'This store'} blocks automated price checks, so Pricekin can&apos;t keep this price current. It never tries to get around that.

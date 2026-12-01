@@ -39,6 +39,7 @@ const PRODUCTS: Record<string, ProductPage> = {
       { id: 'l1', retailer: 'crutchfield.com', url: 'https://www.crutchfield.com/p_sony-wh1000xm6.html', status: 'ok', hadAffiliateTag: false, currentCents: last('l1'), inStock: true, lastCheckedAt: iso(40 * 60_000) },
       { id: 'l2', retailer: 'amazon.com', url: null, status: 'unsupported', hadAffiliateTag: true, currentCents: null, inStock: null, lastCheckedAt: null },
       { id: 'l3', retailer: 'refurbished-electronics-outlet-store.example.co.uk', url: 'https://refurbished-electronics-outlet-store.example.co.uk/products/wh1000xm6', status: 'ok', hadAffiliateTag: false, currentCents: last('l3'), inStock: true, lastCheckedAt: iso(3 * 3_600_000) },
+      { id: 'l6', retailer: 'very-large-catalog-pages.audio-specialists-warehouse.example.com', url: null, status: 'unsupported', hadAffiliateTag: false, currentCents: null, inStock: null, lastCheckedAt: iso(5 * DAY) },
     ],
     deal: {
       productId: 'p1', currency: 'USD',
@@ -124,7 +125,7 @@ let watches: Watch[] = [
   { productId: 'p2', title: PRODUCTS.p2!.title, imageId: null, targetPriceCents: null, armed: false, createdAt: iso(10 * DAY), sourceSearchId: 's1' },
 ];
 
-let mine: MyListingRow[] = PRODUCTS.p1!.listings.slice(0, 2).concat(PRODUCTS.p3!.listings).map((l) => {
+let mine: MyListingRow[] = PRODUCTS.p1!.listings.slice(0, 2).concat(PRODUCTS.p1!.listings.slice(3), PRODUCTS.p3!.listings).map((l) => {
   const p = Object.values(PRODUCTS).find((x) => x.listings.some((y) => y.id === l.id))!;
   return { listingId: l.id, productId: p.id, title: p.title, retailer: l.retailer, url: l.url, status: l.status, currentCents: l.currentCents, trackedAt: iso(40 * DAY), lastCheckedAt: l.lastCheckedAt };
 });
@@ -206,6 +207,7 @@ export const routes: FixtureRoute[] = [
     },
   },
   { method: 'GET', path: /^\/api\/listings$/, handle: () => mine },
+  { method: 'POST', path: /^\/api\/listings\/(?<id>[^/]+)\/recheck$/, handle: ({ params }) => void (mine = mine.map((l) => (l.listingId === params.id ? { ...l, status: 'error' as const } : l))) },
   { method: 'DELETE', path: /^\/api\/listings\/(?<id>[^/]+)\/track$/, handle: ({ params }) => void (mine = mine.filter((l) => l.listingId !== params.id)) },
   {
     method: 'POST', path: /^\/api\/track$/,

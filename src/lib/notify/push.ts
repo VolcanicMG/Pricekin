@@ -68,9 +68,11 @@ export async function unsubscribe(userId: string, endpoint: string): Promise<voi
   await query('delete from push_subscriptions where endpoint = $1 and user_id = $2', [endpoint, userId]);
 }
 
-/** VAPID public key (platform writes `app_settings.push.vapidPublicKey`), or null until set up. */
+/** VAPID public key (platform writes `app_settings.push.vapidPublicKey`), or null until set up or while an admin has push off (v0.18). */
 export async function vapidPublicKey(): Promise<string | null> {
-  const [r] = await query<{ k: string | null }>(`select value->>'vapidPublicKey' as k from app_settings where key = 'push'`);
+  const [r] = await query<{ k: string | null }>(
+    `select value->>'vapidPublicKey' as k from app_settings where key = 'push' and coalesce(value->>'disabled', 'false') <> 'true'`,
+  );
   return r?.k ?? null;
 }
 

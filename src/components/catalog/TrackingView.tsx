@@ -5,7 +5,7 @@ import type { MyListingRow, Watch } from '@/lib/types';
 import { api, ApiFailure, errorText, money, useApi, when } from '../api';
 import { ConfirmButton, Note, useAction } from '../forms';
 import { Empty, ExtLink, Panel, Status } from '../ui';
-import { ListingStatus } from './ProductView';
+import { ListingStatus, RecheckButton } from './ProductView';
 import { WatchEditor } from './WatchEditor';
 
 type Tracked = { productId: string; listingId: string; cleanedAffiliateTag?: true };
@@ -94,6 +94,7 @@ export function TrackingView() {
                       <ListingStatus status={l.status} />
                       {l.lastCheckedAt ? <span className="dim mono">checked {when(l.lastCheckedAt, true)}</span> : l.status === 'unsupported' ? <span className="dim">not checked</span> : <Status label="Checking…" tone="accent" live />}
                     </span>
+                    {l.status === 'unsupported' && !/^amazon\./.test(l.retailer) && <RecheckButton listingId={l.listingId} onDone={() => void listings.reload()} />}
                     <ConfirmButton confirm="Untrack" disabled={act.busy} onConfirm={() => void act.run(async () => {
                       await api(`/api/listings/${encodeURIComponent(l.listingId)}/track`, { method: 'DELETE' });
                       listings.setData((d) => d?.filter((x) => x.listingId !== l.listingId));

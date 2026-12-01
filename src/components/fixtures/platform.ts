@@ -57,11 +57,12 @@ const codes = Array.from({ length: 10 }, (_, i) => `${(0x1a2b3 + i * 7919).toStr
 const ok = {};
 
 let vapidPublicKey: string | null = 'BEl62iUYgUivxIkv69yViEuiBIa-Ib9-SkvMeAtA3LFgDzkrxZJjSgSnfckjBJuBkr3qBUYIHBQFLXYp5Nksh8U';
+let pushOn = true;
 export const routes: FixtureRoute[] = [
-  { method: 'GET', path: /^\/api\/admin\/push$/, handle: () => ({ vapidPublicKey }) },
-  { method: 'POST', path: /^\/api\/admin\/push$/, handle: () => ({ vapidPublicKey: (vapidPublicKey = `BK${Date.now()}`) }) },
-  { method: 'POST', path: /^\/api\/admin\/push\/rotate$/, handle: () => ({ vapidPublicKey: (vapidPublicKey = `BK${Date.now()}`) }) },
-  { method: 'DELETE', path: /^\/api\/admin\/push$/, handle: () => void (vapidPublicKey = null) },
+  { method: 'GET', path: /^\/api\/admin\/push$/, handle: () => ({ enabled: pushOn, vapidPublicKey }) },
+  { method: 'POST', path: /^\/api\/admin\/push$/, handle: () => ({ enabled: (pushOn = true), vapidPublicKey: (vapidPublicKey ??= `BK${Date.now()}`) }) },
+  { method: 'POST', path: /^\/api\/admin\/push\/rotate$/, handle: () => ({ enabled: (pushOn = true), vapidPublicKey: (vapidPublicKey = `BK${Date.now()}`) }) },
+  { method: 'DELETE', path: /^\/api\/admin\/push$/, handle: () => void (pushOn = false) },
   { method: 'GET', path: /^\/api\/setup\/status$/, handle: (): SetupStatus => ({ needsSetup: true }) },
   { method: 'POST', path: /^\/api\/setup$/, handle: () => ok },
   { method: 'POST', path: /^\/api\/auth\/login$/, handle: ({ body }) => {
