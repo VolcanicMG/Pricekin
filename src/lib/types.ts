@@ -386,6 +386,8 @@ export type CalendarEntry = {
   priceCents: number | null;
   groupIds: string[];
   note: string | null;
+  /** Someone else's item that is no longer available (reserved, bought, or a funded group gift). Always false for `mine` (A1). */
+  taken: boolean;
 };
 
 /** Payload per notification kind. Owner-bound kinds never carry grab info (A7). */

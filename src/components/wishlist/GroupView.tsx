@@ -7,12 +7,13 @@ import { ConfirmButton, Field, Note, useAction } from '../forms';
 import { AmazonNote, Empty, ExtLink, Panel, ProductImage, Trunc, VerdictBadge } from '../ui';
 import { filterRows, rowStatus, sortRows, SORTS, type GroupRow, type RowStatus, type SortKey, type StatusFilter } from './giftsLogic';
 import { TypeOptions } from './ItemTypeField';
-import { A9_NOTE, day, groupBy, isNotFound } from './util';
+import { A9_NOTE, day, groupBy, isNotFound, itemDomId, today, useJumpToItem } from './util';
+import { camelUrlFor } from '@/lib/ingest/cleanUrl';
 
 type Layout = 'member' | 'all';
 
 /** One group in Gifts → Groups: By member (cards) or All items (sortable, filterable list), members and admin tools. */
-export function GroupView({ id, onLeft }: { id: string; onLeft: () => void }) {
+export function GroupView({ id, jumpTo = null, onLeft }: { id: string; jumpTo?: string | null; onLeft: () => void }) {
   const gid = encodeURIComponent(id);
   const detail = useApi<GroupDetail>(`/api/groups/${gid}`);
   const items = useApi<MemberItem[]>(`/api/items?group=${gid}`);
@@ -25,10 +26,15 @@ export function GroupView({ id, onLeft }: { id: string; onLeft: () => void }) {
     void items.reload();
     void asks.reload();
   };
+  useJumpToItem(jumpTo, !!detail.data && !!items.data);
 
   if (isNotFound(detail.error)) return <Empty>Not found.</Empty>;
   if (!g) return detail.error ? <Note error={detail.error} /> : <p className="dim">Loading…</p>;
   const admin = g.myRole === 'admin';
+  const memberGroups = groupBy(items.data ?? [], (i) => i.owner.id);
+  const firstUpcoming = memberGroups.find(([, rows]) => rows.some((i) => i.occasion && i.occasion.onDate.slice(0, 10) >= today()))?.[0];
+  // Small groups start fully open; bigger ones open only the first member with an upcoming occasion.
+  const defaultOpen = (ownerId: string) => (items.data?.length ?? 0) <= SMALL_GROUP || ownerId === firstUpcoming;
   const askCtx: AskCtx = { asks: asks.data ?? [], reload: () => void asks.reload() };
 
   return (
@@ -54,13 +60,8 @@ export function GroupView({ id, onLeft }: { id: string; onLeft: () => void }) {
           {items.loading && !items.data && <p className="dim">Loading…</p>}
           {items.data?.length === 0 && <Empty>No one has shared anything to this group yet.</Empty>}
           <div className="stack">
-            {groupBy(items.data ?? [], (i) => i.owner.id).map(([ownerId, rows]) => (
-              <section key={ownerId} className="stack-sm" aria-label={`${rows[0]!.owner.displayName}'s list`}>
-                <Trunc as="h3" text={rows[0]!.owner.displayName} className="wl-title" />
-                <ul className="list">
-                  {rows.map((i) => <li key={i.id}><MemberItemCard item={i} askCtx={askCtx} onChange={reload} /></li>)}
-                </ul>
-              </section>
+            {memberGroups.map(([ownerId, rows]) => (
+              <MemberSection key={ownerId} gid={id} ownerId={ownerId} rows={rows} defaultOpen={defaultOpen(ownerId)} jumpTo={jumpTo} askCtx={askCtx} onChange={reload} />
             ))}
           </div>
         </Panel>
@@ -172,6 +173,75 @@ function GoalForm({ p, busy, open, submit, onSubmit, children }: {
       <button className="btn btn-sm" disabled={busy}>{submit}</button>
       <button type="button" className="btn btn-sm" onClick={() => setShown(false)}>Cancel</button>
     </form>
+  );
+}
+
+/** True when someone else's item can't be taken any more (reserved, bought, or a funded/bought group gift). */
+const isTaken = (i: MemberItem) => (i.mode === 'solo' ? i.claim !== 'none' : i.funded !== 'open');
+
+/** The item's price and deal verdict, or a quiet hint for why there isn't one. Amazon links are never price-checked (v0.18). */
+function PriceLine({ item, link = false }: { item: Pick<OwnerItem, 'url' | 'product'>; link?: boolean }) {
+  if (item.product?.cents != null) return <span className="row ai-price"><span className="mono">{money(item.product.cents)}</span>{item.product.verdict !== 'unknown' && <VerdictBadge verdict={item.product.verdict} />}</span>;
+  const camel = item.url ? camelUrlFor(item.url) : null;
+  const hint = !item.url ? 'No store link yet' : camel ? 'Price unavailable' : 'Checking price…';
+  return <span className="small dim ai-hint">{hint}{link && camel && <> <ExtLink url={camel}>History ↗</ExtLink></>}</span>;
+}
+
+const SMALL_GROUP = 6;
+const PAGE = 6;
+const openKey = (gid: string) => `pk-members-open:${gid}`;
+
+/** Per-group open/closed choices from sessionStorage (empty when unavailable). */
+function readOpen(gid: string): Record<string, boolean> {
+  try {
+    return JSON.parse(sessionStorage.getItem(openKey(gid)) ?? '{}') as Record<string, boolean>;
+  } catch {
+    return {};
+  }
+}
+
+/**
+ * One member's items in By member: a native `<details>` (keyboard accessible) whose header shows name, item count and
+ * how many are still available (only other members' items reach here, A1). Shows the first 6, then "Show N more";
+ * a `?item=` deep link opens the section and expands the list when the item is past the first 6.
+ */
+function MemberSection({ gid, ownerId, rows, defaultOpen, jumpTo, askCtx, onChange }: {
+  gid: string; ownerId: string; rows: MemberItem[]; defaultOpen: boolean; jumpTo: string | null; askCtx: AskCtx; onChange: () => void;
+}) {
+  const at = jumpTo ? rows.findIndex((i) => i.id === jumpTo) : -1;
+  const [open, setOpen] = useState(() => at >= 0 || (readOpen(gid)[ownerId] ?? defaultOpen));
+  const [all, setAll] = useState(at >= PAGE);
+  const name = rows[0]!.owner.displayName;
+  const available = rows.filter((i) => !isTaken(i)).length;
+  const shown = all ? rows : rows.slice(0, PAGE);
+  return (
+    <details
+      className="member-sec"
+      open={open}
+      onToggle={(e) => {
+        const now = e.currentTarget.open;
+        if (now === open) return;
+        setOpen(now);
+        try {
+          sessionStorage.setItem(openKey(gid), JSON.stringify({ ...readOpen(gid), [ownerId]: now }));
+        } catch { /* storage blocked: state stays in memory */ }
+      }}
+    >
+      <summary aria-label={`${name}'s list: ${rows.length} ${rows.length === 1 ? 'item' : 'items'}, ${available} available`}>
+        <Trunc as="h3" text={name} className="grow wl-title" />
+        <span className="small dim member-count">{rows.length} {rows.length === 1 ? 'item' : 'items'} · {available} available</span>
+      </summary>
+      <div className="stack-sm">
+        <ul className="list">
+          {shown.map((i) => <li key={i.id}><MemberItemCard item={i} askCtx={askCtx} onChange={onChange} /></li>)}
+        </ul>
+        {rows.length > PAGE && (
+          <button type="button" className="btn btn-sm wl-self-start" onClick={() => setAll(!all)}>
+            {all ? 'Show fewer' : `Show ${rows.length - PAGE} more`}
+          </button>
+        )}
+      </div>
+    </details>
   );
 }
 
@@ -306,17 +376,14 @@ function AllItemsRow({ r, due, askCtx, onChange }: { r: GroupRow; due: string | 
   const s = rowStatus(r);
   const i = r.item;
   return (
-    <tr aria-label={i.title}>
+    <tr id={itemDomId(i.id)} aria-label={i.title} className={!r.mine && isTaken(r.item) ? 'is-taken' : undefined}>
       <td className="ai-img"><ProductImage imageId={i.product?.imageId} size={44} /></td>
       <td data-label="Item" className="ai-title">
         {i.productId ? <Link prefetch={false} href={`/products/${encodeURIComponent(i.productId)}`}><Trunc text={i.title} /></Link> : <Trunc text={i.title} />}
       </td>
       <td data-label="Member"><Trunc text={r.mine ? `${r.ownerName} (you)` : r.item.owner.displayName} /></td>
       <td data-label="Price">
-        <span className="row ai-price">
-          <span className="mono">{money(i.product?.cents ?? null)}</span>
-          {i.product && i.product.verdict !== 'unknown' && <VerdictBadge verdict={i.product.verdict} />}
-        </span>
+        <PriceLine item={i} link />
       </td>
       <td data-label="Due" className="mono">{due ? day(due) : '—'}</td>
       <td data-label="Status">{s === 'mine' ? <span className="badge">Your item</span> : <span className={`badge claim ${STATUS_CLASS[s] ?? ''}`}>{STATUS_LABEL[s]}</span>}</td>
@@ -382,8 +449,9 @@ function MemberItemCard({ item, askCtx, onChange }: { item: MemberItem; askCtx: 
   const p = `g-${item.id}`;
 
   return (
-    <article className="wl-item" aria-label={item.title}>
+    <article id={itemDomId(item.id)} className={`wl-item${isTaken(item) ? ' is-taken' : ''}`} aria-label={item.title}>
       <div className="row-between">
+        <ProductImage imageId={item.product?.imageId} size={44} />
         <Trunc as="strong" text={item.title} className="grow" />
         {item.mode === 'solo'
           ? <span className={`badge claim claim-${item.claim}`}>{CLAIM[item.claim]}</span>
@@ -395,7 +463,7 @@ function MemberItemCard({ item, askCtx, onChange }: { item: MemberItem; askCtx: 
       </p>
       {item.notes && <p className="small muted">{item.notes}</p>}
       <div className="row small">
-        {item.product && <><span className="mono">{money(item.product.cents)}</span><VerdictBadge verdict={item.product.verdict} /></>}
+        <PriceLine item={item} />
         {item.occasion && <Trunc className="dim" text={`For ${item.occasion.name} · ${day(item.occasion.onDate)}`} />}
         {item.url && <ExtLink url={item.url}>Store link ↗</ExtLink>}
         {item.productId && <Link prefetch={false} href={`/products/${encodeURIComponent(item.productId)}`}>Price history</Link>}

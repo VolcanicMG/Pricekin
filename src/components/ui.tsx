@@ -75,7 +75,16 @@ export function AmazonNote({ url }: { url: string | null }) {
 export function ProductImage({ imageId, size = 64 }: { imageId: string | null | undefined; size?: number }) {
   const style = { width: size, height: size, flex: 'none' as const, borderRadius: 8, border: '1px solid var(--line)', background: 'var(--bg)', objectFit: 'contain' as const };
   // eslint-disable-next-line @next/next/no-img-element -- images.unoptimized; served by /api/images (S2)
-  return imageId ? <img src={`/api/images/${encodeURIComponent(imageId)}`} alt="" width={size} height={size} style={style} /> : <div aria-hidden style={style} />;
+  if (imageId) return <img src={`/api/images/${encodeURIComponent(imageId)}`} alt="" width={size} height={size} style={style} />;
+  // Same-size placeholder (a gift glyph) so lists don't jump when an image is missing.
+  return (
+    <div aria-hidden style={{ ...style, display: 'grid', placeItems: 'center', color: 'var(--text-3)', background: 'var(--bg-3)' }}>
+      <svg width={size * 0.5} height={size * 0.5} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+        <rect x="3" y="8" width="18" height="4" rx="1" />
+        <path d="M5 12v8h14v-8M12 8v12M12 8c-1.5-3-5-3.5-5-1.5S10 8 12 8zm0 0c1.5-3 5-3.5 5-1.5S14 8 12 8z" />
+      </svg>
+    </div>
+  );
 }
 
 /** Empty-state block. */

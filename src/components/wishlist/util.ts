@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import { ApiFailure } from '../api';
 
 /** Date-only (`YYYY-MM-DD…`) in the viewer's locale, without the UTC-midnight off-by-one. */
@@ -24,3 +25,18 @@ export function groupBy<T>(rows: T[], key: (r: T) => string): [string, T[]][] {
 export const isNotFound = (e: unknown) => e instanceof ApiFailure && e.status === 404;
 
 export const A9_NOTE = "Grabs are hidden from the owner. They aren't hidden from whoever runs this server.";
+
+/** DOM id of an item's card or row, the target of `?item=` links. */
+export const itemDomId = (id: string) => `item-${id}`;
+
+/** Scrolls to and briefly highlights the `?item=` element once `ready` (its list has rendered). */
+export function useJumpToItem(itemId: string | null, ready: boolean) {
+  useEffect(() => {
+    const el = itemId && ready ? document.getElementById(itemDomId(itemId)) : null;
+    if (!el) return;
+    el.scrollIntoView({ block: 'center' });
+    el.classList.add('wl-flash');
+    const t = setTimeout(() => el.classList.remove('wl-flash'), 2500);
+    return () => clearTimeout(t);
+  }, [itemId, ready]);
+}

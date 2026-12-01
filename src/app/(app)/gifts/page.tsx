@@ -10,5 +10,6 @@ export default async function Page({ searchParams }: { searchParams: Promise<Rec
   const q = await searchParams;
   const view = VIEWS.find((v) => v === q.view) ?? 'calendar';
   const group = typeof q.group === 'string' ? q.group : null;
-  return <Gifts view={view} group={group} />;
+  const item = typeof q.item === 'string' ? q.item : null;
+  return <Gifts view={view} group={group} item={item} />;
 }

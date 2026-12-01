@@ -340,6 +340,22 @@ details.panel[open] > summary { margin-bottom: 8px; }
 .cal-k-buy_by { color: var(--fair-text); background: var(--fair-soft); }
 .cal-k-archive { color: var(--text-2); background: var(--bg-3); }
 .cal-k-sale_season { color: var(--text); background: var(--tag); box-shadow: inset 2px 0 0 var(--gold); }
+.cal-link { text-decoration: none; }
+a.cal-chip { display: block; }
+a.cal-chip:hover, .cal-entry a.cal-open:hover { text-decoration: underline; }
+.cal-taken { color: var(--text-3); background: var(--bg-3); }
+.cal-taken .cal-text, .cal-taken .cal-chip-text { text-decoration: line-through; color: var(--text-3); }
+.cal-state { font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; color: var(--text-2); }
+.wl-flash { outline: 2px solid var(--accent-text); outline-offset: 2px; background: var(--accent-soft); border-radius: var(--r-sm); }
+.is-taken > .row-between > :is(strong, .trunc), .all-items tr.is-taken .ai-title { text-decoration: line-through; color: var(--text-3); }
+.member-sec { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.member-sec > summary { display: flex; align-items: center; gap: 8px; min-width: 0; cursor: pointer; list-style: none; padding: 6px 0; }
+.member-sec > summary::-webkit-details-marker { display: none; }
+.member-sec > summary::before { content: '▸'; flex: none; width: 1em; color: var(--text-2); }
+.member-sec[open] > summary::before { content: '▾'; }
+.member-count { flex: none; white-space: nowrap; }
+@media (max-width: 420px) { .member-sec > summary { flex-wrap: wrap; } .member-count { white-space: normal; } }
+.ai-hint { min-width: 0; overflow-wrap: anywhere; }
 .cal-k-price_hit { color: var(--accent-text); background: var(--accent-soft); }
 .cal-agenda { display: none; }
 .cal-agenda-day { font: 400 1.05rem/1.3 var(--font-display); color: var(--pine-text); }
@@ -466,7 +482,7 @@ h1, h2, h3, .brand { line-height: var(--lh-display); }
 
 /* wishlist: grab badges as gift tags with a punched hole */
 .wl-title { font-family: var(--font-display); font-weight: 400; }
-section > h3.wl-title { color: var(--pine-text); font-size: 1.15rem; }
+section > h3.wl-title, .member-sec > summary > h3.wl-title { color: var(--pine-text); font-size: 1.15rem; }
 .claim { font: 600 12.5px/1.6 var(--font-body); border-radius: 3px 999px 999px 3px; padding: 2px 12px 2px 18px; position: relative; }
 .claim::before { content: ''; position: absolute; left: 6px; top: 50%; width: 5px; height: 5px; margin-top: -2.5px; border-radius: 50%; background: var(--bg-1); box-shadow: 0 0 0 1px currentColor; }
 :is(.claim-none, .claim-open) { color: var(--pine-text); background: var(--buy-soft); }
@@ -494,3 +510,5 @@ section > h3.wl-title { color: var(--pine-text); font-size: 1.15rem; }
 .btn-link { background: none; border: 0; padding: 0; font: inherit; color: var(--accent-text); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
 .btn-link:disabled { opacity: 0.55; cursor: not-allowed; }
 .store-finder { padding: 8px 0 0; border-top: 1px dashed var(--line); }
+.wl-item > .row-between { flex-wrap: nowrap; }
+.wl-item > .row-between > .badge { flex: none; }

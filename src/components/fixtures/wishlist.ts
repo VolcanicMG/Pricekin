@@ -40,7 +40,7 @@ const mbase = {
 // Every view-matrix variant, plus long owner/title strings.
 const memberItems: MemberItem[] = [
   { ...mbase, id: 'm-1', owner: max, title: LONG.title, url: LONG.url, productId: 'p-1', notes: 'Size M please', type: 'headphones', typeSource: 'product', product: prod(27999, 'buy'), occasion: { name: LONG.occasion, onDate: '2027-03-14' }, mode: 'solo', targetCents: null, viewer: 'member', claim: 'none' },
-  { ...mbase, id: 'm-2', owner: max, title: 'Cast iron pan', type: 'kitchen', typeSource: 'rules', product: prod(4499, 'wait'), priority: 4, mode: 'solo', targetCents: null, viewer: 'member', claim: 'reserved' },
+  { ...mbase, id: 'm-2', owner: max, title: 'Cast iron pan', type: 'kitchen', typeSource: 'rules', product: { imageId: 'img-1', cents: 4499, verdict: 'wait' as const }, priority: 4, mode: 'solo', targetCents: null, viewer: 'member', claim: 'reserved' },
   { ...mbase, id: 'm-3', owner: max, title: 'Board game', url: 'https://www.amazon.com/dp/B07YQ2RHRB', type: 'toys', typeSource: 'rules', occasion: null, mode: 'solo', targetCents: null, viewer: 'member', claim: 'bought' },
   { ...mbase, id: 'm-4', owner: ana, title: 'Rain jacket', type: 'clothing', typeSource: 'rules', product: prod(12900), mode: 'solo', targetCents: null, viewer: 'grabber', claim: 'reserved', myGrab: grab({ id: 'gr-4', note: 'Check REI sale first' }) },
   { ...mbase, id: 'm-5', owner: ana, title: 'Espresso machine', type: 'kitchen', typeSource: 'owner', product: prod(59900, 'unknown'), occasion: { name: 'Housewarming', onDate: '2026-12-12' }, mode: 'group', targetCents: 59900, funded: 'open', viewer: 'member', contributors: 2 },
@@ -53,6 +53,12 @@ const memberItems: MemberItem[] = [
       { displayName: null, state: 'reserved', amountCents: 4900, note: 'Happy to wrap it', isMe: false },
     ],
   },
+  // Long list for one member (collapsed sections, "Show more") and the price-hint states: no link, Amazon, other store.
+  { ...mbase, id: 'm-10', owner: ana, title: 'Linen apron', mode: 'solo', targetCents: null, viewer: 'member', claim: 'none' },
+  { ...mbase, id: 'm-11', owner: ana, title: 'Brass reading lamp', url: 'https://www.target.com/p/brass-reading-lamp/-/A-90210', mode: 'solo', targetCents: null, viewer: 'member', claim: 'none' },
+  { ...mbase, id: 'm-12', owner: ana, title: 'Kettle', url: 'https://www.amazon.com/dp/B07YQ2RHRB', mode: 'solo', targetCents: null, viewer: 'member', claim: 'bought' },
+  { ...mbase, id: 'm-13', owner: ana, title: 'Candle set', mode: 'solo', targetCents: null, viewer: 'member', claim: 'none' },
+  { ...mbase, id: 'm-14', owner: ana, title: 'Tea sampler', mode: 'solo', targetCents: null, viewer: 'member', claim: 'none' },
 ];
 
 const myGrabs: MyGrab[] = [
@@ -76,7 +82,7 @@ function calendar(from: string): CalendarEntry[] {
   const mid = new Date(`${from}T00:00:00Z`);
   mid.setUTCDate(mid.getUTCDate() + 14);
   const d = (n: number) => `${mid.toISOString().slice(0, 7)}-${String(n).padStart(2, '0')}`;
-  const e = (o: Partial<CalendarEntry>): CalendarEntry => ({ date: d(1), kind: 'for_date', title: '', itemId: null, productId: null, mine: false, owner: null, occasion: null, type: null, priceCents: null, groupIds: [], note: null, ...o });
+  const e = (o: Partial<CalendarEntry>): CalendarEntry => ({ date: d(1), kind: 'for_date', title: '', itemId: null, productId: null, mine: false, owner: null, occasion: null, type: null, priceCents: null, groupIds: [], note: null, taken: false, ...o });
   return [
     e({ date: d(1), kind: 'sale_season', title: LONG.title, productId: 'p-1', mine: true, type: 'headphones', priceCents: 27999, note: 'Headphones usually dip around Black Friday; this price is already near that low.' }),
     e({ date: d(3), kind: 'price_hit', title: 'LG 65" C5 OLED evo 4K Smart TV', productId: 'p2', priceCents: 99900, note: 'Hit your target price.' }),
@@ -84,7 +90,9 @@ function calendar(from: string): CalendarEntry[] {
     e({ date: d(13), kind: 'archive', title: 'Housewarming', owner: ana, occasion: 'Housewarming', groupIds: ['g-fam'], note: 'Items on this occasion move to Past.' }),
     e({ date: d(18), kind: 'buy_by', title: 'Rain jacket', itemId: 'm-4', owner: ana, occasion: 'Christmas', type: 'clothing', priceCents: 12900, groupIds: ['g-fam'], note: 'Buy by 7 days before Christmas.' }),
     e({ date: d(25), kind: 'for_date', title: LONG.title, itemId: 'i-1', productId: 'p-1', mine: true, occasion: 'Christmas', type: 'headphones', priceCents: 27999 }),
-    e({ date: d(25), kind: 'for_date', title: 'Cast iron pan', itemId: 'm-2', owner: max, occasion: 'Christmas', type: 'kitchen', priceCents: 4499, groupIds: ['g-fam'] }),
+    e({ date: d(25), kind: 'for_date', title: 'Cast iron pan', itemId: 'm-2', owner: max, occasion: 'Christmas', type: 'kitchen', priceCents: 4499, groupIds: ['g-fam'], taken: true }),
+    e({ date: d(25), kind: 'for_date', title: LONG.title, itemId: 'm-6', owner: ana, occasion: 'Christmas', type: 'headphones', groupIds: ['g-fam'], taken: true }),
+    e({ date: d(25), kind: 'for_date', title: 'Board game', itemId: 'm-3', owner: max, occasion: 'Christmas', type: 'toys', groupIds: ['g-fam'], taken: true }),
     e({ date: d(25), kind: 'for_date', title: 'Rain jacket', itemId: 'm-4', owner: ana, occasion: 'Christmas', type: 'clothing', priceCents: 12900, groupIds: ['g-fam'] }),
     e({ date: d(26), kind: 'archive', title: LONG.occasion, mine: true, occasion: LONG.occasion, note: 'Items on this occasion move to Past.' }),
   ];

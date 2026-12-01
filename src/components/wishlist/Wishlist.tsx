@@ -4,10 +4,10 @@ import { useState } from 'react';
 import type { Group, ItemType, Notification as Notif, Occasion, OwnerItem } from '@/lib/types';
 import { api, money, useApi } from '../api';
 import { ConfirmButton, Field, Note, useAction } from '../forms';
-import { AmazonNote, Empty, ExtLink, Panel, Trunc, VerdictBadge } from '../ui';
+import { AmazonNote, Empty, ExtLink, Panel, ProductImage, Trunc, VerdictBadge } from '../ui';
 import { TypeOptions, typeLabel } from './ItemTypeField';
 import { StoreLinkFinder } from './StoreLinkFinder';
-import { day, groupBy, today } from './util';
+import { day, groupBy, itemDomId, today, useJumpToItem } from './util';
 
 type Ctx = { occ: Occasion[]; grp: Group[]; reloadOcc: () => void };
 type PastNotif = Extract<Notif, { kind: 'occasion_past' }>;
@@ -17,7 +17,7 @@ const NEW_OCC = '__new';
  * Owner's wishlist (Gifts → My wishlist). A1: renders item fields only. Nothing here may hint at grab state,
  * so every item looks and behaves the same whether 0, 1 or N people grabbed it. Occasions are set inline on items.
  */
-export function Wishlist() {
+export function Wishlist({ jumpTo = null }: { jumpTo?: string | null }) {
   const items = useApi<OwnerItem[]>('/api/items?owner=me');
   const occasions = useApi<Occasion[]>('/api/occasions');
   const groups = useApi<Group[]>('/api/groups');
@@ -32,6 +32,7 @@ export function Wishlist() {
     void items.reload();
     void occasions.reload();
   };
+  useJumpToItem(jumpTo, !!items.data && !!occasions.data);
 
   return (
     <div className="stack">
@@ -94,8 +95,9 @@ function OwnerItemRow({ item, ctx, onChange }: { item: OwnerItem; ctx: Ctx; onCh
     );
   }
   return (
-    <article className="wl-item" aria-label={item.title}>
+    <article id={itemDomId(item.id)} className="wl-item" aria-label={item.title}>
       <div className="row-between">
+        <ProductImage imageId={item.product?.imageId} size={44} />
         <Trunc as="h3" text={item.title} className="grow wl-title" />
         {item.groupIds.length === 0 && <span className="badge">Private draft</span>}
       </div>

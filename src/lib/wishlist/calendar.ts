@@ -40,6 +40,11 @@ export type CalendarInput = {
   priceHits: { date: string; productId: string; title: string; cents: number }[];
 };
 
+/** True when a member's item can no longer be taken: solo reserved/bought, or a group gift funded/bought. */
+export function isTaken(i: MemberItem): boolean {
+  return i.mode === 'solo' ? i.claim === 'reserved' || i.claim === 'bought' : i.funded !== 'open';
+}
+
 /**
  * Builds the gifts calendar for `[from, to]` (inclusive `YYYY-MM-DD`). Pure: the loader gathers the inputs.
  * Own items carry nothing about grabs or groups (A1): `mine: true`, `groupIds: []`, no owner.
@@ -47,9 +52,9 @@ export type CalendarInput = {
  */
 export function buildCalendar(input: CalendarInput, from: string, to: string): CalendarEntry[] {
   const out: CalendarEntry[] = [];
-  const add = (e: Omit<CalendarEntry, 'note' | 'occasion' | 'type' | 'priceCents' | 'groupIds' | 'owner' | 'itemId' | 'productId' | 'mine'> & Partial<CalendarEntry>) => {
+  const add = (e: Omit<CalendarEntry, 'note' | 'occasion' | 'type' | 'priceCents' | 'groupIds' | 'owner' | 'itemId' | 'productId' | 'mine' | 'taken'> & Partial<CalendarEntry>) => {
     if (e.date < from || e.date > to) return;
-    out.push({ itemId: null, productId: null, mine: false, owner: null, occasion: null, type: null, priceCents: null, groupIds: [], note: null, ...e });
+    out.push({ itemId: null, productId: null, mine: false, owner: null, occasion: null, type: null, priceCents: null, groupIds: [], note: null, taken: false, ...e });
   };
   const occ = new Map(input.occasions.map((o) => [o.id, o]));
   const archived = new Map<string, CalendarEntry>();
@@ -75,7 +80,7 @@ export function buildCalendar(input: CalendarInput, from: string, to: string): C
     if (i.status !== 'active' || !i.occasion) continue;
     const date = i.occasion.onDate.slice(0, 10);
     const base = { owner: i.owner, occasion: i.occasion.name, groupIds: i.groupIds };
-    add({ ...base, date, kind: 'for_date', title: i.title, itemId: i.id, productId: i.productId, type: i.type, priceCents: i.product?.cents ?? null });
+    add({ ...base, date, kind: 'for_date', title: i.title, itemId: i.id, productId: i.productId, type: i.type, priceCents: i.product?.cents ?? null, taken: isTaken(i) });
     archive(`m:${i.owner.id}:${i.occasion.name}:${date}`, { ...base, date: addDays(date, 1), kind: 'archive', title: i.occasion.name, note: 'Items on this occasion move to Past.' });
   }
   for (const { grab, item } of input.grabs) {
@@ -115,6 +120,7 @@ export function buildCalendar(input: CalendarInput, from: string, to: string): C
         type: i.x.type,
         priceCents: i.x.product?.cents ?? null,
         groupIds: i.mine ? [] : m.groupIds,
+        taken: !i.mine && isTaken(m),
         note: note!,
       });
     }

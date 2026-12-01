@@ -49,7 +49,7 @@ describe('All items', () => {
 });
 
 describe('calendar helpers', () => {
-  const e = (o: Partial<CalendarEntry>): CalendarEntry => ({ date: '2026-12-01', kind: 'for_date', title: 't', itemId: 'i', productId: null, mine: false, owner: null, occasion: null, type: null, priceCents: null, groupIds: [], note: null, ...o });
+  const e = (o: Partial<CalendarEntry>): CalendarEntry => ({ date: '2026-12-01', kind: 'for_date', title: 't', itemId: 'i', productId: null, mine: false, owner: null, occasion: null, type: null, priceCents: null, groupIds: [], note: null, taken: false, ...o });
   it('filters entries; own entries only under all groups', () => {
     const list = [e({ title: 'own', mine: true, priceCents: 100 }), e({ title: 'g1', groupIds: ['g1'], priceCents: 5000, type: 'toys' }), e({ title: 'arch', kind: 'archive', groupIds: ['g1'] })];
     const titles = (x: CalendarEntry[]) => x.map((y) => y.title);

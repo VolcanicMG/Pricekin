@@ -6,7 +6,7 @@ import * as grabRoute from '@/app/api/items/[id]/grab/route';
 import * as occasionsRoute from '@/app/api/occasions/route';
 import { pool } from '@/lib/db';
 import type { MemberItem, MyGrab, OwnerItem } from '@/lib/types';
-import { addDays, buildCalendar, seasonalMonth, type CalendarInput } from './calendar';
+import { addDays, buildCalendar, isTaken, seasonalMonth, type CalendarInput } from './calendar';
 import { joinGroup } from './groups';
 import { call, user } from './testkit';
 
@@ -73,6 +73,30 @@ describe('buildCalendar', () => {
     expect(buildCalendar(input(), '2027-01-01', '2027-01-31')).toEqual([]);
   });
 
+  it('taken: other members’ unavailable items only; own entries never, even with grabs on the same item', () => {
+    const fund = (funded: 'open' | 'funded' | 'bought') => member({ id: `f-${funded}`, title: `Gift ${funded}`, mode: 'group', targetCents: 5000, funded, viewer: 'member', contributors: 1 } as Partial<MemberItem>);
+    const out = buildCalendar(
+      input({
+        own: [own({ id: 'same', title: 'Mine' })],
+        // A member row for the viewer's own item id can't happen (A1); this proves the flag is still false for `mine`.
+        member: [member({ id: 'same', title: 'Mine' }), member({ id: 'a', title: 'Avail', claim: 'none' }), member({ id: 'r', title: 'Res', claim: 'reserved' }), member({ id: 'b', title: 'Bought', claim: 'bought' }), fund('open'), fund('funded'), fund('bought')],
+        seasonal: new Map([['p1', 'Usually cheapest in December.']]),
+      }),
+      '2026-12-01',
+      '2026-12-31',
+    );
+    const taken = (title: string, mine?: boolean) => out.filter((e) => e.title === title && e.kind !== 'archive' && (mine === undefined || e.mine === mine)).map((e) => e.taken);
+    expect(taken('Avail')).toEqual([false]);
+    expect(taken('Res')).toEqual([true]);
+    expect(taken('Bought')).toEqual([true]);
+    expect(taken('Gift open')).toEqual([false]);
+    expect(taken('Gift funded')).toEqual([true]);
+    expect(taken('Gift bought')).toEqual([true]);
+    expect(taken('Mine', true).length).toBeGreaterThan(0);
+    for (const e of out.filter((x) => x.mine)) expect(e.taken).toBe(false);
+    expect(isTaken(member({ viewer: 'grabber', claim: 'reserved' } as Partial<MemberItem>))).toBe(true);
+  });
+
   it('helpers', () => {
     expect(addDays('2026-12-31', 1)).toBe('2027-01-01');
     expect(addDays('2026-03-01', -1)).toBe('2026-02-28');
@@ -96,7 +120,7 @@ describe('GET /api/gifts/calendar', () => {
 
     const before = await get(owner);
     expect(before.json.map((e: { kind: string }) => e.kind)).toEqual(['for_date', 'archive']);
-    expect(before.json[0]).toMatchObject({ mine: true, type: 'headphones', groupIds: [] });
+    expect(before.json[0]).toMatchObject({ mine: true, type: 'headphones', groupIds: [], taken: false });
 
     await call(grabRoute.POST, fan, { params: { id: it.id }, body: { intent: 'solo' } });
     expect((await get(owner)).text).toBe(before.text);

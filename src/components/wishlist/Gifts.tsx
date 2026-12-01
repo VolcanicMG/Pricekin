@@ -14,8 +14,8 @@ const TABS: { view: GiftsView; label: string }[] = [
   { view: 'shopping', label: 'Shopping' },
 ];
 
-/** The Gifts hub (v0.16): one page, four views picked by `?view=`. `group` preselects a group in Groups. */
-export function Gifts({ view, group }: { view: GiftsView; group: string | null }) {
+/** The Gifts hub (v0.16): one page, four views picked by `?view=`. `group` preselects a group in Groups; `item` is scrolled to and highlighted in My wishlist / Groups. */
+export function Gifts({ view, group, item }: { view: GiftsView; group: string | null; item: string | null }) {
   return (
     <div className="stack">
       <h1 className="wl-title">Gifts</h1>
@@ -27,8 +27,8 @@ export function Gifts({ view, group }: { view: GiftsView; group: string | null }
         ))}
       </nav>
       {view === 'calendar' && <Calendar />}
-      {view === 'mine' && <Wishlist />}
-      {view === 'groups' && <GroupsHub initial={group} />}
+      {view === 'mine' && <Wishlist jumpTo={item} />}
+      {view === 'groups' && <GroupsHub initial={group} jumpTo={item} />}
       {view === 'shopping' && <Shopping />}
     </div>
   );

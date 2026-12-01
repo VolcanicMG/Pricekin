@@ -7,7 +7,7 @@ import { Empty, Panel } from '../ui';
 import { GroupView } from './GroupView';
 
 /** Gifts → Groups: pick a group (remembered in `?group=`), then its By member / All items layouts. */
-export function GroupsHub({ initial }: { initial: string | null }) {
+export function GroupsHub({ initial, jumpTo }: { initial: string | null; jumpTo: string | null }) {
   const groups = useApi<Group[]>('/api/groups');
   const router = useRouter();
   const list = groups.data ?? [];
@@ -37,7 +37,7 @@ export function GroupsHub({ initial }: { initial: string | null }) {
           <Empty>Create one with New group, or open an invite link someone sent you.</Empty>
         </Panel>
       )}
-      {selected && <GroupView key={selected} id={selected} onLeft={() => { void groups.reload(); router.replace('/gifts?view=groups'); }} />}
+      {selected && <GroupView key={selected} id={selected} jumpTo={jumpTo} onLeft={() => { void groups.reload(); router.replace('/gifts?view=groups'); }} />}
     </div>
   );
 }

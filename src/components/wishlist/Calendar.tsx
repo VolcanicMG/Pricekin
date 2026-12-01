@@ -23,6 +23,15 @@ function describe(e: CalendarEntry): string {
   }
 }
 
+/** Where an item entry opens: your own list, or the group it's shared in (the filtered group when it applies). Null for entries with no item. */
+function entryHref(e: CalendarEntry, groupId: string | null): string | null {
+  if (!e.itemId) return null;
+  const item = encodeURIComponent(e.itemId);
+  if (e.mine) return `/gifts?view=mine&item=${item}`;
+  const g = groupId && e.groupIds.includes(groupId) ? groupId : e.groupIds[0];
+  return `/gifts?view=groups${g ? `&group=${encodeURIComponent(g)}` : ''}&item=${item}`;
+}
+
 /** Gifts calendar: a month grid on wide screens, an agenda list on phones; a day opens its entries in a dialog. */
 export function Calendar() {
   const now = new Date();
@@ -105,7 +114,17 @@ export function Calendar() {
                     <button type="button" className="cal-day" onClick={() => setOpen(d)} aria-label={`${day(d)}: ${list.length ? `${list.length} ${list.length === 1 ? 'entry' : 'entries'}` : 'nothing'}`}>
                       <span className="mono">{Number(d.slice(8))}</span>
                     </button>
-                    {list.slice(0, 2).map((e, i) => <Trunc key={i} text={describe(e)} className={`cal-chip cal-k-${e.kind}`} />)}
+                    {list.slice(0, 2).map((e, i) => {
+                      const href = entryHref(e, groupId);
+                      const cls = `cal-chip cal-k-${e.kind}${e.taken ? ' cal-taken' : ''}`;
+                      return href
+                        ? (
+                          <Link key={i} prefetch={false} href={href} className={`trunc ${cls}`} title={`${describe(e)}${e.taken ? ' (taken)' : ''}`}>
+                            <span className="cal-chip-text">{describe(e)}</span>{e.taken && <span className="sr-only"> (taken)</span>}
+                          </Link>
+                        )
+                        : <Trunc key={i} text={describe(e)} className={cls} />;
+                    })}
                     {list.length > 2 && <span className="cal-more small dim">+{list.length - 2} more</span>}
                   </div>
                 );
@@ -119,35 +138,39 @@ export function Calendar() {
             {agenda.map(([d, list]) => (
               <li key={d} className="stack-sm">
                 <button type="button" className="pk-linkbtn cal-agenda-day" onClick={() => setOpen(d)}>{day(d)}</button>
-                <EntryList entries={list} />
+                <EntryList entries={list} groupId={groupId} />
               </li>
             ))}
           </ul>
         </div>
       </Panel>
-      {open && <DayDialog date={open} entries={byDay.get(open) ?? []} onClose={() => setOpen(null)} />}
+      {open && <DayDialog date={open} entries={byDay.get(open) ?? []} groupId={groupId} onClose={() => setOpen(null)} />}
     </div>
   );
 }
 
-function EntryList({ entries }: { entries: CalendarEntry[] }) {
+function EntryList({ entries, groupId }: { entries: CalendarEntry[]; groupId: string | null }) {
   return (
     <ul className="cal-entries">
-      {entries.map((e, i) => (
-        <li key={i} className={`cal-entry cal-k-${e.kind}`}>
+      {entries.map((e, i) => {
+        const href = entryHref(e, groupId);
+        return (
+        <li key={i} className={`cal-entry cal-k-${e.kind}${e.taken ? ' cal-taken' : ''}`}>
           <span className="cal-kind">{KIND[e.kind]}</span>
-          <span className="grow cal-text">{describe(e)}</span>
+          {href ? <Link prefetch={false} href={href} className="grow cal-text cal-open">{describe(e)}</Link> : <span className="grow cal-text">{describe(e)}</span>}
+          {e.taken && <span className="cal-state">Taken</span>}
           {e.priceCents !== null && e.kind !== 'price_hit' && <span className="mono small">{money(e.priceCents)}</span>}
           {e.kind === 'buy_by' && <Link prefetch={false} href="/gifts?view=shopping" className="small">Shopping</Link>}
           {e.productId && e.kind !== 'buy_by' && <Link prefetch={false} href={`/products/${encodeURIComponent(e.productId)}`} className="small">Price history</Link>}
         </li>
-      ))}
+        );
+      })}
     </ul>
   );
 }
 
 /** One day's entries in a modal dialog (Esc or Close returns focus to the day button). */
-function DayDialog({ date, entries, onClose }: { date: string; entries: CalendarEntry[]; onClose: () => void }) {
+function DayDialog({ date, entries, groupId, onClose }: { date: string; entries: CalendarEntry[]; groupId: string | null; onClose: () => void }) {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     if (ref.current && !ref.current.open) ref.current.showModal();
@@ -156,7 +179,7 @@ function DayDialog({ date, entries, onClose }: { date: string; entries: Calendar
     <dialog ref={ref} className="cal-dialog" aria-labelledby="cal-day-title" onClose={onClose}>
       <div className="stack-sm">
         <h2 id="cal-day-title" className="wl-title">{day(date)}</h2>
-        {entries.length ? <EntryList entries={entries} /> : <p className="muted">Nothing on this day.</p>}
+        {entries.length ? <EntryList entries={entries} groupId={groupId} /> : <p className="muted">Nothing on this day.</p>}
         <button type="button" className="btn btn-sm wl-self-start" onClick={() => ref.current?.close()}>Close</button>
       </div>
     </dialog>
