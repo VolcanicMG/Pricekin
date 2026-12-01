@@ -231,7 +231,7 @@ const until = <T>(p: Promise<T>, signal: AbortSignal): Promise<T> =>
 
 /**
  * v0.17 AI search agent: a tool-using loop over read-only tools (catalog search, price history, page check) plus the
- * provider's web search. Budgets: ≤6 rounds (each counted against the daily AI caps), ≤8 page checks, ≤20 catalog/history
+ * provider's web search. Budgets: ≤6 rounds (each recorded in ai_usage; refused only at an admin-set limit), ≤8 page checks, ≤20 catalog/history
  * calls, 45 s wall clock, 1024 output tokens per call. The answer must match the strict schema, and every candidate must
  * be a product or URL our tools returned in this run; the rest are dropped.
  * @throws AgentFailed (any error or budget breach); the caller falls back to the rule parser.

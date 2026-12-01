@@ -1,13 +1,14 @@
+import { readFile } from 'node:fs/promises';
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { GET as modelsGET } from '@/app/api/admin/ai/models/route';
 import { GET as aiGET, PUT as aiPUT } from '@/app/api/admin/ai/route';
 import { POST as testPOST } from '@/app/api/admin/ai/test/route';
 import { createSession } from '@/lib/auth/session';
 import { getSecret, secretStatus, setSecret } from '@/lib/crypto/secrets';
-import { pool, query } from '@/lib/db';
+import { pool, query, tx } from '@/lib/db';
 import { __resetRateLimitsForTests } from '@/lib/http/rateLimit';
 import { safeFetch, SafeFetchError } from '@/lib/net/safeFetch';
-import { putAiConfig } from './config';
+import { getAiConfig, putAiConfig } from './config';
 import { discoverProducts, extractUrls } from './discover';
 import { classifyItemTypes, ITEM_TYPES_SYSTEM, setAiItemTypes } from './itemTypes';
 
@@ -107,7 +108,30 @@ describe('provider plumbing, caps and key handling', () => {
     warn.mockRestore();
   });
 
-  it('per-user cap: counted before the call, rejections count, row stops at cap+1', async () => {
+  it('v0.17: no limits by default (0 = unlimited); usage is still recorded', async () => {
+    await query("delete from app_settings where key = 'ai'");
+    expect(await getAiConfig()).toMatchObject({ dailyPerUser: 0, dailyGlobal: 0 });
+    await configure({ perUser: 0, global: 0 });
+    const user = await mkUser();
+    fetchMock.mockImplementation(async () => anthropicText(URL_REPLY));
+    for (let i = 0; i < 40; i++) expect(await discoverProducts('tv', user)).not.toBeNull();
+    expect(fetchMock).toHaveBeenCalledTimes(40);
+    const [u] = await query<{ calls: number }>('select calls from ai_usage where user_id = $1', [user]);
+    expect(u!.calls).toBe(40);
+  });
+
+  it('migration 011: the old 30/500 defaults become unlimited, other admin-set limits stay', async () => {
+    const sql = await readFile(new URL('../../../db/migrations/011_ai_limits_optional.sql', import.meta.url), 'utf8');
+    const run = async (v: object) => {
+      await query("insert into app_settings (key, value) values ('ai', $1) on conflict (key) do update set value = excluded.value", [JSON.stringify(v)]);
+      await tx(async (c) => void (await c.query(sql)));
+      return (await query<{ value: Record<string, unknown> }>("select value from app_settings where key = 'ai'"))[0]!.value;
+    };
+    expect(await run({ provider: 'anthropic', model: 'm', dailyPerUser: 30, dailyGlobal: 500 })).toMatchObject({ dailyPerUser: 0, dailyGlobal: 0, model: 'm' });
+    expect(await run({ provider: 'anthropic', model: 'm', dailyPerUser: 12, dailyGlobal: 900 })).toMatchObject({ dailyPerUser: 12, dailyGlobal: 900 });
+  });
+
+  it('an admin-set per-user cap: counted before the call, rejections count, row stops at cap+1', async () => {
     await configure({ perUser: 3 });
     const user = await mkUser();
     fetchMock.mockImplementation(async () => anthropicText(URL_REPLY));

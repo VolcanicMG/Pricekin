@@ -52,7 +52,7 @@ export async function setAiItemTypes(actorId: string, ipPrefix: string, enabled:
 
 /**
  * AI item-type guesses for wishlist titles, batched (≤20 per call, ≤5 calls, titles cut to 120 chars), each call counted
- * against the daily AI caps as `userId`. Off (toggle, provider, key), capped or failed → 'other' for the rest.
+ * toward the optional daily AI limits as `userId`. Off (toggle, provider, key), capped or failed → 'other' for the rest.
  * Privacy: the titles are sent to the AI provider (the admin toggle says so).
  * @returns One type per input title, same order.
  */

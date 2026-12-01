@@ -33,7 +33,7 @@ const secrets: SecretStatus[] = [
   { name: 'vapid_private_key', configured: true, source: 'db', updatedAt: day(-90) },
 ];
 
-let ai: AiConfig = { provider: 'anthropic', model: 'claude-sonnet-5-5', dailyPerUser: 20, dailyGlobal: 500 };
+let ai: AiConfig = { provider: 'anthropic', model: 'claude-sonnet-5-5', dailyPerUser: 0, dailyGlobal: 0 };
 let trustedRetailers: string[] = ['crutchfield.com', 'shop.example-outdoor-gear-cooperative.co.uk'];
 let registrationMode: 'invite_only' | 'approval' = 'invite_only';
 let totpPolicy: 'off' | 'admins' | 'everyone' = 'off';

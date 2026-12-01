@@ -44,8 +44,9 @@ function AiForm({ initial, keySet, onSaved }: { initial: AiConfig; keySet: boole
           const body: AiConfig = {
             provider,
             model: provider === initial.provider ? String(f.get('model') ?? '') || null : null,
-            dailyPerUser: Number(f.get('dailyPerUser')),
-            dailyGlobal: Number(f.get('dailyGlobal')),
+            // empty = no limit (0)
+            dailyPerUser: Number(f.get('dailyPerUser') || 0),
+            dailyGlobal: Number(f.get('dailyGlobal') || 0),
           };
           void run(async () => { await api('/api/admin/ai', { method: 'PUT', body }); onSaved(); }, 'Saved.');
         }}
@@ -70,9 +71,10 @@ function AiForm({ initial, keySet, onSaved }: { initial: AiConfig; keySet: boole
           </div>
         )}
         <div className="pk-2col">
-          <Field label="Daily per user" name="dailyPerUser" type="number" min={0} defaultValue={initial.dailyPerUser} required className="input mono" />
-          <Field label="Daily global" name="dailyGlobal" type="number" min={0} defaultValue={initial.dailyGlobal} required className="input mono" />
+          <Field label="Daily per user (optional)" name="dailyPerUser" type="number" min={0} defaultValue={initial.dailyPerUser || ''} placeholder="No limit" className="input mono" />
+          <Field label="Daily global (optional)" name="dailyGlobal" type="number" min={0} defaultValue={initial.dailyGlobal || ''} placeholder="No limit" className="input mono" />
         </div>
+        <p className="small muted" style={{ margin: 0 }}>Daily limits on AI calls are optional: leave them empty for no limit.</p>
         <Note error={error} ok={ok} />
         <div className="row">
           <button className="btn btn-primary" disabled={busy}>Save</button>
@@ -105,7 +107,7 @@ function ItemTypes() {
           </label>
         )}
         <p className="small muted" style={{ margin: 0 }}>
-          With this on, wishlist item titles are sent to the AI provider to guess each item&apos;s type. Guesses count against the daily AI caps,
+          With this on, wishlist item titles are sent to the AI provider to guess each item&apos;s type. Guesses count toward any daily AI limits you set,
           and a type someone picked by hand is never replaced.
         </p>
         <Note error={cfg.error ?? error} ok={ok} />
