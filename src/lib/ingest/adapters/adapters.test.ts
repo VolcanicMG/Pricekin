@@ -50,6 +50,14 @@ describe('jsonld', () => {
     await expect(extract(u, f, sig())).rejects.toThrow(/no schema.org Product/);
   });
 
+  it('v0.19: takes the image from an ImageObject with only contentUrl (IKEA)', async () => {
+    const u = new URL('https://www.ikea.com/us/en/p/tarva-6-drawer-dresser-pine-50589870/');
+    const { f } = net({ [u.href]: { body: fx('product-imageobject.html') } });
+    const ex = await extract(u, f, sig());
+    expect(ex.imageUrl).toBe('https://www.ikea.com/us/en/images/products/tarva-6-drawer-dresser-pine__1317331_pe940674_s5.jpg');
+    expect(ex.priceCents).toBe(34999);
+  });
+
   it('propagates blocked and gone', async () => {
     const u = new URL('https://shop.example.com/x');
     await expect(extract(u, net({ [u.href]: { status: 403, body: '' } }).f, sig())).rejects.toBeInstanceOf(BlockedError);

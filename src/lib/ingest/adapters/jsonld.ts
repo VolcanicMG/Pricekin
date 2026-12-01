@@ -186,7 +186,8 @@ export const jsonld: Adapter = {
       priceCents: offer.price,
       listPriceCents: offer.list,
       inStock: offer.inStock,
-      imageUrl: imageUrl(isObj(img) ? img.url : img, u),
+      // ImageObject carries `url` or `contentUrl` (IKEA uses only contentUrl)
+      imageUrl: imageUrl(isObj(img) ? (img.url ?? img.contentUrl) : img, u),
       unitQty: null,
       unitKind: null,
       finalUrl: res.url || u.href,

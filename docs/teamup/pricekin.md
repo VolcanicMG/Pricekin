@@ -466,5 +466,8 @@ Subscription endpoints must be `https:`, port 443, host in an allowlist (`fcm.go
   - **Check again:** `POST /api/listings/:id/recheck` (write tier; the listing's trackers or an admin, else 404) gives an `unsupported` listing one more check now: `status='error'`, `fail_count = 0` (a transient 403/429 can't park it as `blocked`), `too_large_count = UNSUPPORTED_AFTER - 1`, so another too-large page parks it at once and a success makes it `ok`. Amazon listings are 409 (no button). The Tracking row shows "Check again"; the product page shows it only to the listing's trackers and admins.
 - **Edge rate limit (trade-off).** `/sw.js` moves to the `static` zone, the client shares one in-flight GET per path on mount (one `/api/notifications` request for the side nav and My wishlist), and the `perip` burst rises 50 → 100 (rate stays 10 r/s). A family behind one home IP can load the Gifts hub together; the cost is that one client from an IP prefix can now burst 100 requests before limiting, so app-side H2 tiers stay the real per-user limit.
 
+## v0.19 (store coverage)
+- **JSON-LD images.** A Product `image` given as an `ImageObject` is read from `url`, else `contentUrl` (IKEA). Still through S2 only. Stores whose pages carry no price in served HTML (client-rendered, retailer APIs, JS/connection-level bot walls) stay unsupported; nothing evades them (S-rules).
+
 ## Definition of done (every role)
 Own colocated tests green, `npm run typecheck` + `npm run lint` clean, gitreach_finish verdict in the `done` message. UI: no text overflow at the longest real string at 320 px wide; axe clean; signature-ui style.
