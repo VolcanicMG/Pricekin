@@ -1,9 +1,6 @@
-import { requireSession } from '@/lib/auth/session';
-import { Reveals } from '@/components/wishlist/Reveals';
+import { redirect } from 'next/navigation';
 
-export const metadata = { title: 'Reveals' };
-
-export default async function Page() {
-  await requireSession();
-  return <Reveals />;
+/** v0.16: moved into the Gifts hub. */
+export default function Page() {
+  redirect('/gifts?view=shopping');
 }

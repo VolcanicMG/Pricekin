@@ -1,9 +1,6 @@
-import { requireSession } from '@/lib/auth/session';
-import { Groups } from '@/components/wishlist/Groups';
+import { redirect } from 'next/navigation';
 
-export const metadata = { title: 'Groups' };
-
-export default async function Page() {
-  await requireSession();
-  return <Groups />;
+/** v0.16: moved into the Gifts hub. */
+export default function Page() {
+  redirect('/gifts?view=groups');
 }

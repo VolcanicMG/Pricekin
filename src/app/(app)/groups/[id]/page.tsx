@@ -1,10 +1,7 @@
-import { requireSession } from '@/lib/auth/session';
-import { GroupView } from '@/components/wishlist/GroupView';
+import { redirect } from 'next/navigation';
 
-export const metadata = { title: 'Group' };
-
+/** v0.16: groups live in the Gifts hub; keeps old links (invites, notifications) working. */
 export default async function Page({ params }: { params: Promise<{ id: string }> }) {
-  await requireSession();
   const { id } = await params;
-  return <GroupView id={id} />;
+  redirect(`/gifts?view=groups&group=${encodeURIComponent(id)}`);
 }

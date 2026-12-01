@@ -8,6 +8,7 @@ import * as itemRoute from '@/app/api/items/[id]/route';
 import * as grabRoute from '@/app/api/items/[id]/grab/route';
 import * as relistRoute from '@/app/api/items/[id]/relist/route';
 import * as revealRoute from '@/app/api/items/[id]/reveal/route';
+import * as calendarRoute from '@/app/api/gifts/calendar/route';
 import * as notificationsRoute from '@/app/api/notifications/route';
 import * as occasionsRoute from '@/app/api/occasions/route';
 import * as watchesRoute from '@/app/api/watches/route';
@@ -37,7 +38,8 @@ async function ownerView(owner: TestUser, id: string, gid: string): Promise<stri
     (await call(itemsRoute.GET, owner, { path: '/api/items?owner=me' })).text,
     (await call(itemRoute.GET, owner, { params: { id } })).text,
     (await call(itemRoute.PATCH, owner, { method: 'PATCH', params: { id }, body: { notes: 'same' } })).text,
-    (await call(revealRoute.GET, owner, { params: { id } })).text,
+    (await call(revealRoute.POST, owner, { params: { id } })).text,
+    (await call(calendarRoute.GET, owner, { path: '/api/gifts/calendar?from=2020-01-01&to=2020-12-31' })).text,
     (await call(notificationsRoute.GET, owner)).text,
     (await call(occasionsRoute.GET, owner)).text,
     (await call(watchesRoute.GET, owner)).text,
@@ -71,7 +73,7 @@ describe('A1: owner reads carry no grab data', () => {
     expect(zero[3]).not.toMatch(/claim|contributor|funded|grab|viewer/i);
   });
 
-  it('reveal requests and the owner reveal view are identical for 0, 1 and N grabbers', async () => {
+  it('v0.16: the owner can never ask who grabbed it: the same 404 for 0, 1 and N grabbers', async () => {
     const owner = await user('Owner');
     const fans = [await user(), await user(), await user()];
     const gid = await group(owner, ...fans);
@@ -82,9 +84,9 @@ describe('A1: owner reads carry no grab data', () => {
       for (const [k, f] of fans.slice(0, n).entries()) await grab(f, item.id, k ? { intent: 'join_group' } : { intent: 'start_group', targetCents: 9000 });
       const post = await call(revealRoute.POST, owner, { params: { id: item.id } });
       await drainWishlistJobs();
-      const view = await call(revealRoute.GET, owner, { params: { id: item.id } });
-      seen.push([post.status, norm(post.text), view.status, norm(view.text), norm((await call(notificationsRoute.GET, owner)).text)]);
+      seen.push([post.status, norm(post.text), norm((await call(notificationsRoute.GET, owner)).text)]);
     }
+    expect(seen[0]![0]).toBe(404);
     expect(seen[1]).toEqual(seen[0]);
     expect(seen[2]).toEqual(seen[0]);
   });

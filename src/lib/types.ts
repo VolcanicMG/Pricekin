@@ -259,6 +259,13 @@ export type Member = { userId: string; displayName: string; role: Role; joinedAt
 export type GroupDetail = Group & { members: Member[] };
 export type Occasion = { id: string; name: string; onDate: string; recurs: 'yearly' | null; createdAt: string };
 
+/** v0.16 item type: catalog's `CATEGORIES` plus `'other'`. Null reads as "Other". */
+export type ItemType = (typeof import('@/lib/search/categories').CATEGORIES)[number] | 'other';
+/** Where an item's type came from; anything but `owner` is a guess the owner can fix in one click. */
+export type ItemTypeSource = 'owner' | 'product' | 'rules' | 'ai';
+/** The linked product as the viewer sees it (A7 viewer-relative deal stats; never grab-derived). */
+export type ItemProduct = { imageId: string | null; cents: number | null; verdict: Verdict };
+
 /** Fields of an item everyone allowed to see it gets. */
 type ItemFields = {
   id: string;
@@ -271,6 +278,10 @@ type ItemFields = {
   status: ItemStatus;
   createdAt: string;
   pastAt: string | null;
+  type: ItemType | null;
+  typeSource: ItemTypeSource | null;
+  /** Null when the item has no linked product. */
+  product: ItemProduct | null;
 };
 
 /**
@@ -281,7 +292,11 @@ type ItemFields = {
 export type OwnerItem = ItemFields & { groupIds: string[]; cleanedAffiliateTag?: true };
 
 /** The viewer's own grab on an item (view matrix row "grabber / contributor"). */
-export type OwnGrab = { id: string; state: GrabState; amountCents: number | null; note: string; createdAt: string; updatedAt: string };
+export type OwnGrab = {
+  id: string; state: GrabState; amountCents: number | null; note: string; createdAt: string; updatedAt: string;
+  /** v0.16 shopping checklist: giver-private, never shown to anyone else (fellow contributors included). */
+  wrapped: boolean; privateNote: string;
+};
 
 /**
  * A contributor on a group item, shown only to fellow contributors (A5, view matrix).
@@ -293,6 +308,8 @@ type MemberItemBase = ItemFields & {
   owner: UserRef;
   /** Groups the item is shared to that the viewer is also in. */
   groupIds: string[];
+  /** v0.16: the owner's occasion for this item (name + "for" date), for due dates and the calendar. */
+  occasion: { name: string; onDate: string } | null;
 };
 
 /**
@@ -314,23 +331,52 @@ export type MemberItem =
 /** Shopping-list row (GET /api/grabs?mine): the viewer's grab plus what they need to buy it. */
 export type MyGrab = {
   grab: OwnGrab;
-  item: { id: string; title: string; url: string | null; owner: UserRef; mode: ItemMode; status: ItemStatus; occasion: Pick<Occasion, 'id' | 'name' | 'onDate'> | null };
+  item: {
+    id: string; title: string; url: string | null; owner: UserRef; mode: ItemMode; status: ItemStatus; occasion: Pick<Occasion, 'id' | 'name' | 'onDate'> | null;
+    /** v0.16: the viewer's groups the item is shared to (budget totals), and its product's price. */
+    groupIds: string[]; product: ItemProduct | null;
+  };
 };
 
-/** A reveal request as a grabber sees it (A2). The owner never sees declines or who was asked. */
+/** v0.16 A2: a fellow member asked this solo grabber "who's getting this?". The owner can never ask. */
 export type RevealRequestForGrabber = {
   id: string;
   item: { id: string; title: string; owner: UserRef };
+  /** Null unless the asker already shares a group with the grabber (named only to people who already share one). */
+  asker: UserRef | null;
   createdAt: string;
   myAnswer: 'accepted' | 'declined' | 'withdrawn' | null;
 };
 
 /**
- * Owner's view of a reveal request: A2's only exception to A1. Lists the display-name snapshots
- * of grabbers who answered `accepted` and nothing else. Declines, withdrawals, non-answers and
- * the grabber count never show, so the shape is identical for 0, 1 or N grabbers.
+ * v0.16 A2: the asker's view of their ask (GET /api/reveals?asked, POST /api/items/:id/reveal). `revealed` is the
+ * grabber's name snapshot once they accept; pending, declined and withdrawn all read as null (a decline is never shown).
  */
-export type OwnerRevealView = { requestId: string; createdAt: string; accepted: { displayName: string }[] };
+export type RevealAsk = { requestId: string; itemId: string; createdAt: string; revealed: { displayName: string } | null };
+
+/** v0.16 per-user, per-group gift budget (GET /api/budgets, PUT /api/budgets/:groupId). Private to its user. */
+export type GroupBudget = { groupId: string; minCents: number | null; maxCents: number | null };
+
+/** v0.16 gifts calendar (GET /api/gifts/calendar). */
+export type CalendarEntryKind = 'for_date' | 'archive' | 'buy_by' | 'sale_season' | 'price_hit';
+/**
+ * One calendar entry. `mine` = the viewer's own item: A1, so it carries nothing about grabs, claims or groups
+ * (`groupIds` is empty). `price` is the item/product's current price as the viewer sees it.
+ */
+export type CalendarEntry = {
+  date: string;
+  kind: CalendarEntryKind;
+  title: string;
+  itemId: string | null;
+  productId: string | null;
+  mine: boolean;
+  owner: UserRef | null;
+  occasion: string | null;
+  type: ItemType | null;
+  priceCents: number | null;
+  groupIds: string[];
+  note: string | null;
+};
 
 /** Payload per notification kind. Owner-bound kinds never carry grab info (A7). */
 export type NotificationPayloads = {
@@ -339,9 +385,9 @@ export type NotificationPayloads = {
   item_removed: { itemId: string; title: string };
   /** To grabbers: an item they grabbed is no longer shared with them. */
   item_unshared: { itemId: string; title: string };
-  /** To grabbers: the owner asked who grabbed it. */
-  reveal_requested: { requestId: string; itemId: string; title: string };
-  /** To the owner: a grabber accepted (declines never notify, A2). */
+  /** To a solo grabber: a fellow member asked who's getting it (v0.16; never the owner). */
+  reveal_requested: { requestId: string; itemId: string; title: string; asker: UserRef | null };
+  /** To the asker: the grabber accepted (declines never notify, A2). */
   reveal_answered: { requestId: string; itemId: string; title: string };
   /** To the owner: "re-list any of these?" (A6). */
   occasion_past: { occasionId: string; name: string; itemIds: string[] };

@@ -1,10 +1,10 @@
 import 'server-only';
 import { query, tx, type Db } from '@/lib/db';
 import { HttpError } from '@/lib/http/errors';
-import { int, nullable, obj, oneOf, opt, str, type Infer } from '@/lib/http/validate';
+import { bool, int, nullable, obj, oneOf, opt, str, type Infer } from '@/lib/http/validate';
 import type { GrabState, ItemMode, ItemStatus, MyGrab, OwnGrab } from '@/lib/types';
 import { isUniqueViolation, notFound } from './common';
-import { toOwnGrab, VISIBLE_TO_VIEWER } from './items';
+import { productsFor, toOwnGrab, VISIBLE_TO_VIEWER } from './items';
 
 const CENTS = { min: 1, max: 1_000_000_000 };
 
@@ -19,16 +19,21 @@ export const grabBody = obj({
   targetCents: opt(int(CENTS)),
 });
 
-/** PATCH /api/items/:id/grab. `targetCents` turns the caller's solo reservation into a group gift, or resets a group's goal. */
+/**
+ * PATCH /api/items/:id/grab. `targetCents` turns the caller's solo reservation into a group gift, or resets a group's goal.
+ * `wrapped` and `privateNote` (v0.16 shopping checklist) are the caller's alone and never shown to anyone else.
+ */
 export const updateGrabBody = obj({
   state: opt(oneOf(['reserved', 'bought'] as const)),
   note: opt(str({ max: 2000 })),
   amountCents: opt(nullable(int({ min: 0, max: 1_000_000_000 }))),
   targetCents: opt(int(CENTS)),
+  wrapped: opt(bool()),
+  privateNote: opt(str({ max: 2000 })),
 });
 
-const GRAB_COLS = 'id, state, amount_cents, note, created_at, updated_at';
-type Row = { id: string; state: GrabState; amount_cents: number | null; note: string; created_at: Date; updated_at: Date };
+const GRAB_COLS = 'id, state, amount_cents, note, created_at, updated_at, wrapped, private_note';
+type Row = { id: string; state: GrabState; amount_cents: number | null; note: string; created_at: Date; updated_at: Date; wrapped: boolean; private_note: string };
 
 /**
  * The item a grab transaction may act on: visible to the grabber (A4), not theirs, with an allowed
@@ -133,9 +138,11 @@ export async function updateGrab(userId: string, itemId: string, b: Infer<typeof
       `update grabs set note = coalesce($3, note),
                         amount_cents = case when $4::boolean then $5::int else amount_cents end,
                         state = coalesce($6, state),
+                        wrapped = coalesce($7, wrapped),
+                        private_note = coalesce($8, private_note),
                         updated_at = now()
         where item_id = $1 and user_id = $2 returning ${GRAB_COLS}`,
-      [itemId, userId, b.note ?? null, b.amountCents !== undefined, b.amountCents ?? null, b.state ?? null],
+      [itemId, userId, b.note ?? null, b.amountCents !== undefined, b.amountCents ?? null, b.state ?? null, b.wrapped ?? null, b.privateNote ?? null],
       c,
     );
     // A5: only 'bought' propagates; one contributor un-marking can't reset everyone else.
@@ -177,11 +184,17 @@ export async function myGrabs(userId: string): Promise<MyGrab[]> {
       occasion_id: string | null;
       occasion_name: string | null;
       on_date: string | null;
+      product_id: string | null;
+      image_id: string | null;
+      group_ids: string[];
     }
   >(
-    `select g.id, g.state, g.amount_cents, g.note, g.created_at, g.updated_at,
+    `select g.id, g.state, g.amount_cents, g.note, g.created_at, g.updated_at, g.wrapped, g.private_note,
             i.id as item_id, i.title, i.url, i.owner_id, ou.display_name as owner_name, g.mode, i.status,
-            o.id as occasion_id, o.name as occasion_name, o.on_date::text as on_date
+            o.id as occasion_id, o.name as occasion_name, o.on_date::text as on_date,
+            i.product_id, (select p.image_id from products p where p.id = i.product_id) as image_id,
+            array(select ig.group_id::text from item_groups ig join group_members gm on gm.group_id = ig.group_id and gm.user_id = $1
+                   where ig.item_id = i.id order by 1) as group_ids
        from grabs g
        join items i on i.id = g.item_id
        join users ou on ou.id = i.owner_id
@@ -190,6 +203,7 @@ export async function myGrabs(userId: string): Promise<MyGrab[]> {
       order by g.created_at, g.id`,
     [userId],
   );
+  const products = await productsFor(rows, userId);
   return rows.map((r) => ({
     grab: toOwnGrab(r),
     item: {
@@ -200,6 +214,8 @@ export async function myGrabs(userId: string): Promise<MyGrab[]> {
       mode: r.mode,
       status: r.status,
       occasion: r.occasion_id ? { id: r.occasion_id, name: r.occasion_name!, onDate: r.on_date! } : null,
+      groupIds: r.group_ids,
+      product: (r.product_id && products.get(r.product_id)) || null,
     },
   }));
 }

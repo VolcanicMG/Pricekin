@@ -1,9 +1,6 @@
-import { requireSession } from '@/lib/auth/session';
-import { Occasions } from '@/components/wishlist/Occasions';
+import { redirect } from 'next/navigation';
 
-export const metadata = { title: 'Occasions' };
-
-export default async function Page() {
-  await requireSession();
-  return <Occasions />;
+/** v0.16: moved into the Gifts hub. */
+export default function Page() {
+  redirect('/gifts?view=mine');
 }

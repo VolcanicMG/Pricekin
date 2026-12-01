@@ -12,10 +12,7 @@ const ICONS = {
   search: <><circle cx="11" cy="11" r="6.5" /><path d="M16 16l4.5 4.5" /></>,
   saved: <path d="M7 3.5h10a1 1 0 0 1 1 1V20l-6-4-6 4V4.5a1 1 0 0 1 1-1z" />,
   tracking: <><path d="M3 17l5-5 4 3 8-8" /><path d="M15 7h5v5" /></>,
-  wishlist: <path d="M12 20s-7.5-4.6-7.5-10A4.25 4.25 0 0 1 12 7.3 4.25 4.25 0 0 1 19.5 10c0 5.4-7.5 10-7.5 10z" />,
-  groups: <><circle cx="9" cy="8.5" r="3" /><path d="M3.5 19a5.5 5.5 0 0 1 11 0" /><circle cx="16.5" cy="9.5" r="2.5" /><path d="M15.5 14.2a4.5 4.5 0 0 1 5 4.8" /></>,
-  shopping: <><path d="M5 8h14l-1 12H6L5 8z" /><path d="M9 8V6.5a3 3 0 0 1 6 0V8" /></>,
-  occasions: <><rect x="3.5" y="5" width="17" height="15" rx="2" /><path d="M3.5 10h17M8 3v4M16 3v4" /></>,
+  gift: <><rect x="3.5" y="8.5" width="17" height="4" rx="1" /><path d="M5 12.5V20h14v-7.5M12 8.5V20" /><path d="M12 8.5C10.5 5 7 4.5 7 6.5S10 8.5 12 8.5zM12 8.5c1.5-3.5 5-4 5-2s-3 2-5 2z" /></>,
   account: <><circle cx="12" cy="8.5" r="3.5" /><path d="M5 20a7 7 0 0 1 14 0" /></>,
   admin: <><path d="M12 3l7.5 3v5.5c0 4.6-3.2 8-7.5 9.5-4.3-1.5-7.5-4.9-7.5-9.5V6z" /><path d="M9 12l2 2 4-4" /></>,
   menu: <path d="M4 7h16M4 12h16M4 17h16" />,
@@ -35,8 +32,8 @@ function Icon({ name }: { name: IconName }) {
 type Item = { href: string; label: string; icon: IconName };
 const GROUPS: { label: string; items: Item[] }[] = [
   { label: 'Find', items: [{ href: '/search', label: 'Search', icon: 'search' }, { href: '/saved-searches', label: 'Saved', icon: 'saved' }, { href: '/tracking', label: 'Tracking', icon: 'tracking' }] },
-  // Reveals has no tab: its UI moves onto item cards and notifications (the /reveals page stays reachable for now).
-  { label: 'Gifts', items: [{ href: '/wishlist', label: 'Wishlist', icon: 'wishlist' }, { href: '/groups', label: 'Groups', icon: 'groups' }, { href: '/shopping', label: 'Shopping', icon: 'shopping' }, { href: '/occasions', label: 'Occasions', icon: 'occasions' }] },
+  // v0.16: one Gifts hub (calendar, my wishlist, groups, shopping); the old pages redirect into it.
+  { label: 'Gifts', items: [{ href: '/gifts', label: 'Gifts', icon: 'gift' }] },
   { label: 'You', items: [{ href: '/account', label: 'Account', icon: 'account' }] },
 ];
 const ADMIN: Item = { href: '/admin', label: 'Admin', icon: 'admin' };

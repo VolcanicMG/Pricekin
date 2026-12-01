@@ -1,4 +1,4 @@
-import type { Group, GroupDetail, MemberItem, MyGrab, Notification, Occasion, OwnerItem, OwnerRevealView, OwnGrab, RevealRequestForGrabber } from '@/lib/types';
+import type { CalendarEntry, Group, GroupBudget, GroupDetail, MemberItem, MyGrab, Notification, Occasion, OwnerItem, OwnGrab, RevealAsk, RevealRequestForGrabber } from '@/lib/types';
 import { LONG, type FixtureRoute } from './types';
 
 const T = '2026-11-20T15:04:00.000Z';
@@ -17,29 +17,33 @@ const groups: Group[] = [
   { id: 'g-work', name: 'Work friends', myRole: 'member', memberCount: 1, createdAt: T },
 ];
 
-const base = { notes: '', priority: 3, productId: null, occasionId: null, status: 'active' as const, createdAt: T, pastAt: null };
+const base = { notes: '', priority: 3, productId: null, occasionId: null, status: 'active' as const, createdAt: T, pastAt: null, type: null, typeSource: null, product: null };
+const prod = (cents: number, verdict: 'buy' | 'fair' | 'wait' | 'unknown' = 'fair') => ({ imageId: null, cents, verdict });
 
 // A1: owner items carry item fields only.
 const ownerItems: OwnerItem[] = [
-  { ...base, id: 'i-1', title: LONG.title, url: LONG.url, notes: 'Black, not silver. The over-ear ones, not the earbuds.', priority: 5, productId: 'p-1', occasionId: 'o-xmas', groupIds: ['g-fam', 'g-work'] },
-  { ...base, id: 'i-2', title: 'Stand mixer', url: null, occasionId: 'o-long', groupIds: ['g-fam'] },
-  { ...base, id: 'i-3', title: 'Wool socks', url: null, priority: 1, groupIds: [] },
+  { ...base, id: 'i-1', title: LONG.title, url: LONG.url, notes: 'Black, not silver. The over-ear ones, not the earbuds.', priority: 5, productId: 'p-1', occasionId: 'o-xmas', groupIds: ['g-fam', 'g-work'], type: 'headphones', typeSource: 'product', product: prod(27999, 'buy') },
+  { ...base, id: 'i-2', title: 'Stand mixer', url: null, occasionId: 'o-long', groupIds: ['g-fam'], type: 'kitchen', typeSource: 'rules' },
+  { ...base, id: 'i-3', title: 'Wool socks', url: null, priority: 1, groupIds: [], type: 'clothing', typeSource: 'owner' },
   { ...base, id: 'i-4', title: 'Plant stand', url: null, occasionId: 'o-past', status: 'past', pastAt: T, groupIds: ['g-fam'] },
   { ...base, id: 'i-5', title: LONG.title, url: null, occasionId: 'o-past', status: 'past', pastAt: T, groupIds: ['g-fam'] },
 ];
 
-const grab = (g: Partial<OwnGrab>): OwnGrab => ({ id: 'gr-1', state: 'reserved', amountCents: null, note: '', createdAt: T, updatedAt: T, ...g });
-const mbase = { url: null, notes: '', priority: 3, productId: null, occasionId: null, status: 'active' as const, createdAt: T, pastAt: null, groupIds: ['g-fam'] };
+const grab = (g: Partial<OwnGrab>): OwnGrab => ({ id: 'gr-1', state: 'reserved', amountCents: null, note: '', createdAt: T, updatedAt: T, wrapped: false, privateNote: '', ...g });
+const mbase = {
+  url: null, notes: '', priority: 3, productId: null, occasionId: 'o-m', status: 'active' as const, createdAt: T, pastAt: null, groupIds: ['g-fam'],
+  type: null, typeSource: null, product: null, occasion: { name: 'Christmas', onDate: '2026-12-25' },
+};
 
 // Every view-matrix variant, plus long owner/title strings.
 const memberItems: MemberItem[] = [
-  { ...mbase, id: 'm-1', owner: max, title: LONG.title, url: LONG.url, productId: 'p-1', notes: 'Size M please', mode: 'solo', targetCents: null, viewer: 'member', claim: 'none' },
-  { ...mbase, id: 'm-2', owner: max, title: 'Cast iron pan', mode: 'solo', targetCents: null, viewer: 'member', claim: 'reserved' },
-  { ...mbase, id: 'm-3', owner: max, title: 'Board game', mode: 'solo', targetCents: null, viewer: 'member', claim: 'bought' },
-  { ...mbase, id: 'm-4', owner: ana, title: 'Rain jacket', mode: 'solo', targetCents: null, viewer: 'grabber', claim: 'reserved', myGrab: grab({ id: 'gr-4', note: 'Check REI sale first' }) },
-  { ...mbase, id: 'm-5', owner: ana, title: 'Espresso machine', mode: 'group', targetCents: 59900, funded: 'open', viewer: 'member', contributors: 2 },
+  { ...mbase, id: 'm-1', owner: max, title: LONG.title, url: LONG.url, productId: 'p-1', notes: 'Size M please', type: 'headphones', typeSource: 'product', product: prod(27999, 'buy'), occasion: { name: LONG.occasion, onDate: '2027-03-14' }, mode: 'solo', targetCents: null, viewer: 'member', claim: 'none' },
+  { ...mbase, id: 'm-2', owner: max, title: 'Cast iron pan', type: 'kitchen', typeSource: 'rules', product: prod(4499, 'wait'), priority: 4, mode: 'solo', targetCents: null, viewer: 'member', claim: 'reserved' },
+  { ...mbase, id: 'm-3', owner: max, title: 'Board game', type: 'toys', typeSource: 'rules', occasion: null, mode: 'solo', targetCents: null, viewer: 'member', claim: 'bought' },
+  { ...mbase, id: 'm-4', owner: ana, title: 'Rain jacket', type: 'clothing', typeSource: 'rules', product: prod(12900), mode: 'solo', targetCents: null, viewer: 'grabber', claim: 'reserved', myGrab: grab({ id: 'gr-4', note: 'Check REI sale first' }) },
+  { ...mbase, id: 'm-5', owner: ana, title: 'Espresso machine', type: 'kitchen', typeSource: 'owner', product: prod(59900, 'unknown'), occasion: { name: 'Housewarming', onDate: '2026-12-12' }, mode: 'group', targetCents: 59900, funded: 'open', viewer: 'member', contributors: 2 },
   {
-    ...mbase, id: 'm-6', owner: ana, title: LONG.title, mode: 'group', targetCents: 34900, funded: 'funded', viewer: 'contributor',
+    ...mbase, id: 'm-6', owner: ana, title: LONG.title, priority: 5, mode: 'group', targetCents: 34900, funded: 'funded', viewer: 'contributor',
     myGrab: grab({ id: 'gr-6', amountCents: 10000, note: 'Can buy it Friday' }),
     contributors: [
       { displayName: 'Ethan', state: 'reserved', amountCents: 10000, note: 'Can buy it Friday', isMe: true },
@@ -50,25 +54,47 @@ const memberItems: MemberItem[] = [
 ];
 
 const myGrabs: MyGrab[] = [
-  { grab: grab({ id: 'gr-4', note: 'Check REI sale first' }), item: { id: 'm-4', title: 'Rain jacket', url: LONG.url, owner: ana, mode: 'solo', status: 'active', occasion: { id: 'o-xmas', name: 'Christmas', onDate: '2026-12-25' } } },
-  { grab: grab({ id: 'gr-6', amountCents: 10000 }), item: { id: 'm-6', title: LONG.title, url: null, owner: max, mode: 'group', status: 'active', occasion: { id: 'o-long', name: LONG.occasion, onDate: '2027-03-14' } } },
-  { grab: grab({ id: 'gr-7', state: 'bought' }), item: { id: 'm-7', title: 'Bike lights', url: null, owner: ana, mode: 'solo', status: 'removed', occasion: null } },
-  { grab: grab({ id: 'gr-8', state: 'bought' }), item: { id: 'm-8', title: 'Candles', url: null, owner: max, mode: 'solo', status: 'past', occasion: { id: 'o-past', name: 'Housewarming', onDate: '2026-10-01' } } },
+  { grab: grab({ id: 'gr-4', note: 'Check REI sale first', privateNote: 'Size M, the green one' }), item: { id: 'm-4', title: 'Rain jacket', url: LONG.url, owner: ana, mode: 'solo', status: 'active', occasion: { id: 'o-xmas', name: 'Christmas', onDate: '2026-12-25' }, groupIds: ['g-fam'], product: prod(12900) } },
+  { grab: grab({ id: 'gr-6', amountCents: 10000 }), item: { id: 'm-6', title: LONG.title, url: null, owner: max, mode: 'group', status: 'active', occasion: { id: 'o-long', name: LONG.occasion, onDate: '2027-03-14' }, groupIds: ['g-fam'], product: null } },
+  { grab: grab({ id: 'gr-9', state: 'bought', wrapped: true }), item: { id: 'm-9', title: 'Scarf', url: null, owner: ana, mode: 'solo', status: 'active', occasion: { id: 'o-xmas', name: 'Christmas', onDate: '2026-12-25' }, groupIds: ['g-fam', 'g-work'], product: prod(3900) } },
+  { grab: grab({ id: 'gr-7', state: 'bought' }), item: { id: 'm-7', title: 'Bike lights', url: null, owner: ana, mode: 'solo', status: 'removed', occasion: null, groupIds: [], product: null } },
+  { grab: grab({ id: 'gr-8', state: 'bought' }), item: { id: 'm-8', title: 'Candles', url: null, owner: max, mode: 'solo', status: 'past', occasion: { id: 'o-past', name: 'Housewarming', onDate: '2026-10-01' }, groupIds: ['g-fam'], product: null } },
 ];
 
+// v0.16: asks put to me as a solo grabber (with the asker), and my own asks (names only once accepted).
 const reveals: RevealRequestForGrabber[] = [
-  { id: 'r-1', item: { id: 'm-4', title: LONG.title, owner: max }, createdAt: T, myAnswer: null },
-  { id: 'r-2', item: { id: 'm-6', title: 'Espresso machine', owner: ana }, createdAt: T, myAnswer: 'accepted' },
-  { id: 'r-3', item: { id: 'm-3', title: 'Board game', owner: ana }, createdAt: T, myAnswer: 'declined' },
+  { id: 'r-1', item: { id: 'm-4', title: 'Rain jacket', owner: ana }, asker: max, createdAt: T, myAnswer: null },
+  { id: 'r-2', item: { id: 'm-9', title: 'Scarf', owner: ana }, asker: { id: 'u-bo', displayName: 'Bo' }, createdAt: T, myAnswer: 'accepted' },
 ];
+const asks: RevealAsk[] = [{ requestId: 'rq-1', itemId: 'm-2', createdAt: T, revealed: { displayName: LONG.name } }];
+const budgets: GroupBudget[] = [{ groupId: 'g-fam', minCents: 2000, maxCents: 15000 }];
+
+/** Calendar entries around the requested range's middle month (dates move with the visible month). */
+function calendar(from: string): CalendarEntry[] {
+  const mid = new Date(`${from}T00:00:00Z`);
+  mid.setUTCDate(mid.getUTCDate() + 14);
+  const d = (n: number) => `${mid.toISOString().slice(0, 7)}-${String(n).padStart(2, '0')}`;
+  const e = (o: Partial<CalendarEntry>): CalendarEntry => ({ date: d(1), kind: 'for_date', title: '', itemId: null, productId: null, mine: false, owner: null, occasion: null, type: null, priceCents: null, groupIds: [], note: null, ...o });
+  return [
+    e({ date: d(1), kind: 'sale_season', title: LONG.title, productId: 'p-1', mine: true, type: 'headphones', priceCents: 27999, note: 'Headphones usually dip around Black Friday; this price is already near that low.' }),
+    e({ date: d(3), kind: 'price_hit', title: 'LG 65" C5 OLED evo 4K Smart TV', productId: 'p2', priceCents: 99900, note: 'Hit your target price.' }),
+    e({ date: d(12), kind: 'for_date', title: 'Espresso machine', itemId: 'm-5', owner: ana, occasion: 'Housewarming', type: 'kitchen', priceCents: 59900, groupIds: ['g-fam'] }),
+    e({ date: d(13), kind: 'archive', title: 'Housewarming', owner: ana, occasion: 'Housewarming', groupIds: ['g-fam'], note: 'Items on this occasion move to Past.' }),
+    e({ date: d(18), kind: 'buy_by', title: 'Rain jacket', itemId: 'm-4', owner: ana, occasion: 'Christmas', type: 'clothing', priceCents: 12900, groupIds: ['g-fam'], note: 'Buy by 7 days before Christmas.' }),
+    e({ date: d(25), kind: 'for_date', title: LONG.title, itemId: 'i-1', productId: 'p-1', mine: true, occasion: 'Christmas', type: 'headphones', priceCents: 27999 }),
+    e({ date: d(25), kind: 'for_date', title: 'Cast iron pan', itemId: 'm-2', owner: max, occasion: 'Christmas', type: 'kitchen', priceCents: 4499, groupIds: ['g-fam'] }),
+    e({ date: d(25), kind: 'for_date', title: 'Rain jacket', itemId: 'm-4', owner: ana, occasion: 'Christmas', type: 'clothing', priceCents: 12900, groupIds: ['g-fam'] }),
+    e({ date: d(26), kind: 'archive', title: LONG.occasion, mine: true, occasion: LONG.occasion, note: 'Items on this occasion move to Past.' }),
+  ];
+}
 
 const notifications: Notification[] = [
   { id: 'n-sm', kind: 'search_match', payload: { searchId: 's1', q: '4k oled tv under $1000', productId: 'p2', title: 'LG 65" C5 OLED evo 4K Smart TV' }, createdAt: T, readAt: null },
   { id: 'n-1', kind: 'price_drop', payload: { productId: 'p-1', title: LONG.title, listingId: 'l-1', retailer: 'crutchfield.com', cents: 27999, previousCents: 34999, targetCents: 30000 }, createdAt: T, readAt: null },
   { id: 'n-2', kind: 'item_removed', payload: { itemId: 'm-7', title: 'Bike lights' }, createdAt: T, readAt: null },
   { id: 'n-3', kind: 'item_unshared', payload: { itemId: 'm-9', title: LONG.title }, createdAt: T, readAt: T },
-  { id: 'n-4', kind: 'reveal_requested', payload: { requestId: 'r-1', itemId: 'm-4', title: 'Rain jacket' }, createdAt: T, readAt: null },
-  { id: 'n-5', kind: 'reveal_answered', payload: { requestId: 'r-9', itemId: 'i-1', title: LONG.title }, createdAt: T, readAt: T },
+  { id: 'n-4', kind: 'reveal_requested', payload: { requestId: 'r-1', itemId: 'm-4', title: 'Rain jacket', asker: max }, createdAt: T, readAt: null },
+  { id: 'n-5', kind: 'reveal_answered', payload: { requestId: 'rq-1', itemId: 'm-2', title: 'Cast iron pan' }, createdAt: T, readAt: T },
   { id: 'n-6', kind: 'occasion_past', payload: { occasionId: 'o-past', name: 'Housewarming', itemIds: ['i-4', 'i-5'] }, createdAt: T, readAt: null },
   { id: 'n-7', kind: 'member_joined', payload: { groupId: 'g-fam', groupName: LONG.group, member: max }, createdAt: T, readAt: T },
   { id: 'n-8', kind: 'approval_needed', payload: { userId: 'u-x', email: LONG.email, displayName: LONG.name }, createdAt: T, readAt: null },
@@ -83,11 +109,6 @@ const detail: GroupDetail = {
   ],
 };
 
-// A2: same shape whatever the grabber count; i-1 has an answer, i-2 an open request, others none.
-const revealView = (id: string): OwnerRevealView | null =>
-  id === 'i-1' ? { requestId: 'rq-1', createdAt: T, accepted: [{ displayName: LONG.name }] }
-    : id === 'i-2' ? { requestId: 'rq-2', createdAt: T, accepted: [] }
-      : null;
 
 const ok = () => ({});
 
@@ -97,13 +118,15 @@ export const routes: FixtureRoute[] = [
   { method: 'PATCH', path: /^\/api\/items\/(?<id>[^/]+)$/, handle: ({ params, body }) => ({ ...ownerItems.find((i) => i.id === params.id)!, ...(body as object) }) },
   { method: 'DELETE', path: /^\/api\/items\/[^/]+$/, handle: ok },
   { method: 'POST', path: /^\/api\/items\/[^/]+\/relist$/, handle: ok },
-  { method: 'GET', path: /^\/api\/items\/(?<id>[^/]+)\/reveal$/, handle: ({ params }) => revealView(params.id!) },
-  { method: 'POST', path: /^\/api\/items\/[^/]+\/reveal$/, handle: (): OwnerRevealView => ({ requestId: 'rq-new', createdAt: new Date().toISOString(), accepted: [] }) },
+  { method: 'POST', path: /^\/api\/items\/(?<id>[^/]+)\/reveal$/, handle: ({ params }): RevealAsk => ({ requestId: 'rq-new', itemId: params.id!, createdAt: new Date().toISOString(), revealed: null }) },
+  { method: 'GET', path: /^\/api\/gifts\/calendar$/, handle: ({ query }) => calendar(query.get('from') ?? '2026-12-01') },
+  { method: 'GET', path: /^\/api\/budgets$/, handle: () => budgets },
+  { method: 'PUT', path: /^\/api\/budgets\/(?<id>[^/]+)$/, handle: ({ params, body }) => ({ groupId: params.id, ...(body as object) }) },
   { method: 'POST', path: /^\/api\/items\/[^/]+\/grab$/, handle: () => grab({}) },
   { method: 'PATCH', path: /^\/api\/items\/[^/]+\/grab$/, handle: () => grab({}) },
   { method: 'DELETE', path: /^\/api\/items\/[^/]+\/grab$/, handle: ok },
   { method: 'GET', path: /^\/api\/grabs$/, handle: () => myGrabs },
-  { method: 'GET', path: /^\/api\/reveals$/, handle: () => reveals },
+  { method: 'GET', path: /^\/api\/reveals$/, handle: ({ query }) => (query.has('asked') ? asks : reveals) },
   { method: 'POST', path: /^\/api\/reveals\/[^/]+\/(answer|withdraw)$/, handle: ok },
   { method: 'GET', path: /^\/api\/groups$/, handle: () => groups },
   { method: 'POST', path: /^\/api\/groups$/, handle: ({ body }) => ({ ...groups[1]!, id: 'g-new', name: (body as { name: string }).name, myRole: 'admin' }) },
