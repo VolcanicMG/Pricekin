@@ -32,7 +32,7 @@ const lib = (p: string) => join(ROOT, 'src/lib', p);
 const CHECK = lib('ingest/check.ts');
 const DEPS = lib('ingest/deps.ts');
 const ADAPTERS = lib('ingest/adapters/index.ts');
-const REWRITE = lib('ai/rewrite.ts');
+const AGENT = lib('ai/agent.ts');
 const word = () => `zq${Math.random().toString(36).slice(2, 10)}`;
 
 /** A schema.org Product page the real JSON-LD adapter parses. */
@@ -93,7 +93,7 @@ describe.skipIf(absent(![CHECK, DEPS, ADAPTERS].every(existsSync)))('I26-1 price
   });
 });
 
-describe.skipIf(missing('POST /api/search', 'PUT /api/admin/ai', 'PUT /api/admin/secrets/x') || absent(!existsSync(REWRITE)))(
+describe.skipIf(missing('POST /api/search', 'PUT /api/admin/ai', 'PUT /api/admin/secrets/x') || absent(!existsSync(AGENT)))(
   'I26-2 POST /api/search uses the real AI agent',
   () => {
     let configured = false;
@@ -111,7 +111,7 @@ describe.skipIf(missing('POST /api/search', 'PUT /api/admin/ai', 'PUT /api/admin
     // v0.17: ai=true runs the tool-using agent (src/lib/ai/agent.ts) instead of the rewriter.
     it('the agent sends only q + the fixed prompt, then catalog data as delimited untrusted tool results', async () => {
       await configureAi();
-      const { AGENT_SYSTEM } = (await import(lib('ai/agent.ts'))) as { AGENT_SYSTEM: string };
+      const { AGENT_SYSTEM } = (await import(AGENT)) as { AGENT_SYSTEM: string };
       const w = word();
       const p = await product({ title: `QA ${w} Speaker`, cents: 5000 });
       const q = `cheap ${w} speakers`;

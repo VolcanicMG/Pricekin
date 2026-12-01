@@ -3,7 +3,6 @@ import { PRICEABLE, getDealStatsBatch } from '@/lib/deals/stats';
 import { visibleListing } from '@/lib/deals/visibility';
 import { query } from '@/lib/db';
 import type { ParsedQuery, Search, Verdict } from '@/lib/types';
-import { rewriteQuery } from './ai';
 import { CATEGORY_KEYWORDS, type Category } from './categories';
 import { T } from '@/lib/deals/score';
 import { parseQuery, singular, specPatterns } from './parse';
@@ -20,7 +19,7 @@ const reEsc = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const anyOf = (words: string[]): string => words.map((w) => w.replace(/["-]/g, ' ').trim()).filter(Boolean).join(' or ');
 
 /**
- * Search (frozen `Search`). `ai` tries platform's rewriter and falls back to the rule parser on null.
+ * Search (frozen `Search`), rule parser only: `SearchQuery.ai` is ignored (v0.17: AI search is the agent's POST).
  * Filters: category (word match on category/title), price on the current best price, and hard specs
  * (size, storage, ram, refresh, resolution, panel, brand) as `~*` patterns on title/brand/model.
  * When there are terms, at least one must hit (full text, synonym, pg_trgm fuzzy or substring); the rest
@@ -32,15 +31,15 @@ export const search: Search = (q, userId) => searchWith(q, userId, {});
 
 /** Internal `search` with extra caps (saved searches pass their `maxCents`; the lower of it and the parsed cap wins). */
 export async function searchWith(
-  { q, ai, limit }: Parameters<Search>[0],
+  { q, limit }: Parameters<Search>[0],
   userId: string,
   opts: { maxCents?: number | null },
 ): Promise<Awaited<ReturnType<Search>>> {
   const lim = Math.min(Math.max(Math.trunc(limit ?? 20), 1), 50);
-  const aiParsed = ai ? await rewriteQuery(q, userId) : null;
-  const parsed: ParsedQuery = { ...(aiParsed ?? parseQuery(q)) };
+  const parsed: ParsedQuery = { ...parseQuery(q) };
   if (opts.maxCents != null) parsed.maxCents = Math.min(parsed.maxCents ?? opts.maxCents, opts.maxCents);
-  const usedAi = aiParsed !== null;
+  // v0.17: rule parser only; `SearchQuery.ai` is ignored (AI search is the agent, POST /api/search)
+  const usedAi = false;
 
   const terms = parsed.terms.slice(0, 10);
   const text = terms.join(' ');

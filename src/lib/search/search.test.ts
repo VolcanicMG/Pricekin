@@ -3,12 +3,9 @@ import { pool, query } from '@/lib/db';
 import { createSession } from '@/lib/auth/session';
 import { GET } from '@/app/api/search/route';
 import * as rateLimit from '@/lib/http/rateLimit';
-import type { ParsedQuery } from '@/lib/types';
 import { getDealStats } from '@/lib/deals/stats';
 import { hasSearchableProducts, search } from './search';
 
-const aiMock = vi.hoisted(() => ({ fn: vi.fn<() => Promise<ParsedQuery | null>>(async () => null) }));
-vi.mock('./ai', () => ({ rewriteQuery: aiMock.fn }));
 
 afterAll(() => pool.end());
 
@@ -74,17 +71,11 @@ describe('search', () => {
     expect((await query('select 1 from products limit 1')).length).toBe(1);
   });
 
-  it('ai=true uses the rewriter, null falls back to rules', async () => {
+  it('v0.17: ai is ignored; search() is the rule parser only', async () => {
     const p = await prod('Rewritium gizmo');
-    aiMock.fn.mockResolvedValueOnce({ terms: ['rewritium'], specs: {} });
-    const viaAi = await search({ q: 'something unparseable', ai: true }, U);
-    expect(viaAi.usedAi).toBe(true);
-    expect(viaAi.results.map((r) => r.productId)).toContain(p);
-    const fallback = await search({ q: 'rewritium', ai: true }, U);
-    expect(fallback.usedAi).toBe(false);
-    expect(fallback.results.map((r) => r.productId)).toContain(p);
-    const noAi = await search({ q: 'rewritium' }, U);
-    expect(noAi.usedAi).toBe(false);
+    const r = await search({ q: 'rewritium', ai: true }, U);
+    expect(r.usedAi).toBe(false);
+    expect(r.results.map((x) => x.productId)).toContain(p);
   });
 });
 

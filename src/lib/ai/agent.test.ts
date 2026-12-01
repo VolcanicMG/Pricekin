@@ -211,6 +211,34 @@ describe('runAgent', () => {
     expect(cards.map((c) => c.storeUrl)).toEqual(['https://found.example.com/lamp']);
   });
 
+  it('text-citation URLs are never allow-listed, only search results (Anthropic and OpenAI)', async () => {
+    const user = await mkUser();
+    const extract = vi.fn(async (u: URL) => ex({ finalUrl: u.href }));
+    ingestDeps.extract = extract;
+    fetchMock
+      .mockResolvedValueOnce(ok({ stop_reason: 'tool_use', content: [
+        { type: 'text', text: 'see', citations: [{ type: 'web_search_result_location', url: 'https://cited-only.example.com/p' }] },
+        { type: 'tool_use', id: `toolu_${++tu}`, name: 'check_product_url', input: { url: 'https://cited-only.example.com/p' } },
+      ] }))
+      .mockResolvedValueOnce(finalTurn({ candidates: [] }));
+    await expect(runAgent('x', user)).rejects.toMatchObject({ reason: 'empty' });
+    expect(extract).not.toHaveBeenCalled();
+
+    await configure('openai');
+    fetchMock.mockReset();
+    fetchMock
+      .mockResolvedValueOnce(ok({ output: [
+        { type: 'web_search_call', id: 'ws_1', action: { type: 'search', sources: [{ type: 'url', url: 'https://source.example.com/p' }] } },
+        { type: 'message', content: [{ type: 'output_text', text: 'x', annotations: [{ type: 'url_citation', url: 'https://cited-only.example.com/q' }] }] },
+        { type: 'function_call', call_id: 'c1', name: 'check_product_url', arguments: '{"url":"https://cited-only.example.com/q"}' },
+        { type: 'function_call', call_id: 'c2', name: 'check_product_url', arguments: '{"url":"https://source.example.com/p"}' },
+      ] }))
+      .mockResolvedValueOnce(ok({ output: [{ type: 'message', content: [{ type: 'output_text', text: JSON.stringify({ candidates: [{ url: 'https://source.example.com/p', reason: 'searched' }] }), annotations: [] }] }] }));
+    const cards = await runAgent('y', user);
+    expect(extract.mock.calls.map(([u]) => u.href)).toEqual(['https://source.example.com/p']);
+    expect(cards.map((c) => c.storeUrl)).toEqual(['https://source.example.com/p']);
+  });
+
   it('a catalog store link from search_catalog may be checked', async () => {
     const user = await mkUser();
     const pid = await prod('Linkzorb Kettle', 1500);
