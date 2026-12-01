@@ -21,6 +21,15 @@ const MAP_CAP = 5000;
 const UA_TOKEN = 'pricekin';
 const REDIRECTS = new Set([301, 302, 303, 307, 308]);
 const MAX_REDIRECTS = 3;
+/**
+ * v0.21: standard request headers on every page/robots/image fetch (some stores wall requests without them). The UA
+ * stays safeFetch's honest Pricekin string; nothing browser-like. Decoding happens before safeFetch's byte cap.
+ */
+export const PAGE_HEADERS: Readonly<Record<string, string>> = {
+  accept: 'text/html,application/xhtml+xml,application/json;q=0.9,*/*;q=0.8',
+  'accept-language': 'en-US,en;q=0.9',
+  'accept-encoding': 'gzip, deflate, br',
+};
 
 /** Parses robots.txt into the Allow/Disallow lists of the best-matching group. */
 export function parseRobots(text: string): Rules {
@@ -186,7 +195,7 @@ export function createPoliteFetch(
     if (hit && hit.expires > now()) return hit.rules;
     let rules: Rules | 'blocked';
     try {
-      const res = await follow(new URL('/robots.txt', u.origin), { signal, maxBytes: 512 * 1024 });
+      const res = await follow(new URL('/robots.txt', u.origin), { signal, maxBytes: 512 * 1024, headers: { ...PAGE_HEADERS } });
       rules = parseRobots(await res.text());
     } catch (err) {
       if (err instanceof GoneError) rules = { allow: [], disallow: [] };
@@ -220,5 +229,6 @@ export function createPoliteFetch(
     if (!allowed) throw new BlockedError(`robots.txt disallows ${u.host}`);
   };
 
-  return (url, opts = {}) => follow(new URL(url), { maxBytes: MAX_HTML_BYTES, ...opts }, (u) => assertAllowed(u, opts.signal));
+  return (url, opts = {}) =>
+    follow(new URL(url), { maxBytes: MAX_HTML_BYTES, ...opts, headers: { ...PAGE_HEADERS, ...opts.headers } }, (u) => assertAllowed(u, opts.signal));
 }

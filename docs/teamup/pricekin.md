@@ -504,5 +504,9 @@ Subscription endpoints must be `https:`, port 443, host in an allowlist (`fcm.go
   - **L10:** `searchFallbackOn` = Brave with a key, or SearXNG with a health OK in the last hour and no newer error; `UnsafeTargetError` maps to `fail_reason = 'network'`.
 - **UI (web):** the sidebar is slimmer (196 px) and can collapse to a 60 px icon rail on wide screens (`localStorage pk_side_collapsed`; links keep an `aria-label`, tooltips on hover and focus); the phone drawer is unchanged.
 
+## v0.21 (page headers, web product search)
+- **Page request headers.** Page requests (politeFetch: robots.txt, product pages, images) send standard `Accept: text/html,application/xhtml+xml,application/json;q=0.9,*/*;q=0.8`, `Accept-Language: en-US,en;q=0.9` and `Accept-Encoding: gzip, deflate, br`; the UA stays honest (`Pricekin/… (+self-hosted price tracker)`), and nothing else is added (no browser UA, no fingerprint tricks). Bodies are decoded before safeFetch's byte cap, so `MAX_HTML_BYTES` bounds decoded bytes (a compression bomb aborts at the cap).
+- **Walmart.** Its JSON-LD carries no Product, so the JSON-LD adapter falls back to the page's own item in `__NEXT_DATA__` (`props.pageProps.initialData.data.product`), only when its `usItemId` equals the URL's `/ip/<id>` (never a carousel item), price `priceInfo.currentPrice.price` in the instance currency, bounded to 2 MB of script text.
+
 ## Definition of done (every role)
 Own colocated tests green, `npm run typecheck` + `npm run lint` clean, gitreach_finish verdict in the `done` message. UI: no text overflow at the longest real string at 320 px wide; axe clean; signature-ui style.

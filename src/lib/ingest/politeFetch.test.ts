@@ -4,7 +4,7 @@ import { PageTooLargeError } from './errors';
 import { jsonld } from './adapters/jsonld';
 import type { SafeFetch } from '@/lib/types';
 import { BlockedError, GoneError } from './errors';
-import { createPoliteFetch, parseRobots, robotsAllows } from './politeFetch';
+import { createPoliteFetch, PAGE_HEADERS, parseRobots, robotsAllows } from './politeFetch';
 import { readFileSync } from 'node:fs';
 
 const robots = readFileSync(new URL('./adapters/fixtures/robots-disallow.txt', import.meta.url), 'utf8');
@@ -33,6 +33,24 @@ describe('robots parsing', () => {
 
 describe('createPoliteFetch', () => {
   const opts = { hostIntervalMs: 0 };
+
+  it('v0.21: sends standard Accept / Accept-Language / Accept-Encoding on robots and page requests, never a UA', async () => {
+    const sent: (Record<string, string> | undefined)[] = [];
+    const safe: SafeFetch = async (url, o) => {
+      sent.push(o?.headers);
+      return new Response(url.endsWith('/robots.txt') ? '' : 'ok');
+    };
+    await createPoliteFetch(safe, opts)('https://h.test/p');
+    expect(sent).toHaveLength(2);
+    for (const h of sent) {
+      expect(h).toEqual({
+        accept: 'text/html,application/xhtml+xml,application/json;q=0.9,*/*;q=0.8',
+        'accept-language': 'en-US,en;q=0.9',
+        'accept-encoding': 'gzip, deflate, br',
+      });
+    }
+    expect(Object.keys(PAGE_HEADERS).some((k) => k.toLowerCase() === 'user-agent')).toBe(false);
+  });
 
   it('treats missing robots.txt (404) as allow and 403 as blocked', async () => {
     const a = fake({ 'https://a.test/p': { body: 'ok' } });

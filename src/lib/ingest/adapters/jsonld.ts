@@ -3,6 +3,7 @@ import { cleanText } from '../clean';
 import { PageTooLargeError } from '../errors';
 import type { Adapter, Extracted } from './types';
 import { imageUrl, pickGtin, readText, toCents } from './util';
+import { walmartFromNextData } from './walmart';
 
 type J = Record<string, unknown>;
 const isObj = (v: unknown): v is J => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -167,6 +168,11 @@ export const jsonld: Adapter = {
     }
     const html = await readText(res);
     const all = nodes(html);
+    // Walmart's JSON-LD carries no Product; its own item is in __NEXT_DATA__ (v0.21)
+    if (!all.some((n) => typeOf(n).some((t) => t === 'Product' || t === 'ProductGroup'))) {
+      const w = walmartFromNextData(html, u, currency);
+      if (w) return { ...w, finalUrl: res.url || u.href };
+    }
     if (!all.some((n) => typeOf(n).some((t) => t === 'Product' || t === 'ProductGroup'))) throw new Error('no schema.org Product found');
     const chosen = choose(all, u, currency);
     const p = chosen?.node;

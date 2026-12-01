@@ -58,6 +58,21 @@ describe('jsonld', () => {
     expect(ex.priceCents).toBe(34999);
   });
 
+  it("v0.21: Walmart (no JSON-LD Product) reads the page's own item from __NEXT_DATA__, matched to /ip/<id>", async () => {
+    const u = new URL('https://www.walmart.com/ip/LEGO-Ideas-Wallace-Gromit-Building-Set-21371/21173973025');
+    const { f } = net({ [u.href]: { body: fx('walmart-nextdata.html') } });
+    const ex = await extract(u, f, sig());
+    expect(ex).toMatchObject({ title: 'LEGO Ideas Wallace & Gromit Building Set 21371', brand: 'LEGO', externalId: '21173973025', priceCents: 16927, inStock: true, gtin: '673419424028' });
+    expect(ex.imageUrl).toMatch(/^https:\/\/i5\.walmartimages\.com\//);
+    // never the carousel item, and never a page whose item id differs from the URL's
+    const other = new URL('https://www.walmart.com/ip/LEGO-Creator-3-in-1-Sponsored-Set/5129928603');
+    await expect(extract(other, net({ [other.href]: { body: fx('walmart-nextdata.html') } }).f, sig())).rejects.toThrow(/no schema.org Product/);
+    // a foreign currency or a non-Walmart host is not read
+    await expect(extract(u, f, sig(), 'CAD')).rejects.toThrow(/no schema.org Product/);
+    const lookalike = new URL('https://walmart.com.evil.example/ip/x/21173973025');
+    await expect(extract(lookalike, net({ [lookalike.href]: { body: fx('walmart-nextdata.html') } }).f, sig())).rejects.toThrow(/no schema.org Product/);
+  });
+
   it('propagates blocked and gone', async () => {
     const u = new URL('https://shop.example.com/x');
     await expect(extract(u, net({ [u.href]: { status: 403, body: '' } }).f, sig())).rejects.toBeInstanceOf(BlockedError);

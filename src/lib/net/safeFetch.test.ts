@@ -1,6 +1,6 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { gzipSync } from 'node:zlib';
+import { brotliCompressSync, gzipSync } from 'node:zlib';
 import { fetch as undiciFetch } from 'undici';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
@@ -249,6 +249,8 @@ describe('safeFetch against local servers (test seam: loopback allowed, any port
     '/to-metadata': (_q, r) => r.writeHead(301, { location: 'http://169.254.169.254/latest/meta-data/' }).end(),
     '/gzip-ok': (_q, r) => r.writeHead(200, { 'content-encoding': 'gzip' }).end(gzipSync(Buffer.from('a'.repeat(1000)))),
     '/bomb': (_q, r) => r.writeHead(200, { 'content-encoding': 'gzip' }).end(gzipSync(Buffer.alloc(3 * 1024 * 1024))),
+    '/br-bomb': (_q, r) => r.writeHead(200, { 'content-encoding': 'br' }).end(brotliCompressSync(Buffer.alloc(3 * 1024 * 1024))),
+    '/br-ok': (_q, r) => r.writeHead(200, { 'content-encoding': 'br' }).end(brotliCompressSync(Buffer.from('b'.repeat(1000)))),
     '/big': (_q, r) => r.end(Buffer.alloc(2 * 1024 * 1024 + 1)),
     '/hang': () => {},
     '/drip': (_q, r) => { r.writeHead(200); r.flushHeaders(); },
@@ -360,6 +362,13 @@ describe('safeFetch against local servers (test seam: loopback allowed, any port
 
   it('aborts a gzip bomb at the 2 MB decoded cap', async () => {
     await expect(sf(`${base}/bomb`)).rejects.toThrow(/exceeds 2097152 bytes/);
+  });
+
+  it('v0.21: with the page Accept-Encoding, decodes brotli and caps a brotli bomb on decoded bytes (maxBytes)', async () => {
+    const headers = { 'accept-encoding': 'gzip, deflate, br' };
+    expect(await (await sf(`${base}/br-ok`, { headers })).text()).toBe('b'.repeat(1000));
+    await expect(sf(`${base}/br-bomb`, { headers })).rejects.toThrow(/exceeds 2097152 bytes/);
+    await expect(sf(`${base}/bomb`, { headers, maxBytes: 1024 * 1024 })).rejects.toThrow(/exceeds 1048576 bytes/);
   });
 
   it('caps plain bodies too, and honours maxBytes', async () => {
