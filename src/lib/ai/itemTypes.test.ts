@@ -5,6 +5,8 @@ import { setSecret } from '@/lib/crypto/secrets';
 import { pool, query } from '@/lib/db';
 import { __resetRateLimitsForTests } from '@/lib/http/rateLimit';
 import { safeFetch } from '@/lib/net/safeFetch';
+import { createItem } from '@/lib/wishlist/items';
+import { AI_ITEM_TYPE_JOB, runAiItemType } from '@/lib/wishlist/itemType';
 import { putAiConfig } from './config';
 import { classifyItemTypes, guessItemTypesForItems, ITEM_TYPE_LIMITS, parseItemTypes, setAiItemTypes } from './itemTypes';
 
@@ -74,6 +76,38 @@ describe('classifyItemTypes', () => {
     fetchMock.mockResolvedValue(new Response('{}', { status: 500 }));
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     expect(await guessItemTypesForItems([{ id: 'a', title: 'Lego' }], await mkUser())).toEqual([{ id: 'a', type: 'other' }]);
+  });
+});
+
+describe('gifts-hub wiring (v0.17): untyped items get an AI guess in the worker', () => {
+  const queued = (itemId: string) => query("select 1 from jobs where kind = $1 and payload->>'itemId' = $2", [AI_ITEM_TYPE_JOB, itemId]);
+  it('queues only while the toggle is on and the rules left it untyped; stores via setItemTypeIfUnset as ai', async () => {
+    const owner = await mkUser();
+    const off = await createItem(owner, { title: 'Something nice' });
+    expect(await queued(off.id)).toHaveLength(0);
+    expect(fetchMock).not.toHaveBeenCalled(); // never in the request
+
+    await setAiItemTypes(admin, '192.0.2.1/32', true);
+    const ruled = await createItem(owner, { title: 'Wireless earbuds' }); // rules type it
+    const owned = await createItem(owner, { title: 'Mystery box', type: 'books' });
+    const open = await createItem(owner, { title: 'Something lovely' });
+    expect(await queued(ruled.id)).toHaveLength(0);
+    expect(await queued(owned.id)).toHaveLength(0);
+    expect(await queued(open.id)).toHaveLength(1);
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    fetchMock.mockResolvedValue(answer(['toys']));
+    await runAiItemType(open.id);
+    const [r] = await query<{ type: string; type_source: string }>('select type, type_source from items where id = $1', [open.id]);
+    expect(r).toEqual({ type: 'toys', type_source: 'ai' });
+  });
+  it("an 'other' answer (unsure, off or failed) is not stored", async () => {
+    await setAiItemTypes(admin, '192.0.2.1/32', true);
+    const it2 = await createItem(await mkUser(), { title: 'Something else' });
+    fetchMock.mockResolvedValue(answer(['other']));
+    await runAiItemType(it2.id);
+    const [r] = await query<{ type: string | null }>('select type from items where id = $1', [it2.id]);
+    expect(r!.type).toBeNull();
   });
 });
 

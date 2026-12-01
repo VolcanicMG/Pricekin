@@ -8,7 +8,7 @@ import { uuid } from './common';
 import { ITEM_UNSHARED_JOB } from './groups';
 import { ITEM_REMOVED_JOB, TRACK_ITEM_JOB } from './items';
 import { OCCASION_LIFECYCLE_JOB, runOccasionLifecycle } from './occasions';
-import { refreshItemType } from './itemType';
+import { AI_ITEM_TYPE_JOB, refreshItemType, runAiItemType } from './itemType';
 import { trackUrl } from './seams';
 
 const itemIds = obj({ itemIds: arr(uuid(), { max: 1000 }) }); // enqueueItemJob batches at 1000
@@ -65,6 +65,8 @@ export const jobs: JobHandlers = {
     // v0.16: the product's category now outranks a title guess (never the owner's own choice).
     if (linked.length) await refreshItemType(itemId);
   },
+
+  [AI_ITEM_TYPE_JOB]: async (p) => runAiItemType(obj({ itemId: uuid() })(p).itemId),
 
   [OCCASION_LIFECYCLE_JOB]: async () => {
     await runOccasionLifecycle(new Date());

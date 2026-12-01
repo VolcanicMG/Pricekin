@@ -1,5 +1,7 @@
+import { aiItemTypesEnabled, guessItemTypesForItems } from '@/lib/ai/itemTypes';
 import { query, pool, type Db } from '@/lib/db';
 import { oneOf } from '@/lib/http/validate';
+import { enqueue } from '@/lib/notify/notify';
 import { CATEGORIES } from '@/lib/search/categories';
 import { parseQuery } from '@/lib/search/parse';
 import type { ItemType, ItemTypeSource } from '@/lib/types';
@@ -54,4 +56,29 @@ export async function setItemTypeIfUnset(itemId: string, type: ItemType, source:
   if (!ITEM_TYPES.includes(type)) return false;
   const rows = await query('update items set type = $2, type_source = $3 where id = $1 and type is null returning id', [itemId, type, source], db);
   return rows.length > 0;
+}
+
+export const AI_ITEM_TYPE_JOB = 'wishlist.ai_item_type';
+
+/**
+ * Queues the AI type guess (v0.17) for an item the other layers left untyped, only while the admin toggle
+ * `ai_item_types` is on. The provider call happens in the worker, never in the request.
+ */
+export async function queueAiItemType(itemId: string, db: Db): Promise<void> {
+  const [r] = await query<{ type: ItemType | null }>('select type from items where id = $1', [itemId], db);
+  if (r && !r.type && (await aiItemTypesEnabled())) await enqueue(db, AI_ITEM_TYPE_JOB, { itemId });
+}
+
+/**
+ * Worker side of `queueAiItemType`: classifies the title as the owner (their AI limits) and stores it with
+ * `type_source = 'ai'` if the item is still untyped. 'other' is also the classifier's off/failed answer, so it's not stored.
+ */
+export async function runAiItemType(itemId: string): Promise<void> {
+  const [it] = await query<{ owner_id: string; title: string }>(
+    `select owner_id, title from items where id = $1 and status <> 'removed' and type is null`,
+    [itemId],
+  );
+  if (!it) return;
+  const [g] = await guessItemTypesForItems([{ id: itemId, title: it.title }], it.owner_id);
+  if (g && g.type !== 'other') await setItemTypeIfUnset(itemId, g.type, 'ai');
 }

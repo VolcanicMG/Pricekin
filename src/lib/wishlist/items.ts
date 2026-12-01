@@ -6,7 +6,7 @@ import { enqueue, enqueueItemJob } from '@/lib/notify/notify';
 import type { Contributor, FundedState, GrabState, ItemMode, ItemProduct, ItemStatus, ItemType, ItemTypeSource, MemberItem, OwnGrab, OwnerItem } from '@/lib/types';
 import { notFound, uuid } from './common';
 import { ITEM_UNSHARED_JOB } from './groups';
-import { itemType, refreshItemType } from './itemType';
+import { itemType, queueAiItemType, refreshItemType } from './itemType';
 import { cleanUrl, getDealStatsBatch, isRedirectLink, REDIRECT_LINK_MESSAGE } from './seams';
 
 /** Job: tell grabbers an item they grabbed was removed (A3). Payload `{ itemIds }`. */
@@ -292,7 +292,10 @@ export async function createItem(ownerId: string, input: Infer<typeof createItem
       c,
     );
     const id = row!.id;
-    if (!input.type) await refreshItemType(id, c);
+    if (!input.type) {
+      await refreshItemType(id, c);
+      await queueAiItemType(id, c);
+    }
     if (groupIds.length) await query('insert into item_groups (item_id, group_id) select $1, unnest($2::uuid[])', [id, groupIds], c);
     if (u.url) await enqueue(c, TRACK_ITEM_JOB, { itemId: id });
     return (await ownerItem(ownerId, id, c))!;
@@ -329,7 +332,10 @@ export async function updateItem(ownerId: string, itemId: string, p: Infer<typeo
       await query(`update items set ${set.map(([col], i) => `${col} = $${i + 2}`).join(', ')} where id = $1`, [itemId, ...set.map(([, v]) => v)], c);
     }
     // A new title or link (or a cleared owner choice) re-runs the guess layers; an owner's type stays.
-    if (p.type === null || p.title !== undefined || urlChanged) await refreshItemType(itemId, c);
+    if (p.type === null || p.title !== undefined || urlChanged) {
+      await refreshItemType(itemId, c);
+      await queueAiItemType(itemId, c);
+    }
     if (urlChanged && u.url) await enqueue(c, TRACK_ITEM_JOB, { itemId });
 
     if (p.groupIds) {
