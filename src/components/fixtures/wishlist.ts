@@ -25,10 +25,11 @@ const ownerItems: OwnerItem[] = ([
   { ...base, id: 'i-1', title: LONG.title, url: LONG.url, notes: 'Black, not silver. The over-ear ones, not the earbuds.', priority: 5, productId: 'p-1', occasionId: 'o-xmas', groupIds: ['g-fam', 'g-work'], type: 'headphones', typeSource: 'product', product: prod(27999, 'buy') },
   { ...base, id: 'i-2', title: 'Stand mixer', url: 'https://www.amazon.com/KitchenAid-Artisan-Tilt-Head-Stand-Mixer/dp/B00005UP2P?th=1', productId: 'p-amz', occasionId: 'o-long', groupIds: ['g-fam'], type: 'kitchen', typeSource: 'rules', product: { imageId: null, cents: null, verdict: 'unknown' as const } },
   { ...base, id: 'i-3', title: 'Wool socks', url: null, priority: 1, groupIds: [], type: 'clothing', typeSource: 'owner' },
-  { ...base, id: 'i-6', title: LONG.title, url: 'https://www.crutchfield.com/p_158WH1KM6B/Sony-WH-1000XM6-Black.html', priority: 2, groupIds: ['g-fam'], trackLimit: true },
+  { ...base, id: 'i-6', title: LONG.title, url: 'https://www.crutchfield.com/p_158WH1KM6B/Sony-WH-1000XM6-Black.html', priority: 2, groupIds: ['g-fam'], trackNote: 'track_limit' },
+  { ...base, id: 'i-7', title: 'Reading lamp', url: 'https://www.target.com/p/brass-reading-lamp/-/A-90210', priority: 2, groupIds: ['g-work'], trackNote: 'untracked' },
   { ...base, id: 'i-4', title: 'Plant stand', url: null, occasionId: 'o-past', status: 'past', pastAt: T, groupIds: ['g-fam'] },
   { ...base, id: 'i-5', title: LONG.title, url: null, occasionId: 'o-past', status: 'past', pastAt: T, groupIds: ['g-fam'] },
-] as Omit<OwnerItem, 'trackLimit'>[]).map((i) => ({ trackLimit: false, ...i }));
+] as (Omit<OwnerItem, 'trackNote'> & Partial<Pick<OwnerItem, 'trackNote'>>)[]).map((i) => ({ trackNote: null, ...i }));
 
 const grab = (g: Partial<OwnGrab>): OwnGrab => ({ id: 'gr-1', state: 'reserved', amountCents: null, note: '', createdAt: T, updatedAt: T, wrapped: false, privateNote: '', ...g });
 const mbase = {

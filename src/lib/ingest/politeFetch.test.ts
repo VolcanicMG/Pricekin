@@ -1,4 +1,7 @@
 import { describe, expect, it } from 'vitest';
+import { SafeFetchError } from '@/lib/net/safeFetch';
+import { PageTooLargeError } from './errors';
+import { jsonld } from './adapters/jsonld';
 import type { SafeFetch } from '@/lib/types';
 import { BlockedError, GoneError } from './errors';
 import { createPoliteFetch, parseRobots, robotsAllows } from './politeFetch';
@@ -153,5 +156,25 @@ describe('createPoliteFetch', () => {
     const p = f('https://j.test/y', { signal: ac.signal });
     ac.abort();
     await expect(p).rejects.toThrow();
+  });
+});
+
+describe('v0.18 too large: only the product page itself', () => {
+  const huge = (big: string) => (async (url: string) => {
+    if (url === big) throw new SafeFetchError('too_large', 'body exceeds 2097152 bytes');
+    return new Response('', { status: 404 });
+  }) as SafeFetch;
+
+  it('a huge robots.txt is a plain error, never a SafeFetchError too_large or PageTooLargeError', async () => {
+    const f = createPoliteFetch(huge('https://r.test/robots.txt'), { hostIntervalMs: 0 });
+    const err = await jsonld.extract(new URL('https://r.test/p'), f, new AbortController().signal, 'USD').catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(Error);
+    expect(err).not.toBeInstanceOf(SafeFetchError);
+    expect(err).not.toBeInstanceOf(PageTooLargeError);
+  });
+
+  it('the product page body over the cap is PageTooLargeError', async () => {
+    const f = createPoliteFetch(huge('https://q.test/p'), { hostIntervalMs: 0 });
+    await expect(jsonld.extract(new URL('https://q.test/p'), f, new AbortController().signal, 'USD')).rejects.toBeInstanceOf(PageTooLargeError);
   });
 });

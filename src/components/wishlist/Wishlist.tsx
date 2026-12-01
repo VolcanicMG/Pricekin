@@ -116,10 +116,12 @@ function OwnerItemRow({ item, ctx, onChange }: { item: OwnerItem; ctx: Ctx; onCh
         {item.productId && <Link prefetch={false} href={`/products/${encodeURIComponent(item.productId)}`}>Price history</Link>}
       </div>
       <AmazonNote url={item.url} />
-      {item.trackLimit && (
+      {item.trackNote && (
         <p className="small muted" style={{ margin: 0 }}>
-          Not price-tracked yet: you&apos;re at the tracking limit. <Link prefetch={false} href="/tracking">Untrack something</Link>, then{' '}
-          <button type="button" className="btn-link" disabled={busy} onClick={() => void run(() => api(`/api/items/${item.id}`, { method: 'PATCH', body: { url: item.url } })).then((ok) => ok && onChange())}>try again</button>.
+          {item.trackNote === 'track_limit'
+            ? <>Not price-tracked yet: you&apos;re at the tracking limit. <Link prefetch={false} href="/tracking">Untrack something</Link>, then{' '}</>
+            : <>Not price-tracked yet ·{' '}</>}
+          <button type="button" className="btn-link" disabled={busy} onClick={() => void run(() => api(`/api/items/${item.id}`, { method: 'PATCH', body: { url: item.url } })).then((ok) => ok && onChange())}>Track now</button>
         </p>
       )}
       {item.status === 'active' && !item.url && <StoreLinkFinder itemId={item.id} onPicked={onChange} />}

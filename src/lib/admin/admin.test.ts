@@ -343,10 +343,19 @@ describe('invites, audit, secrets, push', () => {
     expect(await query('select 1 from push_subscriptions where endpoint = $1', [endpoint])).toHaveLength(1);
   });
 
-  it('v0.18 push: on/off need no step-up, rotate does; members get 404 everywhere', async () => {
+  it('v0.18 push: first key generation needs step-up; on/off of an existing pair does not; rotate does; members 404', async () => {
     const id = await mkUser({ role: 'admin', totp: true });
     const fresh = await cookieFor(id, false);
-    expect((await call(pushPOST, fresh, { method: 'POST' })).status).toBe(200);
+    const stepped = await cookieFor(id);
+    await query("delete from app_settings where key = 'push'");
+    await query("delete from app_secrets where name = 'vapid_private_key'");
+    const first = await call(pushPOST, fresh, { method: 'POST' });
+    expect(first.status).toBe(403);
+    expect(((await json(first)).error as { code: string }).code).toBe('step_up_required');
+    expect(await query("select 1 from app_secrets where name = 'vapid_private_key'")).toHaveLength(0);
+    const k = (await json(await call(pushPOST, stepped, { method: 'POST' }))).vapidPublicKey;
+    expect((await call(pushDELETE, fresh, { method: 'DELETE' })).status).toBe(204);
+    expect((await json(await call(pushPOST, fresh, { method: 'POST' }))).vapidPublicKey).toBe(k);
     const rotate = await call(pushRotatePOST, fresh, { method: 'POST' });
     expect(rotate.status).toBe(403);
     expect(((await json(rotate)).error as { code: string }).code).toBe('step_up_required');

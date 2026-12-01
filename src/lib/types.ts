@@ -294,8 +294,11 @@ type ItemFields = {
  */
 export type OwnerItem = ItemFields & {
   groupIds: string[]; cleanedAffiliateTag?: true;
-  /** v0.18: the link isn't tracked because the owner is at the tracking limit (shown as a quiet note, never a toast). */
-  trackLimit: boolean;
+  /**
+   * v0.18: the link isn't price-tracked and nothing is queued to track it ("Track now" re-saves the URL);
+   * `track_limit` while the owner is at the tracking cap. Null otherwise. Owner-only, never on member reads.
+   */
+  trackNote: 'untracked' | 'track_limit' | null;
 };
 
 /** The viewer's own grab on an item (view matrix row "grabber / contributor"). */

@@ -1,4 +1,6 @@
+import { SafeFetchError } from '@/lib/net/safeFetch';
 import { cleanText } from '../clean';
+import { PageTooLargeError } from '../errors';
 import type { Adapter, Extracted } from './types';
 import { imageUrl, pickGtin, readText, toCents } from './util';
 
@@ -155,7 +157,14 @@ export const jsonld: Adapter = {
   enabled: async () => true,
   matches: () => true,
   async extract(u, f, signal, currency) {
-    const res = await f(u.href, { signal });
+    let res: Response;
+    try {
+      res = await f(u.href, { signal });
+    } catch (err) {
+      // v0.18: only this page's own body counts as "too large" (politeFetch reports robots.txt's differently)
+      if (err instanceof SafeFetchError && err.reason === 'too_large') throw new PageTooLargeError(err.message);
+      throw err;
+    }
     const html = await readText(res);
     const all = nodes(html);
     if (!all.some((n) => typeOf(n).some((t) => t === 'Product' || t === 'ProductGroup'))) throw new Error('no schema.org Product found');

@@ -7,7 +7,7 @@ import type { Contributor, FundedState, GrabState, ItemMode, ItemProduct, ItemSt
 import { notFound, uuid } from './common';
 import { ITEM_UNSHARED_JOB } from './groups';
 import { itemType, queueAiItemType, refreshItemType } from './itemType';
-import { cleanUrl, getDealStatsBatch, isRedirectLink, MAX_TRACKED_PER_USER, REDIRECT_LINK_MESSAGE } from './seams';
+import { cleanUrl, getDealStatsBatch, getListingStatsBatch, isRedirectLink, MAX_TRACKED_PER_USER, REDIRECT_LINK_MESSAGE } from './seams';
 
 /** Job: tell grabbers an item they grabbed was removed (A3). Payload `{ itemIds }`. */
 export const ITEM_REMOVED_JOB = 'wishlist.item_removed';
@@ -65,19 +65,20 @@ const ITEM_COLS = `i.id, i.title, i.url, i.notes, i.priority, i.product_id, i.oc
                    (select l.id from listings l where l.product_id = i.product_id and l.url = i.url limit 1) as listing_id`;
 
 /**
- * Linked products' price + verdict as `viewerId` sees them (A7 viewer-relative stats; never reads grabs).
- * v0.18 A7 exception: each row's own listing (`listing_id`) counts as visible, so anyone who can see the item sees its
- * price at once. Callers pass only rows the viewer may see; nothing else about the product widens.
- * @returns productId → ItemProduct.
+ * Each item's price + verdict, keyed by item id (never reads grabs). v0.18 A7 exception: an item linked to its own
+ * listing (`listing_id`) shows that listing's price and verdict only, to anyone who can see the item. An item with a
+ * product but no own listing falls back to the product's stats as `viewerId` sees them (A7). Callers pass only rows
+ * the viewer may see.
+ * @returns item id → ItemProduct.
  */
-export async function productsFor(rows: { product_id: string | null; image_id: string | null; listing_id: string | null }[], viewerId: string): Promise<Map<string, ItemProduct>> {
-  const ids = [...new Set(rows.map((r) => r.product_id).filter((x): x is string => !!x))];
-  const stats = await getDealStatsBatch(ids, viewerId, rows.flatMap((r) => (r.listing_id ? [r.listing_id] : [])));
+export async function productsFor(rows: { id: string; product_id: string | null; image_id: string | null; listing_id: string | null }[], viewerId: string): Promise<Map<string, ItemProduct>> {
+  const own = await getListingStatsBatch([...new Set(rows.flatMap((r) => (r.product_id && r.listing_id ? [r.listing_id] : [])))]);
+  const byProduct = await getDealStatsBatch([...new Set(rows.flatMap((r) => (r.product_id && !r.listing_id ? [r.product_id] : [])))], viewerId);
   const out = new Map<string, ItemProduct>();
   for (const r of rows) {
-    if (!r.product_id || out.has(r.product_id)) continue;
-    const d = stats.get(r.product_id);
-    out.set(r.product_id, { imageId: r.image_id, cents: d?.current?.cents ?? null, verdict: d?.verdict ?? 'unknown' });
+    if (!r.product_id) continue;
+    const d = r.listing_id ? own.get(r.listing_id) : byProduct.get(r.product_id);
+    out.set(r.id, { imageId: r.image_id, cents: d?.current?.cents ?? null, verdict: d?.verdict ?? 'unknown' });
   }
   return out;
 }
@@ -96,35 +97,39 @@ const fields = (r: ItemRow, products: Map<string, ItemProduct>) => ({
   pastAt: r.past_at?.toISOString() ?? null,
   type: r.type,
   typeSource: r.type_source,
-  product: (r.product_id && products.get(r.product_id)) || null,
+  product: products.get(r.id) ?? null,
 });
 
 // ───────────── owner reads (A1: never touch grabs) ─────────────
 
-// track_limit: the link has no product yet and the owner is at the tracking cap (the job gave up, v0.18)
+// track_note (v0.18): an active item with a link but no product and no queued/running track job (a parked one doesn't
+// count) is untracked; 'track_limit' while the owner is at the cap. Owner-only; reads jobs, never grabs.
 const OWNER_SQL = `
   select ${ITEM_COLS},
          array(select ig.group_id::text from item_groups ig where ig.item_id = i.id order by 1) as group_ids,
-         (i.url is not null and i.product_id is null
-          and (select count(*) from listing_trackers t where t.user_id = i.owner_id) >= ${MAX_TRACKED_PER_USER}) as track_limit
+         case when i.status = 'active' and i.url is not null and i.product_id is null
+                   and not exists (select 1 from jobs j where j.kind = '${TRACK_ITEM_JOB}' and j.payload->>'itemId' = i.id::text and j.run_at < 'infinity')
+              then case when (select count(*) from listing_trackers t where t.user_id = i.owner_id) >= ${MAX_TRACKED_PER_USER} then 'track_limit' else 'untracked' end
+         end as track_note
     from items i
    where i.owner_id = $1 and i.status <> 'removed'`;
 
-const toOwnerItem = (r: ItemRow & { track_limit: boolean }, products: Map<string, ItemProduct>): OwnerItem => ({ ...fields(r, products), groupIds: r.group_ids, trackLimit: r.track_limit });
+type OwnerRow = ItemRow & { track_note: OwnerItem['trackNote'] };
+const toOwnerItem = (r: OwnerRow, products: Map<string, ItemProduct>): OwnerItem => ({ ...fields(r, products), groupIds: r.group_ids, trackNote: r.track_note });
 
 /**
  * The owner's own items (active + past), A1/A10: reads `items` and `item_groups` only — never
  * `grabs` — with an explicit `ORDER BY created_at, id`.
  */
 export async function ownerItems(ownerId: string, db: Db = pool): Promise<OwnerItem[]> {
-  const rows = await query<ItemRow & { track_limit: boolean }>(`${OWNER_SQL} order by i.created_at, i.id`, [ownerId], db);
+  const rows = await query<OwnerRow>(`${OWNER_SQL} order by i.created_at, i.id`, [ownerId], db);
   const products = await productsFor(rows, ownerId);
   return rows.map((r) => toOwnerItem(r, products));
 }
 
 /** One of the owner's items, or null if it isn't theirs / is removed. Never touches `grabs` (A1). */
 export async function ownerItem(ownerId: string, itemId: string, db: Db = pool): Promise<OwnerItem | null> {
-  const [r] = await query<ItemRow & { track_limit: boolean }>(`${OWNER_SQL} and i.id = $2`, [ownerId, itemId], db);
+  const [r] = await query<OwnerRow>(`${OWNER_SQL} and i.id = $2`, [ownerId, itemId], db);
   return r ? toOwnerItem(r, await productsFor([r], ownerId)) : null;
 }
 

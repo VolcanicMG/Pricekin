@@ -199,7 +199,14 @@ export function createPoliteFetch(
 
   /** Throws BlockedError unless robots.txt for this hop's origin allows its path. */
   const assertAllowed = async (u: URL, signal?: AbortSignal): Promise<void> => {
-    const rules = await robotsFor(u, signal);
+    let rules: Rules | 'blocked';
+    try {
+      rules = await robotsFor(u, signal);
+    } catch (err) {
+      // a huge robots.txt is not the page being too large (v0.18 `unsupported` counts only the page)
+      if (err instanceof SafeFetchError && err.reason === 'too_large') throw new Error(`robots.txt too large for ${u.host}`);
+      throw err;
+    }
     let allowed = false;
     if (rules !== 'blocked') {
       try {

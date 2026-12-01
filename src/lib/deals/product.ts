@@ -1,7 +1,7 @@
 import 'server-only';
 import { query } from '@/lib/db';
 import { HttpError } from '@/lib/http/errors';
-import { amazonAsin, vouchedUrl } from '@/lib/ingest/cleanUrl';
+import { AMAZON_RETAILER, amazonAsin, vouchedUrl } from '@/lib/ingest/cleanUrl';
 import type { ListingStatus, PriceHistory, ProductPage } from '@/lib/types';
 import { getDealStats, resolveProductId } from './stats';
 import { visibleListing } from './visibility';
@@ -14,7 +14,7 @@ const ASIN = /^[A-Z0-9]{10}$/;
  */
 export function externalHistoryFor(listings: { retailer: string; url: string; external_id: string | null }[]): ProductPage['externalHistory'] {
   for (const l of listings) {
-    if (!/^amazon\.[a-z.]{2,6}$/.test(l.retailer)) continue;
+    if (!AMAZON_RETAILER.test(l.retailer)) continue;
     const id = l.external_id?.toUpperCase() ?? '';
     const asin = ASIN.test(id) ? id : amazonAsin(l.url);
     if (asin) return { label: 'camelcamelcamel', url: `https://camelcamelcamel.com/product/${asin}` };

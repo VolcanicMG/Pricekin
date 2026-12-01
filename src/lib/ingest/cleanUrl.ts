@@ -14,7 +14,7 @@ const GLOBAL_PARAMS = new Set([
 /** Extra params only meaningful (and safe to drop) on Amazon hosts. */
 const AMAZON_PARAMS = new Set(['tag', 'linkid', 'camp', 'creative', 'creativeasin', 'ref_', 'pd_rd_i', 'pd_rd_r', 'pd_rd_w', 'pd_rd_wg', 'pf_rd_p', 'pf_rd_r']);
 
-const AMAZON_HOST = /(^|\.)amazon\.[a-z.]{2,6}$|(^|\.)amzn\.to$/;
+const AMAZON_HOST = /(^|\.)amazon\.[a-z.]{2,6}$|(^|\.)amzn\.(to|com)$/;
 
 /** Redirector host → query params that may hold the destination, tried in order. */
 const REDIRECTORS: { host: RegExp; path?: RegExp; params: string[]; pathForm?: boolean }[] = [
@@ -152,11 +152,13 @@ export function retailerOf(url: string): string {
   return new URL(url).hostname.toLowerCase().replace(/\.$/, '').replace(/^(?:www|m|smile)\./, '');
 }
 
-const AMAZON_STORE = /(^|\.)amazon\.[a-z.]{2,6}$/;
-const ASIN_PATH = /\/(?:dp|gp\/product)\/([A-Za-z0-9]{10})(?:[/?#]|$)/;
+const AMAZON_STORE = /(^|\.)amazon\.[a-z.]{2,6}$|^(www\.)?amzn\.com$/;
+const ASIN_PATH = /\/(?:dp|gp\/product|gp\/aw\/d)\/([A-Za-z0-9]{10})(?:[/?#]|$)/;
+/** v0.18: `listings.retailer` of an Amazon store (`retailerOf` output). Pure: the UI imports it too. */
+export const AMAZON_RETAILER = /^(amazon\.[a-z.]{2,6}|amzn\.com)$/;
 
 /**
- * v0.18: the ASIN of an Amazon product page (`/dp/<ASIN>` or `/gp/product/<ASIN>` on an amazon.* host), else null.
+ * v0.18: the ASIN of an Amazon product page (`/dp/`, `/gp/product/` or `/gp/aw/d/<ASIN>` on an amazon.* or amzn.com host), else null.
  * Pricekin never fetches these pages (Amazon blocks automatic price checks); their listings are `unsupported`.
  * @param url Any string; a non-URL returns null.
  */

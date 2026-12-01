@@ -15,34 +15,47 @@ type Latest = { status: string; age_days: number; product_id: string; listing_id
  * Deal stats for many products as seen by `viewerId`, in a constant 4 queries (A7: listings created by others count
  * only once 30 days old, unless the viewer created or tracks them). Never reads grabs or watches.
  * `current` = cheapest in-stock latest price across visible ok listings, else cheapest out-of-stock.
- * @param itemListingIds v0.18 A7 exception: listings linked to wishlist items the viewer can see, visible on top of the
- * predicate. Only wishlist's item reads pass it (`productsFor`); every other caller leaves it empty.
  */
-export async function getDealStatsBatch(productIds: string[], viewerId: string, itemListingIds: string[] = []): Promise<Map<string, DealStats>> {
+export async function getDealStatsBatch(productIds: string[], viewerId: string): Promise<Map<string, DealStats>> {
+  return statsBatch(productIds, { key: 'l.product_id', where: visibleListing('$2'), params: [viewerId] });
+}
+
+/**
+ * v0.18 A7 exception: stats of exactly these listings, each on its own (no visibility predicate), keyed by listing id;
+ * `productId` in each result is the listing id. Only wishlist's item reads call it, with the listing linked to an item
+ * the viewer can see (`productsFor`).
+ */
+export async function getListingStatsBatch(listingIds: string[]): Promise<Map<string, DealStats>> {
+  return statsBatch(listingIds, { key: 'l.id', where: 'true', params: [] });
+}
+
+/** Shared body: `key` groups listings (per product, or per listing); `where` + `params` ($2…) scope them. */
+async function statsBatch(productIds: string[], scope: { key: 'l.product_id' | 'l.id'; where: string; params: unknown[] }): Promise<Map<string, DealStats>> {
   const out = new Map<string, DealStats>();
   if (!productIds.length) return out;
   const [cur] = await query<{ value: unknown }>("select value from app_settings where key = 'currency'");
   const currency = typeof cur?.value === 'string' && cur.value ? cur.value : 'USD';
 
-  const visible = `(${visibleListing('$2')} or l.id = any($3::uuid[]))`;
+  const params = [productIds, ...scope.params];
+  const visible = `${scope.key} = any($1::uuid[]) and ${scope.where}`;
   const latest = await query<Latest>(
-    `select distinct on (l.id) l.status, extract(epoch from now() - pp.observed_at) / 86400 as age_days, l.product_id, l.id as listing_id, l.retailer, pp.price_cents, pp.in_stock, pp.list_price_cents
+    `select distinct on (l.id) l.status, extract(epoch from now() - pp.observed_at) / 86400 as age_days, ${scope.key} as product_id, l.id as listing_id, l.retailer, pp.price_cents, pp.in_stock, pp.list_price_cents
        from listings l join price_points pp on pp.listing_id = l.id
-      where l.product_id = any($1::uuid[]) and ${PRICEABLE('$4')} and ${visible}
+      where ${visible} and ${PRICEABLE(`$${params.length + 1}`)}
       order by l.id, pp.observed_at desc`,
-    [productIds, viewerId, itemListingIds, T.staleErrorDays],
+    [...params, T.staleErrorDays],
   );
   const series = await query<{ product_id: string; day: Date; cents: number }>(
-    `select l.product_id, date_trunc('day', pp.observed_at, 'UTC') as day, min(pp.price_cents)::int as cents
+    `select ${scope.key} as product_id, date_trunc('day', pp.observed_at, 'UTC') as day, min(pp.price_cents)::int as cents
        from price_points pp join listings l on l.id = pp.listing_id
-      where l.product_id = any($1::uuid[]) and ${visible} and pp.in_stock and pp.observed_at >= now() - interval '365 days'
+      where ${visible} and pp.in_stock and pp.observed_at >= now() - interval '365 days'
       group by 1, 2 order by 2`,
-    [productIds, viewerId, itemListingIds],
+    params,
   );
   const firsts = await query<{ product_id: string; first: Date }>(
-    `select l.product_id, min(pp.observed_at) as first from price_points pp join listings l on l.id = pp.listing_id
-      where l.product_id = any($1::uuid[]) and ${visible} group by 1`,
-    [productIds, viewerId, itemListingIds],
+    `select ${scope.key} as product_id, min(pp.observed_at) as first from price_points pp join listings l on l.id = pp.listing_id
+      where ${visible} group by 1`,
+    params,
   );
 
   for (const productId of productIds) {

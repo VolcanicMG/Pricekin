@@ -125,8 +125,15 @@ describe('v0.18 find a store link', () => {
   });
 });
 
-describe('v0.18 tracking limit on wishlist auto-track', () => {
-  it('the job stops quietly, the owner item says trackLimit, members never see it, and re-saving the link retries', async () => {
+describe('v0.18 untracked items and the tracking limit', () => {
+  /** What the worker does: run the queued track job for this item and delete its row. */
+  const runTrackJob = async (itemId: string) => {
+    await jobs['wishlist.track_item']!({ itemId }, sig);
+    await query(`delete from jobs where kind = 'wishlist.track_item' and payload->>'itemId' = $1`, [itemId]);
+  };
+  const note = async (u: TestUser, id: string) => (await call(itemRoute.GET, u, { params: { id } })).json.trackNote;
+
+  it('cap note while at the limit; still "untracked" (not gone) after untracking one; Track now re-queues and links; members never see it', async () => {
     const owner = await user('Owner');
     const giver = await user('Giver');
     const gid = await group(owner, giver);
@@ -139,16 +146,48 @@ describe('v0.18 tracking limit on wishlist auto-track', () => {
     );
     const url = `https://shop-${randomUUID()}.example/p/x`;
     const { json: created } = await call(itemsRoute.POST, owner, { body: { title: 'Lamp', url, groupIds: [gid] } });
-    await expect(jobs['wishlist.track_item']!({ itemId: created.id }, sig)).resolves.toBeUndefined();
-    expect((await call(itemRoute.GET, owner, { params: { id: created.id } })).json.trackLimit).toBe(true);
-    expect((await call(itemRoute.GET, giver, { params: { id: created.id } })).json).not.toHaveProperty('trackLimit');
+    expect(created.trackNote).toBeNull(); // job queued
+    await runTrackJob(created.id);
+    expect(await note(owner, created.id)).toBe('track_limit');
+    expect((await call(itemRoute.GET, giver, { params: { id: created.id } })).json).not.toHaveProperty('trackNote');
 
     await query('delete from listing_trackers where user_id = $1 and listing_id = (select id from listings where url = $2)', [owner.id, `https://bulk-wl.test/1-${tag}`]);
-    await query(`delete from jobs where kind = 'wishlist.track_item' and payload->>'itemId' = $1`, [created.id]);
+    expect(await note(owner, created.id)).toBe('untracked');
+    // Track now = re-save the same URL: re-queues the job, the note hides while it's pending
     expect((await call(itemRoute.PATCH, owner, { method: 'PATCH', params: { id: created.id }, body: { url } })).status).toBe(200);
-    await jobs['wishlist.track_item']!({ itemId: created.id }, sig);
+    expect(await note(owner, created.id)).toBeNull();
+    await runTrackJob(created.id);
     const after = (await call(itemRoute.GET, owner, { params: { id: created.id } })).json;
-    expect([after.trackLimit, typeof after.productId]).toEqual([false, 'string']);
+    expect([after.trackNote, typeof after.productId]).toEqual([null, 'string']);
     await query("delete from listings where retailer = 'bulk-wl.test'");
+  });
+
+  it('a parked (dead) track job counts as nothing queued', async () => {
+    const owner = await user();
+    const { json: created } = await call(itemsRoute.POST, owner, { body: { title: 'x', url: `https://shop-${randomUUID()}.example/p/y` } });
+    await query(`update jobs set run_at = 'infinity' where kind = 'wishlist.track_item' and payload->>'itemId' = $1`, [created.id]);
+    expect(await note(owner, created.id)).toBe('untracked');
+  });
+});
+
+describe('v0.18 each item prices from its own listing', () => {
+  it('two items on one product with different listings never show each other\'s price', async () => {
+    const owner = await user('Owner');
+    const giver = await user('Giver');
+    const gid = await group(owner, giver);
+    const urlA = `https://a-${randomUUID()}.example/p/${randomUUID()}`;
+    const urlB = `https://b-${randomUUID()}.example/p/${randomUUID()}`;
+    const a = await linkedItem(owner, gid, urlA);
+    const b = await linkedItem(owner, gid, urlB);
+    // put both listings on one product (as a trusted merge would), then price them differently
+    const [{ product_id: pid }] = await query<{ product_id: string }>('select product_id from items where id = $1', [a]) as [{ product_id: string }];
+    await query('update listings set product_id = $1 where url = $2', [pid, urlB]);
+    await query('update items set product_id = $1 where id = $2', [pid, b]);
+    await query("insert into price_points (listing_id, observed_at, price_cents, in_stock) select id, now(), case when url = $1 then 5000 else 3000 end, true from listings where url in ($1, $2)", [urlA, urlB]);
+    for (const viewer of [owner, giver]) {
+      const list = (await call(itemsRoute.GET, viewer, { path: viewer === owner ? '/api/items?owner=me' : `/api/items?group=${gid}` })).json;
+      const cents = (id: string) => list.find((i: { id: string }) => i.id === id).product.cents;
+      expect([cents(a), cents(b)]).toEqual([5000, 3000]);
+    }
   });
 });

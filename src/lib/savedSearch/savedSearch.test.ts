@@ -85,10 +85,11 @@ describe('saved-searches API', () => {
 
 describe('runSavedSearch', () => {
   it('records hits, watches and one notification per new match; reruns are quiet; schedule advances', async () => {
+    // a word sharing no trigrams with other suites' products ('hitzorb' fuzzy-matched e.g. 'Getzorb Fan', word_similarity 0.5)
     const o = await user();
-    const p1 = await prod('Hitzorb alpha', 1000);
-    const p2 = await prod('Hitzorb beta', 9000);
-    const s = await saved(o.id, 'hitzorb', { maxCents: 5000 });
+    const p1 = await prod('Vexqulm alpha', 1000);
+    const p2 = await prod('Vexqulm beta', 9000);
+    const s = await saved(o.id, 'vexqulm', { maxCents: 5000 });
     const upsert = vi.spyOn(seams, 'upsertWatch');
     const notify = vi.spyOn(seams, 'notify');
 
@@ -96,7 +97,7 @@ describe('runSavedSearch', () => {
     expect(upsert).toHaveBeenCalledTimes(1);
     expect(upsert).toHaveBeenCalledWith(o.id, p1.id, 5000, s.id, expect.anything());
     expect(notify).toHaveBeenCalledTimes(1);
-    expect(notify).toHaveBeenCalledWith(o.id, 'search_match', { searchId: s.id, q: 'hitzorb', productId: p1.id, title: 'Hitzorb alpha' }, expect.anything());
+    expect(notify).toHaveBeenCalledWith(o.id, 'search_match', { searchId: s.id, q: 'vexqulm', productId: p1.id, title: 'Vexqulm alpha' }, expect.anything());
     expect(await query('select 1 from saved_search_hits where saved_search_id = $1 and product_id = $2', [s.id, p2.id])).toHaveLength(0);
 
     expect(await runSavedSearch(s)).toEqual({ newMatches: 0 });

@@ -205,7 +205,7 @@ export async function myGrabs(userId: string): Promise<MyGrab[]> {
       order by g.created_at, g.id`,
     [userId],
   );
-  const products = await productsFor(rows, userId);
+  const products = await productsFor(rows.map((r) => ({ ...r, id: r.item_id })), userId);
   return rows.map((r) => ({
     grab: toOwnGrab(r),
     item: {
@@ -217,7 +217,7 @@ export async function myGrabs(userId: string): Promise<MyGrab[]> {
       status: r.status,
       occasion: r.occasion_id ? { id: r.occasion_id, name: r.occasion_name!, onDate: r.on_date! } : null,
       groupIds: r.group_ids,
-      product: (r.product_id && products.get(r.product_id)) || null,
+      product: products.get(r.item_id) ?? null,
     },
   }));
 }

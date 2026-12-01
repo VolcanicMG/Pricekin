@@ -1,6 +1,7 @@
 'use client';
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
+import { AMAZON_RETAILER } from '@/lib/ingest/cleanUrl';
 import type { MyListingRow, Watch } from '@/lib/types';
 import { api, ApiFailure, errorText, money, useApi, when } from '../api';
 import { ConfirmButton, Note, useAction } from '../forms';
@@ -70,7 +71,7 @@ export function TrackingView() {
               {pending ? <Status label="Checking the page…" tone="accent" live /> : <span>Tracking.</span>}
               <Link prefetch={false} href={`/products/${done.productId}`}>View the product →</Link>
             </span>
-            {row?.status === 'unsupported' && /^amazon\./.test(row.retailer) && <span className="small">Amazon blocks automatic price checks, so Pricekin won&apos;t check this page. The product page links to its price history.</span>}
+            {row?.status === 'unsupported' && AMAZON_RETAILER.test(row.retailer) && <span className="small">Amazon blocks automatic price checks, so Pricekin won&apos;t check this page. The product page links to its price history.</span>}
             {done.cleanedAffiliateTag && <span className="small">Link cleaned: tracking or affiliate parameters removed. Pricekin never adds affiliate links.</span>}
           </div>
         )}
@@ -94,7 +95,7 @@ export function TrackingView() {
                       <ListingStatus status={l.status} />
                       {l.lastCheckedAt ? <span className="dim mono">checked {when(l.lastCheckedAt, true)}</span> : l.status === 'unsupported' ? <span className="dim">not checked</span> : <Status label="Checking…" tone="accent" live />}
                     </span>
-                    {l.status === 'unsupported' && !/^amazon\./.test(l.retailer) && <RecheckButton listingId={l.listingId} onDone={() => void listings.reload()} />}
+                    {l.status === 'unsupported' && !AMAZON_RETAILER.test(l.retailer) && <RecheckButton listingId={l.listingId} onDone={() => void listings.reload()} />}
                     <ConfirmButton confirm="Untrack" disabled={act.busy} onConfirm={() => void act.run(async () => {
                       await api(`/api/listings/${encodeURIComponent(l.listingId)}/track`, { method: 'DELETE' });
                       listings.setData((d) => d?.filter((x) => x.listingId !== l.listingId));

@@ -14,6 +14,14 @@ export class GoneError extends Error {
   }
 }
 
+/** v0.18: the product page body itself exceeded MAX_HTML_BYTES (thrown only by the JSON-LD page fetch). Counts toward `unsupported`. */
+export class PageTooLargeError extends Error {
+  constructor(message = 'product page too large') {
+    super(message);
+    this.name = 'PageTooLargeError';
+  }
+}
+
 /**
  * Error text safe to store or log (C2-4): query strings stripped from URLs, credential-looking
  * `key=value` pairs and bearer tokens redacted, capped.

@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { afterAll, afterEach, describe, expect, it } from 'vitest';
 import { createSession } from '@/lib/auth/session';
 import { pool, query } from '@/lib/db';
@@ -152,6 +153,25 @@ describe('POST /api/track', () => {
     // another paste of the same ASIN (different slug) joins that listing
     const r2 = await (await post(v.cookie, { url: `https://amazon.com/dp/${asin}` })).json();
     expect(r2.listingId).toBe(b.listingId);
+  });
+
+  it('migration 012 backfills the ASIN on existing Amazon listings (one per ASIN), parks them, and a new paste joins', async () => {
+    const u = await signedIn();
+    const asin = `B0MG${String(n).padStart(6, '0')}`;
+    const [p] = await query<{ id: string }>("insert into products (title) values ('amz old') returning id");
+    const ids = [];
+    for (const path of [`/Old-Slug/dp/${asin}?th=1`, `/gp/aw/d/${asin}`]) {
+      const [l] = await query<{ id: string }>("insert into listings (product_id, retailer, url, status, fail_count, created_by) values ($1, 'amazon.com', $2, 'error', 1, $3) returning id", [p!.id, `https://www.amazon.com${path}`, u.id]);
+      ids.push(l!.id);
+    }
+    // the migration's data statements, re-run against these rows (the schema part already ran at setup)
+    const sql = readFileSync(new URL('../../../db/migrations/012_listing_unsupported.sql', import.meta.url), 'utf8');
+    for (const stmt of sql.split(';').map((x) => x.replace(/^\s*--.*$/gm, '').trim()).filter((x) => /^(with|update)\b/.test(x))) await query(stmt);
+    const rows = await query<{ external_id: string | null; status: string }>('select external_id, status from listings where id = any($1::uuid[]) order by id', [ids]);
+    expect(rows.map((r) => r.status)).toEqual(['unsupported', 'unsupported']);
+    expect(rows.filter((r) => r.external_id === asin)).toHaveLength(1);
+    const joined = await (await post(u.cookie, { url: `https://www.amazon.com/New-Slug/dp/${asin}` })).json();
+    expect(ids).toContain(joined.listingId);
   });
 
   it('C1-2: a later paster\'s tagged URL does not flag an existing clean listing', async () => {

@@ -3,6 +3,7 @@ import { generateVAPIDKeys } from 'web-push';
 import { audit } from '@/lib/audit/audit';
 import { getSecret, setSecret } from '@/lib/crypto/secrets';
 import { query, tx } from '@/lib/db';
+import { HttpError } from '@/lib/http/errors';
 import { putSetting } from './settings';
 
 /**
@@ -23,9 +24,12 @@ export async function pushStatus(): Promise<{ enabled: boolean; vapidPublicKey: 
  * POST /api/admin/push (no step-up, v0.18) turns sending on, reusing the existing keypair so devices keep their
  * subscriptions; it generates one only when none exists. POST /api/admin/push/rotate (step-up) always replaces the
  * pair (private key → `app_secrets`, public → `app_settings.push`), which invalidates every subscription. One
- * transaction with its audit; idempotent unless `rotate`.
+ * transaction with its audit; idempotent unless `rotate`. Generating a pair writes a secret, so it needs a fresh
+ * step-up (C5) even on the plain enable path when no usable pair exists yet.
+ * @param steppedUp Whether the caller's session has a fresh step-up.
+ * @throws HttpError step_up_required when a new pair would be generated without a fresh step-up.
  */
-export async function enablePush(actorId: string, ipPrefix: string, rotate: boolean): Promise<{ enabled: true; vapidPublicKey: string }> {
+export async function enablePush(actorId: string, ipPrefix: string, rotate: boolean, steppedUp: boolean): Promise<{ enabled: true; vapidPublicKey: string }> {
   return tx(async (c) => {
     await query("select pg_advisory_xact_lock(hashtext('pricekin:push'))", [], c);
     const now = await pushStatus(); // read under the lock: a concurrent enable may have won it first
@@ -36,6 +40,7 @@ export async function enablePush(actorId: string, ipPrefix: string, rotate: bool
       }
       return { enabled: true, vapidPublicKey: now.vapidPublicKey };
     }
+    if (!steppedUp) throw new HttpError('step_up_required');
     const { publicKey, privateKey } = generateVAPIDKeys();
     await setSecret('vapid_private_key', privateKey, actorId, { ipPrefix, db: c });
     await putSetting('push', { vapidPublicKey: publicKey } satisfies PushSetting, actorId, c);

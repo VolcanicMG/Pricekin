@@ -2,18 +2,17 @@ import 'server-only';
 import { pool, query, tx } from '@/lib/db';
 import { HttpError } from '@/lib/http/errors';
 import type { OnPriceChange, PriceChange } from '@/lib/types';
-import { SafeFetchError } from '@/lib/net/safeFetch';
 import {
   BLOCKED_AFTER, CHECK_INTERVAL_MS, ERROR_BACKOFF_BASE_MS, ERROR_BACKOFF_MAX_MS, EXTRACT_TIMEOUT_MS, UNSUPPORTED_AFTER,
 } from './caps';
 import { amazonAsin, hasAffiliateParams, isRedirectLink, REDIRECT_LINK_MESSAGE } from './cleanUrl';
 import { ingestDeps } from './deps';
-import { BlockedError, GoneError, safeMessage } from './errors';
+import { BlockedError, GoneError, PageTooLargeError, safeMessage } from './errors';
 import type { Extracted } from './adapters/types';
 import { attachProduct, enqueueImage } from './match';
 import { notifyPriceChange } from './priceChange';
 
-type Row = { id: string; product_id: string; retailer: string; url: string; external_id: string | null; status: string; fail_count: number };
+type Row = { id: string; product_id: string; retailer: string; url: string; external_id: string | null; status: string; fail_count: number; too_large_count: number };
 
 /** Next healthy check: the base interval, jittered +-20 %. */
 export function nextInterval(): number {
@@ -29,8 +28,8 @@ export function backoff(failCount: number): number {
  * Checks one listing: extract -> price point -> status/schedule -> `notify` when price or stock
  * changed. 403/429 count toward `blocked`; 404/410 -> `gone`; other failures back off. A page that
  * redirected onto a shortener/redirector or an affiliate-tagged URL is `gone` (R1: we never keep a redirector).
- * v0.18: only definite signals park a listing as `unsupported`: an Amazon product page (never fetched) and a body over
- * MAX_HTML_BYTES once fail_count reaches UNSUPPORTED_AFTER. A page with no readable product (maybe a bot wall) stays
+ * v0.18: only definite signals park a listing as `unsupported`: an Amazon product page (never fetched) and the product
+ * page body over MAX_HTML_BYTES (`PageTooLargeError`) UNSUPPORTED_AFTER times (`too_large_count`, reset on success). A page with no readable product (maybe a bot wall) stays
  * `error`, backing off to at most once a day.
  * Extraction and write failures are recorded (backoff), not thrown; only an abort (worker shutdown) or a
  * failure while recording throws.
@@ -39,7 +38,7 @@ export function backoff(failCount: number): number {
  * @param deps `notify` overrides `notifyPriceChange` (which delegates to wishlist's `onPriceChange`); tests inject it.
  */
 export async function checkListing(listingId: string, signal: AbortSignal, deps: { notify?: OnPriceChange } = {}): Promise<void> {
-  const [l] = await query<Row>('select id, product_id, retailer, url, external_id, status, fail_count from listings where id = $1', [listingId]);
+  const [l] = await query<Row>('select id, product_id, retailer, url, external_id, status, fail_count, too_large_count from listings where id = $1', [listingId]);
   if (!l || (l.status !== 'ok' && l.status !== 'error')) return;
   if (amazonAsin(l.url)) {
     await pool.query("update listings set status = 'unsupported', last_checked_at = now(), next_check_at = 'infinity' where id = $1", [l.id]);
@@ -97,7 +96,7 @@ async function write(l: Row, ex: Extracted): Promise<PriceChange | null> {
       [l.id, ex.priceCents, ex.inStock, ex.listPriceCents],
     );
     await db.query(
-      `update listings set status = 'ok', fail_count = 0, last_checked_at = now(),
+      `update listings set status = 'ok', fail_count = 0, too_large_count = 0, last_checked_at = now(),
               next_check_at = now() + make_interval(secs => $2::float8) where id = $1`,
       [l.id, nextInterval() / 1000],
     );
@@ -120,20 +119,22 @@ async function recordFailure(l: Row, err: unknown): Promise<void> {
     console.error(JSON.stringify({ msg: 'listing gone', listingId: l.id, retailer: l.retailer, error: safeMessage(err, 200) }));
     return;
   }
-  const tooLarge = err instanceof SafeFetchError && err.reason === 'too_large';
-  const status = err instanceof BlockedError && fails >= BLOCKED_AFTER ? 'blocked' : tooLarge && fails >= UNSUPPORTED_AFTER ? 'unsupported' : 'error';
+  // only the product page body itself counts (robots.txt and Shopify sub-fetches never throw PageTooLargeError)
+  const tooLarge = l.too_large_count + (err instanceof PageTooLargeError ? 1 : 0);
+  const status = err instanceof BlockedError && fails >= BLOCKED_AFTER ? 'blocked' : err instanceof PageTooLargeError && tooLarge >= UNSUPPORTED_AFTER ? 'unsupported' : 'error';
   await pool.query(
-    `update listings set status = $2, fail_count = $3, last_checked_at = now(),
+    `update listings set status = $2, fail_count = $3, too_large_count = $5, last_checked_at = now(),
             next_check_at = case when $2 = 'error' then now() + make_interval(secs => $4::float8) else 'infinity'::timestamptz end
       where id = $1`,
-    [l.id, status, fails, backoff(fails) / 1000],
+    [l.id, status, fails, backoff(fails) / 1000, tooLarge],
   );
   console.error(JSON.stringify({ msg: 'listing check failed', listingId: l.id, retailer: l.retailer, kind: (err as Error)?.name, error: safeMessage(err, 200) }));
 }
 
 /**
- * v0.18 "Check again" (`POST /api/listings/:id/recheck`): an `unsupported` listing gets one more check, due now, with
- * fail_count one short of UNSUPPORTED_AFTER (another too-large page parks it again at once; a success makes it `ok`).
+ * v0.18 "Check again" (`POST /api/listings/:id/recheck`): an `unsupported` listing gets one more check, due now.
+ * `fail_count` resets (a transient 403/429 can't park it as blocked); `too_large_count` sits one short of
+ * UNSUPPORTED_AFTER, so another too-large page parks it again at once and a success makes it `ok`.
  * @param listingId Listing id (a uuid).
  * @param viewer The caller; must track the listing or be an admin.
  * @throws HttpError not_found (no such listing, or not theirs), conflict (not unsupported, or an Amazon page).
@@ -147,7 +148,8 @@ export async function recheckListing(listingId: string, viewer: { userId: string
   if (!l) throw new HttpError('not_found');
   if (amazonAsin(l.url)) throw new HttpError('conflict', 409, 'Amazon blocks automatic price checks');
   const rows = await query(
-    `update listings set status = 'error', fail_count = $2, next_check_at = now() where id = $1 and status = 'unsupported' returning 1`,
+    `update listings set status = 'error', fail_count = 0, too_large_count = $2, next_check_at = now()
+      where id = $1 and status = 'unsupported' returning 1`,
     [listingId, UNSUPPORTED_AFTER - 1],
   );
   if (!rows.length) throw new HttpError('conflict', 409, 'this listing is already being checked');

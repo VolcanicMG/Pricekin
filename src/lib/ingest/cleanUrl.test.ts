@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { cleanUrl, hasAffiliateParams, isRedirectLink, retailerOf, vouchedUrl } from './cleanUrl';
+import { amazonAsin, cleanUrl, hasAffiliateParams, isRedirectLink, retailerOf, vouchedUrl } from './cleanUrl';
 
 const T = 'https://www.target.com/p/widget/-/A-123?color=red';
 
@@ -117,5 +117,19 @@ describe('R1 v0.15: redirector / affiliate / vouched-link predicates', () => {
     expect(vouchedUrl({ url, status: 'ok', hasPrice: false })).toBeNull();
     expect(vouchedUrl({ url, status: 'gone', hasPrice: true })).toBeNull();
     expect(vouchedUrl({ url, status: 'blocked', hasPrice: true })).toBeNull();
+  });
+});
+
+describe('v0.18 amazonAsin', () => {
+  it('recognises /dp/, /gp/product/, /gp/aw/d/ on amazon.* and amzn.com, anchored', () => {
+    expect(amazonAsin('https://www.amazon.com/Thing/dp/B0FLYDJHB4?psc=1')).toBe('B0FLYDJHB4');
+    expect(amazonAsin('https://www.amazon.co.uk/gp/product/b0flydjhb4')).toBe('B0FLYDJHB4');
+    expect(amazonAsin('https://www.amazon.de/gp/aw/d/B0FLYDJHB4/')).toBe('B0FLYDJHB4');
+    expect(amazonAsin('https://amzn.com/dp/B0FLYDJHB4')).toBe('B0FLYDJHB4');
+    expect(amazonAsin('https://www.amzn.com/dp/B0FLYDJHB4')).toBe('B0FLYDJHB4');
+    expect(amazonAsin('https://amazon.com.evil.example/dp/B0FLYDJHB4')).toBeNull();
+    expect(amazonAsin('https://notamzn.com/dp/B0FLYDJHB4')).toBeNull();
+    expect(amazonAsin('https://www.amazon.com/s?k=tv')).toBeNull();
+    expect(amazonAsin('not a url')).toBeNull();
   });
 });
