@@ -13,7 +13,8 @@ RUN set -eu; \
     "https://github.com/VolcanicMG/depguard/releases/download/v1.4.0/guard-linux-$TARGETARCH"; \
   echo "$sum  /tmp/guard" | sha256sum -c -; \
   install -m 0755 /tmp/guard /usr/local/bin/guard; rm /tmp/guard
-COPY package.json package-lock.json .npmrc .guardrc ./
+# guard decisions (waivers, script approvals) ride along when present; the [s] globs match nothing otherwise.
+COPY package.json package-lock.json .npmrc .guardrc .guard-ignore[s] .guard-approval[s] ./
 # The slim image has no system CA store; guard (Go) gets Node's bundled roots instead.
 # ponytail: guard's proxy caps each upstream fetch at 60s incl. body. One socket keeps the 35-43 MB next/swc
 # tarballs under it (3 truncated swc, an optional dep npm then drops silently). Below ~0.8 MB/s it still fails
