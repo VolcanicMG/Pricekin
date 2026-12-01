@@ -5,17 +5,23 @@ import { amazonAsin, cleanUrl, hasAffiliateParams, isRedirectLink, retailerOf } 
 /** Most product candidates kept from one search. */
 export const MAX_WEB_CANDIDATES = 12;
 
-/** Major retailers whose search-found product URLs may be links without a page check (v0.21 R1 exception). */
-export const LINKABLE_RETAILERS: ReadonlySet<string> = new Set(['amazon.com', 'walmart.com', 'target.com', 'bestbuy.com']);
 const AMAZON_STORES = new Set(['amazon.com', 'amazon.ca', 'amazon.co.uk', 'amazon.com.au']);
+/** Major retailers whose search-found product URLs may be links without a page check (v0.21 R1 exception). */
+export const LINKABLE_RETAILERS: ReadonlySet<string> = new Set(['walmart.com', 'target.com', 'bestbuy.com', ...AMAZON_STORES]);
 
 // path segments that mark a listing, editorial or search page rather than one product
 const NOT_PRODUCT = new Set([
-  'search', 's', 'category', 'categories', 'c', 'cp', 'browse', 'shop', 'blog', 'blogs', 'news', 'review', 'reviews',
+  'search', 's', 'category', 'categories', 'browse', 'blog', 'blogs', 'news', 'review', 'reviews',
   'product-reviews', 'compare', 'deals', 'guide', 'guides', 'article', 'articles', 'forum', 'forums', 'community',
-  'questions', 'answers', 'help', 'brand', 'brands', 'tag', 'tags',
+  'questions', 'answers', 'help', 'tag', 'tags',
 ]);
-const GENERIC_MARKER = new Set(['p', 'product', 'products', 'item']);
+// p/product/products/item, plus Lowe's /pd/, eBay /itm/, Etsy /listing/
+const GENERIC_MARKER = new Set(['p', 'product', 'products', 'item', 'pd', 'itm', 'listing']);
+// editorial and review sites: their /product/ pages review things, they don't sell them
+const EDITORIAL = ['substack.com', 'medium.com', 'soundguys.com', 'rtings.com', 'nytimes.com', 'cnet.com', 'techradar.com',
+  'tomsguide.com', 'pcmag.com', 'theverge.com', 'engadget.com', 'wired.com', 'consumerreports.org', 'reddit.com',
+  'youtube.com', 'wikipedia.org', 'bestreviews.com', 'whathifi.com', 'gearpatrol.com', 'outdoorgearlab.com'];
+const editorial = (host: string) => EDITORIAL.some((d) => host === d || host.endsWith(`.${d}`));
 
 /**
  * The store + product key of a product page URL, else null (not a product page). Known stores need their own id:
@@ -76,7 +82,7 @@ export function filterProductHits(hits: { url: string; title: string }[]): WebCa
       if ((raw.protocol !== 'https:' && raw.protocol !== 'http:') || raw.port || raw.username || raw.password) continue;
       const host = raw.hostname.replace(/\.$/, '');
       if (!host.includes('.') || /^[\d.]+$/.test(host) || host.startsWith('[')) continue;
-      if (isRedirectLink(raw.href) || hasAffiliateParams(raw.href)) continue;
+      if (isRedirectLink(raw.href) || hasAffiliateParams(raw.href) || editorial(host.toLowerCase())) continue;
       u = new URL(cleanUrl(raw.href).url);
       if (isRedirectLink(u.href) || retailerOf(u.href) !== retailerOf(raw.href)) continue;
     } catch {
@@ -91,22 +97,29 @@ export function filterProductHits(hits: { url: string; title: string }[]): WebCa
 }
 
 /**
- * v0.21 R1 exception: a search-found URL that may render as a link without a page check. Only https on the default port
- * at amazon.com / walmart.com / target.com / bestbuy.com (or their `www.`), a product page by `productKey`, already
- * canonical (`cleanUrl` changes nothing), no redirector, no affiliate params. Rendered with `rel="noopener noreferrer nofollow"`.
- * @returns The URL, or null (show it as plain text).
+ * v0.21 R1 exception: the link a search-found URL nobody checked may render as. Never the search URL itself (any query
+ * param could be a tracker): a URL rebuilt from the product id on an allow-listed major retailer, so nothing else survives:
+ * `https://www.walmart.com/ip/<id>`, `https://www.target.com/p/-/A-<tcin>`, `https://www.bestbuy.com/site/<sku>.p?skuId=<sku>`,
+ * `https://www.amazon.<tld>/dp/<ASIN>` (amazon.com/.ca/.co.uk/.com.au). The input must be on that store's own host (or
+ * `www.`), default port, no redirector or affiliate params. Rendered with `rel="noopener noreferrer nofollow"`; also the URL
+ * "Add to wishlist" / "Use this link" save for an unchecked result.
+ * @returns The rebuilt URL, or null (show the result as plain text, with no save action).
  */
 export function linkableWebUrl(url: string): string | null {
   try {
     const u = new URL(url);
-    if (u.protocol !== 'https:' || u.port || u.username || u.password || u.href !== url) return null;
+    if ((u.protocol !== 'https:' && u.protocol !== 'http:') || u.port || u.username || u.password) return null;
     const retailer = retailerOf(u.href);
     const host = u.hostname.toLowerCase();
     if (!LINKABLE_RETAILERS.has(retailer) || (host !== retailer && host !== `www.${retailer}`)) return null;
     if (isRedirectLink(u.href) || hasAffiliateParams(u.href)) return null;
-    const clean = cleanUrl(u.href);
-    if (clean.stripped || clean.url !== u.href) return null;
-    return productKey(u) ? u.href : null;
+    const id = productKey(new URL(cleanUrl(u.href).url))?.slice(retailer.length + 1);
+    if (!id) return null;
+    if (retailer === 'walmart.com') return `https://www.walmart.com/ip/${id}`;
+    if (retailer === 'target.com') return `https://www.target.com/p/-/A-${id}`;
+    // Best Buy's newer /product/<slug>/<code> URLs have no sku to rebuild from
+    if (retailer === 'bestbuy.com') return /^\d+$/.test(id) ? `https://www.bestbuy.com/site/${id}.p?skuId=${id}` : null;
+    return `https://www.${retailer}/dp/${id}`;
   } catch {
     return null;
   }

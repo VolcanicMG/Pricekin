@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { amazonAsin, cleanUrl, hasAffiliateParams, isRedirectLink, retailerOf, vouchedUrl } from './cleanUrl';
+import { amazonAsin, camelUrlFor, cleanUrl, hasAffiliateParams, isAmazonHost, isRedirectLink, retailerOf, vouchedUrl } from './cleanUrl';
 
 const T = 'https://www.target.com/p/widget/-/A-123?color=red';
 
@@ -104,6 +104,23 @@ describe('R1 v0.15: redirector / affiliate / vouched-link predicates', () => {
     }
     expect(hasAffiliateParams('https://www.amazon.com/dp/B0ABC12345?tag=x-20')).toBe(true);
     expect(hasAffiliateParams('https://shop.example/p?tag=x&utm_source=y')).toBe(false);
+  });
+
+  it('v0.21: strips Target/Walmart affiliate ids (flagged) and Bing/Target/Walmart click trackers (not flagged)', () => {
+    expect(cleanUrl('https://www.target.com/p/x/-/A-81234567?clkid=a&afid=b&lnm=c&ref=keep').url).toBe('https://www.target.com/p/x/-/A-81234567?ref=keep');
+    expect(cleanUrl('https://www.walmart.com/ip/x/123456?sourceid=imp_1&veh=aff').url).toBe('https://www.walmart.com/ip/x/123456');
+    expect(cleanUrl('https://www.kohls.com/product/prd-1/x.jsp?msockid=abc').url).toBe('https://www.kohls.com/product/prd-1/x.jsp');
+    for (const k of ['afid', 'clkid', 'veh']) expect(hasAffiliateParams(`https://shop.example/p?${k}=1`), k).toBe(true);
+    for (const k of ['msockid', 'lnm', 'sourceid']) expect(hasAffiliateParams(`https://shop.example/p?${k}=1`), k).toBe(false);
+  });
+
+  it('v0.21: camelcamelcamel per Amazon store, none for stores it does not cover; isAmazonHost', () => {
+    expect(camelUrlFor('https://www.amazon.com/dp/B09XS7JWHH')).toBe('https://camelcamelcamel.com/product/B09XS7JWHH');
+    expect(camelUrlFor('https://www.amazon.ca/dp/B09XS7JWHH')).toBe('https://ca.camelcamelcamel.com/product/B09XS7JWHH');
+    expect(camelUrlFor('https://www.amazon.co.uk/x/dp/B09XS7JWHH')).toBe('https://uk.camelcamelcamel.com/product/B09XS7JWHH');
+    expect(camelUrlFor('https://www.amazon.in/dp/B09XS7JWHH')).toBeNull();
+    for (const h of ['www.amazon.com', 'amazon.co.uk', 'amzn.to', 'smile.amazon.com']) expect(isAmazonHost(h), h).toBe(true);
+    for (const h of ['m.media-amazon.com', 'notamazon.com', 'amazon.com.evil.example']) expect(isAmazonHost(h), h).toBe(false);
   });
 
   it('awin unwrap matches the path case-insensitively', () => {

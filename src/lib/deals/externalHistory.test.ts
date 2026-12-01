@@ -10,8 +10,10 @@ const link = (asin: string) => ({ label: 'camelcamelcamel', url: `https://camelc
 describe('externalHistoryFor', () => {
   it('uses external_id, else /dp/ and /gp/product/ paths', () => {
     expect(externalHistoryFor([L('amazon.com', 'https://amazon.com/x', 'B08N5WRWNW')])).toEqual(link('B08N5WRWNW'));
-    expect(externalHistoryFor([L('amazon.co.uk', 'https://www.amazon.co.uk/Some-Title/dp/B08N5WRWNW/ref=x?th=1')])).toEqual(link('B08N5WRWNW'));
-    expect(externalHistoryFor([L('amazon.de', 'https://amazon.de/gp/product/B08N5WRWNW')])).toEqual(link('B08N5WRWNW'));
+    // v0.21: each Amazon store's own camelcamelcamel site; a store it doesn't cover gets no link
+    expect(externalHistoryFor([L('amazon.co.uk', 'https://www.amazon.co.uk/Some-Title/dp/B08N5WRWNW/ref=x?th=1')])).toEqual({ label: 'camelcamelcamel', url: 'https://uk.camelcamelcamel.com/product/B08N5WRWNW' });
+    expect(externalHistoryFor([L('amazon.de', 'https://amazon.de/gp/product/B08N5WRWNW')])).toEqual({ label: 'camelcamelcamel', url: 'https://de.camelcamelcamel.com/product/B08N5WRWNW' });
+    expect(externalHistoryFor([L('amazon.in', 'https://www.amazon.in/dp/B08N5WRWNW')])).toBeNull();
   });
   it('null for non-Amazon, bad ASIN, or no ASIN', () => {
     expect(externalHistoryFor([L('shop.example', 'https://shop.example/dp/B08N5WRWNW', 'B08N5WRWNW')])).toBeNull();

@@ -34,6 +34,18 @@ describe('robots parsing', () => {
 describe('createPoliteFetch', () => {
   const opts = { hostIntervalMs: 0 };
 
+  it('v0.21 L1: a redirect into Amazon is never followed (no request to Amazon, not even robots.txt)', async () => {
+    const a = fake({ 'https://shop.test/p': { status: 302, body: '' } });
+    const safe: SafeFetch = async (url, o) => {
+      if (url === 'https://shop.test/p') return new Response('', { status: 302, headers: { location: 'https://www.amazon.com/dp/B09XS7JWHH' } });
+      return a.safe(url, o);
+    };
+    const calls: string[] = [];
+    const spy: SafeFetch = async (url, o) => { calls.push(url); return safe(url, o); };
+    await expect(createPoliteFetch(spy, opts)('https://shop.test/p')).rejects.toThrow(/Amazon is never fetched/);
+    expect(calls.some((u) => /amazon/.test(u))).toBe(false);
+  });
+
   it('v0.21: sends standard Accept / Accept-Language / Accept-Encoding on robots and page requests, never a UA', async () => {
     const sent: (Record<string, string> | undefined)[] = [];
     const safe: SafeFetch = async (url, o) => {

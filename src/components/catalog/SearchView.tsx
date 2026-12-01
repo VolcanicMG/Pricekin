@@ -143,7 +143,7 @@ function WebSection({ run, onRun }: { run: { data?: WebSearchResult; error?: unk
       ) : run.error ? (
         <Note error={run.error} />
       ) : !run.data ? (
-        <p className="dim label" role="status">Searching the web… <span className="hint">checking store pages can take up to half a minute</span></p>
+        <p className="dim label" role="status">Searching the web… <span className="hint">checking store pages can take up to a minute</span></p>
       ) : (
         <WebResultsList data={run.data} />
       )}

@@ -1,7 +1,7 @@
 import 'server-only';
 import { query } from '@/lib/db';
 import { HttpError } from '@/lib/http/errors';
-import { AMAZON_RETAILER, amazonAsin, vouchedUrl } from '@/lib/ingest/cleanUrl';
+import { AMAZON_RETAILER, amazonAsin, camelUrlForAsin, vouchedUrl } from '@/lib/ingest/cleanUrl';
 import { searchFallbackOn } from '@/lib/ingest/searchPrice';
 import type { FailReason, ListingStatus, PriceHistory, ProductPage } from '@/lib/types';
 import { getDealStats, resolveProductId } from './stats';
@@ -18,7 +18,8 @@ export function externalHistoryFor(listings: { retailer: string; url: string; ex
     if (!AMAZON_RETAILER.test(l.retailer)) continue;
     const id = l.external_id?.toUpperCase() ?? '';
     const asin = ASIN.test(id) ? id : amazonAsin(l.url);
-    if (asin) return { label: 'camelcamelcamel', url: `https://camelcamelcamel.com/product/${asin}` };
+    const url = asin ? camelUrlForAsin(l.retailer, asin) : null;
+    if (url) return { label: 'camelcamelcamel', url };
   }
   return null;
 }

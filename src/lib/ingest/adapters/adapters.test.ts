@@ -73,6 +73,26 @@ describe('jsonld', () => {
     await expect(extract(lookalike, net({ [lookalike.href]: { body: fx('walmart-nextdata.html') } }).f, sig())).rejects.toThrow(/no schema.org Product/);
   });
 
+  it('v0.21 L6: the Walmart fallback matches the item id of the final URL after redirects', async () => {
+    const from = new URL('https://www.walmart.com/ip/old-listing/111111111');
+    const to = 'https://www.walmart.com/ip/LEGO-Ideas-Wallace-Gromit-Building-Set-21371/21173973025';
+    const safe: SafeFetch = async (url) => url === from.href
+      ? new Response('', { status: 301, headers: { location: to } })
+      : url === to ? new Response(fx('walmart-nextdata.html')) : new Response('nf', { status: 404 });
+    const ex = await extract(from, createPoliteFetch(safe, { hostIntervalMs: 0 }), sig());
+    expect(ex).toMatchObject({ externalId: '21173973025', priceCents: 16927, finalUrl: to });
+  });
+
+  it("v0.21 L2: reports the chosen offer's own url (else its seller's), resolved against the page", async () => {
+    const page = (offer: string) => `<script type="application/ld+json">{"@type":"Product","name":"Hiker Sock","offers":${offer}}</script>`;
+    const u = new URL('https://reviews.example/product/hiker-sock');
+    const run = async (offer: string) => (await extract(u, net({ [u.href]: { body: page(offer) } }).f, sig())).offerUrl;
+    expect(await run('{"price":"25.00","url":"https://www.amazon.com/dp/B00ADGAUL6"}')).toBe('https://www.amazon.com/dp/B00ADGAUL6');
+    expect(await run('{"price":"25.00","seller":{"@type":"Organization","url":"https://darntough.com/"}}')).toBe('https://darntough.com/');
+    expect(await run('{"price":"25.00","url":"/product/hiker-sock"}')).toBe('https://reviews.example/product/hiker-sock');
+    expect(await run('{"price":"25.00"}')).toBeUndefined();
+  });
+
   it('propagates blocked and gone', async () => {
     const u = new URL('https://shop.example.com/x');
     await expect(extract(u, net({ [u.href]: { status: 403, body: '' } }).f, sig())).rejects.toBeInstanceOf(BlockedError);

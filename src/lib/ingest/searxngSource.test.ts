@@ -64,6 +64,15 @@ describe('searxngSource', () => {
     expect(calls[0]!.init.redirect).toBe('error');
     expect(calls[1]!.url).toBe('http://searxng:8080/healthz');
   });
+  it('v0.21: one pooled dispatcher per base URL, reused across sources', async () => {
+    const seen: unknown[] = [];
+    searxngDeps.fetch = (async (_url: string, init: { dispatcher?: unknown }) => { seen.push(init.dispatcher); return new Response('{"results":[]}'); }) as typeof searxngDeps.fetch;
+    await searxngSource('http://searxng:8080').search('a', sig);
+    await searxngSource('http://searxng:8080').search('b', sig);
+    await searxngSource('http://other-searxng:8080').search('c', sig);
+    expect(seen[0]).toBe(seen[1]);
+    expect(seen[2]).not.toBe(seen[0]);
+  });
   it('generic errors; oversized bodies refused', async () => {
     searxngDeps.fetch = (async () => { throw new Error('ECONNREFUSED 10.0.0.5'); }) as typeof searxngDeps.fetch;
     await expect(searxngSource('http://searxng:8080').search('q', sig)).rejects.toThrow(/^searxng: request failed$/);

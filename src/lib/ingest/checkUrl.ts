@@ -14,6 +14,8 @@ import { assertPublicTarget } from './track';
 export type CheckedPage = {
   url: string; title: string; priceCents: number; currency: string; inStock: boolean;
   imageUrl: string | null; retailer: string; externalId: string | null; checkedAt: string;
+  /** v0.21: the store the page's offer points at (`retailerOf` its offer/seller URL), when the page names one. */
+  offerRetailer?: string | null;
 };
 
 /** Why a check was refused, as a short code the agent sees. */
@@ -80,6 +82,7 @@ export async function checkProductUrl(raw: string, signal: AbortSignal): Promise
     retailer: retailerOf(final),
     externalId: cleanText(ex.externalId, 64),
     checkedAt: new Date().toISOString(),
+    offerRetailer: ex.offerUrl ? retailerOf(ex.offerUrl) : null,
   };
   if (cache.size >= CACHE_MAX) cache.delete(cache.keys().next().value!);
   cache.set(url, { at: Date.now(), page });

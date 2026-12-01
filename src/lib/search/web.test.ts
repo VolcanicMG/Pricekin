@@ -11,7 +11,7 @@ import type { SearchHit } from '@/lib/ingest/searchMatch';
 import { SearchUnavailable } from '@/lib/ingest/searxngSource';
 import { joinGroup } from '@/lib/wishlist/groups';
 import { call, user, type TestUser } from '@/lib/wishlist/testkit';
-import { __resetWebSearchForTests, TROUBLE, WEB_LIMITS, webDeps, webSearch } from './web';
+import { __resetWebSearchForTests, TROUBLE, userDayLimit, WEB_LIMITS, webDeps, webSearch } from './web';
 
 const real = { ...webDeps };
 const env = process.env.SEARXNG_URL;
@@ -137,12 +137,43 @@ describe('webSearch pipeline (v0.21)', () => {
     expect(sent).toEqual(['first']);
   });
 
-  it('caps each user at 30 web searches an hour (429), without touching another user', async () => {
-    for (let i = 0; i < WEB_LIMITS.perUserHour; i++) await webSearch(`q${i}`, me.id);
+  it("caps each user's day at 25 % of the budget, at least 20 (429), without touching another user; failed searches don't count", async () => {
+    expect([userDayLimit(500), userDayLimit(40), userDayLimit(0)]).toEqual([125, 20, 20]);
+    await setBudget(40);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    fail = new Error('down');
+    await webSearch('refunded', me.id);
+    fail = null;
+    warn.mockRestore();
+    for (let i = 0; i < 20; i++) await webSearch(`q${i}`, me.id);
     await expect(webSearch('one more', me.id)).rejects.toMatchObject({ status: 429, code: 'rate_limited' });
     const other = await user('Other');
     await expect(webSearch('fine', other.id)).resolves.toMatchObject({ trouble: null });
-    expect(sent).toHaveLength(WEB_LIMITS.perUserHour + 1);
+    expect(sent).toHaveLength(22);
+  });
+
+  it("the wait for a SearXNG slot ends with the request's signal", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => { release = r; });
+    webDeps.source = () => ({ name: 'held', search: async () => { await gate; return []; } });
+    const [a, b] = await Promise.all([user('Ha'), user('Hb')]);
+    const held = [webSearch('one', a.id), webSearch('two', b.id)];
+    await new Promise((r) => setTimeout(r, 20));
+    const ac = new AbortController();
+    const third = webSearch('three', me.id, ac.signal);
+    ac.abort(new Error('client went away'));
+    await expect(third).rejects.toThrow('client went away');
+    release();
+    await Promise.all(held);
+    expect(await used()).toBe(2);
+  });
+
+  it('L2: a checked page whose JSON-LD offer sells on another store is dropped (editorial/affiliate)', async () => {
+    hits = [hit('https://socks-blog.example/products/best-socks'), hit('https://shop-a.example/products/sock')];
+    webDeps.check = async (url) => ({ ...page(url, 2500), offerRetailer: url.includes('blog') ? 'amazon.com' : 'shop-a.example' });
+    const r = await webSearch('wool socks', me.id);
+    expect(r.verified.map((c) => c.storeUrl)).toEqual(['https://shop-a.example/products/sock']);
+    expect(r.unverified).toEqual([]);
   });
 
   it('at most two SearXNG queries in flight at once', async () => {

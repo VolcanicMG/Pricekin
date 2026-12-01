@@ -6,7 +6,7 @@ import { visibleListing } from '@/lib/deals/visibility';
 import { HttpError } from '@/lib/http/errors';
 import { CheckRefused, checkProductUrl, knownStores, storePageImage, type CheckedPage } from '@/lib/ingest/checkUrl';
 import { cleanText } from '@/lib/ingest/clean';
-import { camelUrlFor } from '@/lib/ingest/cleanUrl';
+import { amazonAsin, camelUrlFor } from '@/lib/ingest/cleanUrl';
 import { MAX_QUERY_TITLE, type SearchSource } from '@/lib/ingest/searchMatch';
 import { searchConfig, takeQuery, untakeQuery } from '@/lib/ingest/searchPrice';
 import { SearchUnavailable, searxngBaseUrl, searxngSource } from '@/lib/ingest/searxngSource';
@@ -15,7 +15,10 @@ import { filterProductHits, type WebCandidate } from './webFilter';
 /** `app_settings` key of the admin's web product search toggle (`{ enabled }`, default on). */
 export const WEB_SEARCH_KEY = 'web_search';
 /** Page checks per search, run this many at a time, inside this wall clock. */
-export const WEB_LIMITS = { checks: 6, checkConcurrency: 3, checkWallMs: 25_000, imageMs: 8_000, perUserHour: 30, searxngConcurrency: 2 } as const;
+export const WEB_LIMITS = { checks: 6, checkConcurrency: 3, checkWallMs: 25_000, imageMs: 8_000, searxngConcurrency: 2, slotWaitMs: 10_000 } as const;
+/** Per user per UTC day: this share of SearXNG's daily budget, at least `USER_DAY_MIN`, so one member can't starve the rest. */
+export const USER_DAY_SHARE = 0.25;
+export const USER_DAY_MIN = 20;
 const TITLE_MAX = 200;
 
 /**
@@ -35,6 +38,7 @@ export const TROUBLE = {
   engines: 'Web search engines are rate-limiting right now. Try again in a few minutes.',
   down: "Web search isn't reachable right now. Try again later.",
   budget: "Today's web search budget is used up. It resets at midnight UTC.",
+  busy: 'Web search is busy right now. Try again in a moment.',
 } as const;
 
 /**
@@ -66,31 +70,60 @@ export const webDeps: { source: () => SearchSource; check: (url: string, signal:
   check: checkProductUrl,
 };
 
-// ponytail: in-process counters (single Next process, as H2); move to Postgres if we ever run more than one.
-const hourly = new Map<string, number[]>();
+// ponytail: in-process counters (single Next process, as H2; a restart resets today's shares); Postgres if we ever run more than one.
+const daily = new Map<string, { day: string; n: number }>();
 let inFlight = 0;
 const waiting: (() => void)[] = [];
 
 /** Test hook: forget per-user counters. */
 export function __resetWebSearchForTests(): void {
-  hourly.clear();
+  daily.clear();
 }
 
-/** Per-user cap on web searches in the last hour (on top of the `expensive` rate tier). */
-function takeHourly(userId: string, now = Date.now()): void {
-  const recent = (hourly.get(userId) ?? []).filter((t) => t > now - 3_600_000);
-  if (recent.length >= WEB_LIMITS.perUserHour) {
-    const retry = Math.max(1, Math.ceil((recent[0]! + 3_600_000 - now) / 1000));
-    throw new HttpError('rate_limited', 429, `You've run ${WEB_LIMITS.perUserHour} web searches this hour. Try again later.`, { 'Retry-After': String(retry) });
+const utcDay = () => new Date().toISOString().slice(0, 10);
+
+/** Today's web-search share for one user: 25 % of SearXNG's daily budget, at least 20. */
+export const userDayLimit = (budget: number): number => Math.max(USER_DAY_MIN, Math.floor(budget * USER_DAY_SHARE));
+
+/** Takes one of the user's searches for today (on top of the `expensive` rate tier). @throws HttpError 429 over the share. */
+function takeUserDay(userId: string, budget: number): void {
+  const day = utcDay();
+  const cur = daily.get(userId);
+  const n = cur?.day === day ? cur.n : 0;
+  const limit = userDayLimit(budget);
+  if (n >= limit) throw new HttpError('rate_limited', 429, `You've run ${limit} web searches today, your share of this server's budget. It resets at midnight UTC.`);
+  daily.delete(userId);
+  daily.set(userId, { day, n: n + 1 });
+  if (daily.size > 50_000) daily.delete(daily.keys().next().value!);
+}
+
+/** Gives back one of the user's searches (the search never ran). */
+function untakeUserDay(userId: string): void {
+  const cur = daily.get(userId);
+  if (cur && cur.day === utcDay() && cur.n > 0) cur.n--;
+}
+
+/** Thrown when no SearXNG slot frees up within `slotWaitMs`. */
+class SlotTimeout extends Error {}
+
+/**
+ * At most two interactive queries to SearXNG at once (no 8 s spacing for people waiting on a page). The wait for a slot
+ * ends with the request (`signal`) or after `slotWaitMs` (SlotTimeout).
+ */
+async function withSearxngSlot<T>(fn: () => Promise<T>, signal: AbortSignal): Promise<T> {
+  const giveUp = AbortSignal.any([signal, AbortSignal.timeout(WEB_LIMITS.slotWaitMs)]);
+  while (inFlight >= WEB_LIMITS.searxngConcurrency) {
+    await new Promise<void>((resolve, reject) => {
+      const w = () => { giveUp.removeEventListener('abort', onAbort); resolve(); };
+      const onAbort = () => {
+        waiting.splice(waiting.indexOf(w) >>> 0, 1);
+        reject(signal.aborted ? signal.reason : new SlotTimeout());
+      };
+      if (giveUp.aborted) return onAbort();
+      waiting.push(w);
+      giveUp.addEventListener('abort', onAbort, { once: true });
+    });
   }
-  recent.push(now);
-  hourly.set(userId, recent);
-  if (hourly.size > 50_000) hourly.delete(hourly.keys().next().value!);
-}
-
-/** At most two interactive queries to SearXNG at once (no 8 s spacing for people waiting on a page). */
-async function withSearxngSlot<T>(fn: () => Promise<T>): Promise<T> {
-  while (inFlight >= WEB_LIMITS.searxngConcurrency) await new Promise<void>((r) => waiting.push(r));
   inFlight++;
   try {
     return await fn();
@@ -150,23 +183,30 @@ function pageCard(page: CheckedPage): AiCard {
  * (`filterProductHits`) → up to 6 page checks (`checkProductUrl`: robots, host spacing; 3 at a time) skipping Amazon and
  * stores known to wall us. Verified pages become cards with our own price and image; the rest stay search-result text.
  * Counts one query against SearXNG's daily budget (`search_usage`, shared with the background fallback, which stops at
- * 80 %); a failed search is refunded. Per user: the route's `expensive` tier plus 30 per hour.
- * @throws HttpError 404 when web search is off or not configured, 429 over the hourly cap.
+ * 80 %); a failed search is refunded. Per user: the route's `expensive` tier plus a daily share (`userDayLimit`).
+ * Verified pages whose JSON-LD offer points at another store (editorial/affiliate pages) are dropped.
+ * Worst case ≈ 10 s slot wait + 10 s search + 25 s checks + 8 s images (the UI says "up to a minute").
+ * @throws HttpError 404 when web search is off or not configured, 429 over the user's daily share.
  */
 export async function webSearch(rawQ: string, userId: string, signal: AbortSignal = new AbortController().signal): Promise<WebSearchResult> {
   if (!(await webSearchOn())) throw new HttpError('not_found');
   const q = webQuery(rawQ);
   if (q.length < 2) return { verified: [], unverified: [], trouble: null };
-  takeHourly(userId);
   const cfg = await searchConfig();
-  if (!(await takeQuery('searxng', cfg.searxngDailyBudget))) return { verified: [], unverified: [], trouble: TROUBLE.budget };
+  takeUserDay(userId, cfg.searxngDailyBudget);
+  if (!(await takeQuery('searxng', cfg.searxngDailyBudget))) {
+    untakeUserDay(userId);
+    return { verified: [], unverified: [], trouble: TROUBLE.budget };
+  }
 
   let hits;
   try {
-    hits = await withSearxngSlot(() => webDeps.source().search(q, signal));
+    hits = await withSearxngSlot(() => webDeps.source().search(q, signal), signal);
   } catch (err) {
     await untakeQuery('searxng');
+    untakeUserDay(userId);
     if (signal.aborted) throw err;
+    if (err instanceof SlotTimeout) return { verified: [], unverified: [], trouble: TROUBLE.busy };
     console.warn(`web search: ${err instanceof SearchUnavailable ? 'engines unavailable' : 'request failed'}`);
     return { verified: [], unverified: [], trouble: err instanceof SearchUnavailable ? TROUBLE.engines : TROUBLE.down };
   }
@@ -174,7 +214,7 @@ export async function webSearch(rawQ: string, userId: string, signal: AbortSigna
   const cands = filterProductHits(hits);
   const blocked = await blockedStores(cands.map((c) => c.retailer), userId);
   // the filter keeps Amazon only with an ASIN: never page-fetched (v0.18)
-  const amazon = (c: WebCandidate) => camelUrlFor(c.url) !== null;
+  const amazon = (c: WebCandidate) => amazonAsin(c.url) !== null;
   const toCheck = cands.filter((c) => !amazon(c) && !blocked.has(c.retailer)).slice(0, WEB_LIMITS.checks);
   const checkSignal = AbortSignal.any([signal, AbortSignal.timeout(WEB_LIMITS.checkWallMs)]);
   const results = new Map<string, CheckedPage | WebMiss>();
@@ -193,6 +233,8 @@ export async function webSearch(rawQ: string, userId: string, signal: AbortSigna
   for (const c of cands) {
     const r = results.get(c.key);
     if (r && typeof r === 'object') {
+      // the page's own offer sells elsewhere: an editorial/affiliate page, not a store (review L2)
+      if (r.offerRetailer && r.offerRetailer !== r.retailer) continue;
       if (seenPages.has(r.url)) continue;
       seenPages.add(r.url);
       verified.push(pageCard(r));

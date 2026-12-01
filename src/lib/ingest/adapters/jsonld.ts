@@ -63,7 +63,7 @@ function nodes(html: string): J[] {
 }
 
 const IN_STOCK = /(^|[/#])(instock|limitedavailability|onlineonly|instoreonly)$/i;
-type Offer = { price: number; list: number | null; inStock: boolean };
+type Offer = { price: number; list: number | null; inStock: boolean; url: unknown };
 
 /** `availability` may be a string or `{ "@id": … }`; match case-insensitively. Missing = in stock. */
 function availableOf(a: unknown): boolean {
@@ -85,7 +85,9 @@ function bestOffer(p: J, currency: string): Offer | null {
     const price = toCents(o.price ?? o.lowPrice ?? spec.find((s) => !/list|strike/i.test(String(s.priceType ?? '')))?.price);
     if (price === null) continue;
     const listSpec = toCents(spec.find((s) => /list|strike/i.test(String(s.priceType ?? '')))?.price);
-    found.push({ price, list: listSpec !== null && listSpec > price ? listSpec : null, inStock: availableOf(o.availability) });
+    // where the offer says it is sold (its own url, else the seller's): editorial pages point at another store
+    const where = o.url ?? (isObj(o.seller) ? o.seller.url : undefined);
+    found.push({ price, list: listSpec !== null && listSpec > price ? listSpec : null, inStock: availableOf(o.availability), url: where });
   }
   const cheapest = (l: Offer[]) => l.reduce<Offer | null>((m, o) => (!m || o.price < m.price ? o : m), null);
   return cheapest(found.filter((o) => o.inStock)) ?? cheapest(found);
@@ -168,9 +170,9 @@ export const jsonld: Adapter = {
     }
     const html = await readText(res);
     const all = nodes(html);
-    // Walmart's JSON-LD carries no Product; its own item is in __NEXT_DATA__ (v0.21)
+    // Walmart's JSON-LD carries no Product; its own item is in __NEXT_DATA__ (v0.21), matched to the page we landed on
     if (!all.some((n) => typeOf(n).some((t) => t === 'Product' || t === 'ProductGroup'))) {
-      const w = walmartFromNextData(html, u, currency);
+      const w = walmartFromNextData(html, new URL(res.url || u.href), currency);
       if (w) return { ...w, finalUrl: res.url || u.href };
     }
     if (!all.some((n) => typeOf(n).some((t) => t === 'Product' || t === 'ProductGroup'))) throw new Error('no schema.org Product found');
@@ -197,6 +199,8 @@ export const jsonld: Adapter = {
       unitQty: null,
       unitKind: null,
       finalUrl: res.url || u.href,
+      // same http(s)-resolved-against-the-page rule as images
+      offerUrl: imageUrl(offer.url, new URL(res.url || u.href)) ?? undefined,
     };
     return ex;
   },

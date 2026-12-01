@@ -8,7 +8,7 @@ import { braveDeps } from './braveSource';
 import { checkListing } from './check';
 import { ingestDeps } from './deps';
 import type { SearchHit } from './searchMatch';
-import { backgroundBudget, dailyBudget, runSearchPrices, searchConfig, searchDeps, searchFallbackOn } from './searchPrice';
+import { backgroundBudget, dailyBudget, runSearchPrices, searchSchedule, searchConfig, searchDeps, searchFallbackOn } from './searchPrice';
 
 const KEY = 'brave-test-key-DO-NOT-LEAK-7f3a';
 const sig = new AbortController().signal;
@@ -168,6 +168,17 @@ describe('runSearchPrices (v0.20, source-agnostic)', () => {
     expect(backgroundBudget({ source: 'searxng', monthlyCap: 900, searxngDailyBudget: 500 }, { before: 0 })).toBe(400);
     expect(backgroundBudget({ source: 'searxng', monthlyCap: 900, searxngDailyBudget: 3 }, { before: 0 })).toBe(2);
     expect(backgroundBudget({ source: 'brave', monthlyCap: 30, searxngDailyBudget: 500 }, { before: 0 }, new Date('2026-11-01T00:00:00Z'))).toBe(1);
+  });
+
+  it('v0.21: the admin schedule uses the same 80 % background budget (none today when it rounds to 0)', async () => {
+    await listing('https://shop-sched.test/p/a', { title: 'Sched A', checkedDaysAgo: 2 });
+    const cfg = { source: 'searxng' as const, monthlyCap: 900, searxngDailyBudget: 1 };
+    expect((await searchSchedule(cfg)).nextSearchAt).toBeNull();
+    await query("insert into search_usage (day, source, queries) values ((now() at time zone 'UTC')::date, 'searxng', 8)");
+    const s = await searchSchedule({ ...cfg, searxngDailyBudget: 10 });
+    // 8 of 10 used = the background's 80 %: next search waits for tomorrow (UTC)
+    expect(new Date(s.nextSearchAt!).getUTCHours()).toBe(0);
+    expect(new Date(s.nextSearchAt!).getTime()).toBeGreaterThan(Date.now());
   });
 
   it('SearXNG: cold listings are searched daily while 80 % of the daily budget lasts; over it, the rest waits (not stamped)', async () => {

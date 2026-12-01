@@ -95,34 +95,78 @@ describe('filterProductHits (v0.21 product-page filter)', () => {
   });
 });
 
-describe('linkableWebUrl (v0.21 R1 exception for unchecked URLs)', () => {
-  it('allow-listed, canonical product URLs are links', () => {
-    for (const u of [
-      'https://www.amazon.com/Sony/dp/B09XS7JWHH',
-      'https://www.walmart.com/ip/LEGO-Orchid/1234567890',
-      'https://www.target.com/p/lego-orchid/-/A-81234567',
-      'https://www.bestbuy.com/site/sony-wh-1000xm5/6505727.p?skuId=6505727',
-      'https://walmart.com/ip/1234567890',
-    ]) expect(linkableWebUrl(u)).toBe(u);
+describe('linkableWebUrl (v0.21 R1 exception: rebuilt from the product id, never the search URL)', () => {
+  it('allow-listed product URLs become a canonical URL with no query from the result', () => {
+    const cases: [string, string][] = [
+      ['https://www.amazon.com/Sony-WH1000XM5/dp/B09XS7JWHH/ref=sr_1_1?crid=X&keywords=sony&qid=1&sr=8-1', 'https://www.amazon.com/dp/B09XS7JWHH'],
+      ['https://www.amazon.co.uk/gp/product/B09XS7JWHH?psc=1', 'https://www.amazon.co.uk/dp/B09XS7JWHH'],
+      ['https://www.walmart.com/ip/LEGO-Orchid/1234567890?athbdg=L1600&from=/search', 'https://www.walmart.com/ip/1234567890'],
+      ['https://www.target.com/p/lego-orchid/-/A-81234567?preselect=81234567&ref=tgt_adv&loc=x#lnk=sametab', 'https://www.target.com/p/-/A-81234567'],
+      ['https://www.bestbuy.com/site/sony-wh-1000xm5/6505727.p?skuId=6505727&ref=212&loc=1', 'https://www.bestbuy.com/site/6505727.p?skuId=6505727'],
+      ['http://walmart.com/ip/1234567890', 'https://www.walmart.com/ip/1234567890'],
+    ];
+    for (const [from, to] of cases) expect(linkableWebUrl(from), from).toBe(to);
+  });
+
+  it('trackers in the search URL never survive (Bing msockid, Target lnm, Walmart sourceid, Amazon crid/qid/sr)', () => {
+    const out = linkableWebUrl('https://www.target.com/p/x/-/A-81234567?lnm=a&msockid=b&sourceid=c');
+    expect(out).toBe('https://www.target.com/p/-/A-81234567');
+    expect(new URL(out!).search).toBe('');
   });
 
   it('everything else is plain text', () => {
     for (const u of [
       'https://darntough.com/products/hiking-sock', // not on the allow-list
-      'https://www.amazon.co.uk/dp/B09XS7JWHH', // allow-list is exact
-      'http://www.walmart.com/ip/x/1234567890', // not https
+      'https://www.amazon.de/dp/B09XS7JWHH', // allow-list is exact
       'https://www.walmart.com:8443/ip/x/1234567890',
       'https://shop.walmart.com/ip/x/1234567890',
       'https://walmart.com.evil.example/ip/x/1234567890',
       'https://www.amazon.com/dp/B09XS7JWHH?tag=someone-20', // affiliate
-      'https://www.amazon.com/dp/B09XS7JWHH/ref=sr_1_1', // not canonical after cleanUrl
-      'https://www.walmart.com/ip/x/1234567890?utm_source=x',
-      'https://www.walmart.com/ip/x/1234567890#reviews',
+      'https://www.target.com/p/x/-/A-81234567?afid=a&clkid=b',
+      'https://www.walmart.com/ip/x/1234567890?veh=aff&sourceid=imp_1',
+      'https://www.bestbuy.com/product/sony-wh-1000xm5/J7XSRH5CXG', // no sku to rebuild from
       'https://www.walmart.com/browse/toys/4171', // not a product page
       'https://amzn.to/3abcDEF',
       'javascript:alert(1)',
       'not a url',
-    ]) expect(linkableWebUrl(u)).toBeNull();
+    ]) expect(linkableWebUrl(u), u).toBeNull();
+  });
+});
+
+describe('filter coverage: realistic product URL shapes pass (v0.21 review)', () => {
+  it('Shopify, Amazon variants, Darn Tough and common stores', () => {
+    const urls = [
+      'https://darntough.com/products/mens-hiker-micro-crew-midweight-hiking-sock',
+      'https://darntough.com/collections/mens-hike/products/mens-hiker-micro-crew-midweight-hiking-sock?variant=40123456789',
+      'https://shop.example.com/products/trail-sock',
+      'https://www.amazon.com/Darn-Tough-Hiker-Micro-Cushion/dp/B00ADGAUL6',
+      'https://www.amazon.com/gp/product/B0CFPJYX7P',
+      'https://www.amazon.com/dp/B0CFP6F89F/ref=sr_1_3',
+      'https://www.amazon.com/Amazon-Kindle-Paperwhite-16GB/dp/B0CFPJYX7Q/',
+      'https://www.rei.com/product/138010/darn-tough-hiker-micro-crew-cushion-socks-mens',
+      'https://www.zappos.com/p/darn-tough-hiker-micro-crew/product/8749186/color/151',
+      'https://www.lowes.com/pd/Instant-Pot-Duo-6-Quart/1000412345',
+      'https://www.ebay.com/itm/123456789012',
+      'https://www.etsy.com/listing/1234567890/wool-socks',
+      'https://www.apple.com/shop/product/MQTP3AM/A/airpods-pro',
+      'https://www.bhphotovideo.com/c/product/1706385-REG/sony_wh1000xm5_b.html',
+      'https://www.bestbuy.com/site/amazon-kindle-paperwhite/6560411.p?skuId=6560411',
+      'https://www.target.com/p/amazon-kindle-paperwhite-16gb/-/A-89480384',
+    ];
+    // one at a time (several share a product key and would dedupe together)
+    for (const u of urls) expect(keep(u), u).toHaveLength(1);
+  });
+
+  it('editorial and review sites are dropped even with a /product/ path', () => {
+    expect(keep(
+      'https://www.soundguys.com/product/sony-wh-1000xm5/',
+      'https://www.rtings.com/headphones/reviews/sony/wh-1000xm5',
+      'https://www.nytimes.com/wirecutter/product/darn-tough-hiker/',
+      'https://www.cnet.com/products/amazon-kindle-paperwhite/',
+      'https://gearblog.substack.com/p/best-socks',
+      'https://medium.com/@someone/p/kindle',
+      'https://www.techradar.com/item/kindle',
+    )).toEqual([]);
   });
 });
 

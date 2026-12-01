@@ -9,7 +9,12 @@ const GLOBAL_PARAMS = new Set([
   'ranmid', 'raneaid', 'transid', 'ranmid', 'ransiteid',
   'ascsubtag', 'linkcode', 'clickid', 'sharedid', 'afftrack', 'aff_id', 'affid', 'affiliate_id',
   'wmlspartner', 'affiliates_ad_id', 'aff_sub', 'subid', 'clickref',
+  // v0.21: Target (afid, clkid) and Walmart (veh=aff) affiliate/click ids
+  'afid', 'clkid', 'veh',
 ]);
+
+/** v0.21: click/source trackers stripped on every host but not commission markers (Bing `msockid`, Target `lnm`, Walmart `sourceid`). */
+const TRACKING_PARAMS = new Set(['msockid', 'lnm', 'sourceid']);
 
 /** Extra params only meaningful (and safe to drop) on Amazon hosts. */
 const AMAZON_PARAMS = new Set(['tag', 'linkid', 'camp', 'creative', 'creativeasin', 'ref_', 'pd_rd_i', 'pd_rd_r', 'pd_rd_w', 'pd_rd_wg', 'pf_rd_p', 'pf_rd_r']);
@@ -82,7 +87,7 @@ export function cleanUrl(raw: string): { url: string; stripped: boolean } {
   const amazon = AMAZON_HOST.test(u.hostname.toLowerCase());
   for (const k of [...new Set(u.searchParams.keys())]) {
     const l = k.toLowerCase();
-    if (l.startsWith('utm_') || GLOBAL_PARAMS.has(l) || (amazon && AMAZON_PARAMS.has(l))) {
+    if (l.startsWith('utm_') || GLOBAL_PARAMS.has(l) || TRACKING_PARAMS.has(l) || (amazon && AMAZON_PARAMS.has(l))) {
       u.searchParams.delete(k);
       stripped = true;
     }
@@ -172,8 +177,29 @@ export function amazonAsin(url: string): string | null {
   }
 }
 
+/** True for an Amazon store or shortener host (amazon.*, amzn.com, amzn.to). Pages there are never fetched (v0.18). */
+export function isAmazonHost(hostname: string): boolean {
+  return AMAZON_HOST.test(hostname.toLowerCase().replace(/\.$/, ''));
+}
+
+// camelcamelcamel's site per Amazon store; other Amazon stores get no history link
+const CAMEL_HOSTS: Record<string, string> = {
+  'amazon.com': 'camelcamelcamel.com', 'amzn.com': 'camelcamelcamel.com', 'amazon.ca': 'ca.camelcamelcamel.com',
+  'amazon.co.uk': 'uk.camelcamelcamel.com', 'amazon.de': 'de.camelcamelcamel.com', 'amazon.fr': 'fr.camelcamelcamel.com',
+  'amazon.it': 'it.camelcamelcamel.com', 'amazon.es': 'es.camelcamelcamel.com', 'amazon.com.au': 'au.camelcamelcamel.com',
+};
+
+/**
+ * camelcamelcamel history link for an ASIN on one Amazon store (its own country site), else null.
+ * @param retailer `retailerOf` output, e.g. `amazon.co.uk`.
+ */
+export function camelUrlForAsin(retailer: string, asin: string): string | null {
+  const host = CAMEL_HOSTS[retailer.toLowerCase()];
+  return host && /^[A-Z0-9]{10}$/i.test(asin) ? `https://${host}/product/${asin.toUpperCase()}` : null;
+}
+
 /** camelcamelcamel history link for an Amazon product URL (a plain link; never fetched, v0.8), else null. */
 export function camelUrlFor(url: string): string | null {
   const asin = amazonAsin(url);
-  return asin ? `https://camelcamelcamel.com/product/${asin}` : null;
+  return asin ? camelUrlForAsin(retailerOf(url), asin) : null;
 }

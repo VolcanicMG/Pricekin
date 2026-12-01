@@ -43,18 +43,25 @@ services:
 
   app:
     build: .
+    # H6: Next listens only on its fixed `edge` address, so search_net/app_db/app_out peers (searxng, worker, db) can't
+    # reach :3000 with a forged X-Real-IP; only nginx can. APP_EDGE_IP must sit inside EDGE_SUBNET.
+    command: ["node_modules/.bin/next", "start", "-H", "${APP_EDGE_IP:-172.31.250.10}", "-p", "3000"]
     # .env.search: SEARXNG_URL / SEARXNG_TOKEN for web product search (v0.21), shared with the worker only
     env_file: [{ path: .env.app, required: false }, { path: .env.search, required: false }]
     environment:
       APP_KEY_FILE: /run/secrets/app_key
     secrets: [app_key]
-    # search_net: web product search reaches searxng (v0.21)
-    networks: [edge, app_db, app_out, search_net]
+    # search_net: web product search reaches searxng (v0.21); Next isn't listening there (see command)
+    networks:
+      edge: { ipv4_address: "${APP_EDGE_IP:-172.31.250.10}" }
+      app_db: {}
+      app_out: {}
+      search_net: {}
     depends_on:
       migrate: { condition: service_completed_successfully }
     # No ports: only nginx reaches it (H6).
     healthcheck:
-      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/health').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+      test: ["CMD", "node", "-e", "fetch('http://${APP_EDGE_IP:-172.31.250.10}:3000/api/health').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
       interval: 10s
       timeout: 5s
       start_period: 30s
@@ -119,7 +126,9 @@ services:
     restart: unless-stopped
 
 networks:
-  edge: {}
+  # fixed subnet so the app gets a fixed address (override EDGE_SUBNET + APP_EDGE_IP if it clashes on your host)
+  edge:
+    ipam: { config: [{ subnet: "${EDGE_SUBNET:-172.31.250.0/24}" }] }
   app_db: { internal: true }
   worker_db: { internal: true }
   app_out: {}

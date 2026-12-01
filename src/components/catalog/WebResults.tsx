@@ -16,8 +16,8 @@ const MISS_NOTE: Record<WebHit['why'], string> = {
 };
 
 /**
- * v0.21 R1 boundary for a search-found URL nobody checked: a link (nofollow) only for an allow-listed major retailer's
- * canonical product URL (`linkableWebUrl`); anything else is plain text (host + path), never an `href`.
+ * v0.21 R1 boundary for a search-found URL nobody checked: a link (nofollow) only to the URL `linkableWebUrl` rebuilds
+ * from an allow-listed major retailer's product id (never the search URL); anything else is plain text (host + path).
  */
 export function WebUrl({ url }: { url: string }) {
   const href = linkableWebUrl(url);
@@ -30,8 +30,13 @@ export function WebUrl({ url }: { url: string }) {
   );
 }
 
-/** An unverified result: the search result's title (plain text, capped server-side), retailer, why there's no price. */
-export function WebHitView({ hit, actions }: { hit: WebHit; actions?: ReactNode }) {
+/**
+ * An unverified result: the search result's title (plain text, capped server-side), retailer, why there's no price.
+ * Save actions (Add to wishlist, or `pick` for "Use this link") appear only when the URL is linkable, and then save the
+ * rebuilt canonical URL; a plain-text result offers none (v0.21 review M2: an unchecked URL never becomes a group's link).
+ */
+export function WebHitView({ hit, pick }: { hit: WebHit; pick?: (url: string) => ReactNode }) {
+  const link = linkableWebUrl(hit.url);
   return (
     <article className="ai-card" aria-label={hit.title}>
       <ProductImage imageId={null} size={64} />
@@ -45,7 +50,7 @@ export function WebHitView({ hit, actions }: { hit: WebHit; actions?: ReactNode 
         <div className="row" style={{ gap: 8, minWidth: 0 }}>
           <WebUrl url={hit.url} />
           {hit.camelUrl && <ExtLink url={hit.camelUrl} className="small">Amazon price history ↗</ExtLink>}
-          {actions ?? <AddToWishlist title={hit.title} url={hit.url} />}
+          {link && (pick ? pick(link) : <AddToWishlist title={hit.title} url={link} />)}
         </div>
       </div>
     </article>
@@ -79,7 +84,7 @@ export function WebResultsList({ data, pick }: { data: WebSearchResult; pick?: (
         </li>
       ))}
       {data.unverified.map((h) => (
-        <li key={h.url} style={{ padding: 0 }}><WebHitView hit={h} actions={pick?.(h.url)} /></li>
+        <li key={h.url} style={{ padding: 0 }}><WebHitView hit={h} pick={pick} /></li>
       ))}
     </ul>
   );

@@ -87,6 +87,8 @@ export function searxngDispatcher(base: string): Dispatcher {
   });
 }
 
+const dispatchers = new Map<string, Dispatcher>();
+
 /** Seam for tests: the HTTP call (undici fetch with the pinned dispatcher in production). */
 export const searxngDeps: { fetch: (url: string, init: Parameters<typeof undiciFetch>[1]) => Promise<Response> } = {
   fetch: (url, init) => undiciFetch(url, init) as unknown as Promise<Response>,
@@ -114,7 +116,9 @@ async function get(url: string, dispatcher: Dispatcher, signal: AbortSignal): Pr
  * and the `/healthz` probe under it, through `searxngDispatcher`, `redirect:'error'`, 10 s, 1 MB.
  */
 export function searxngSource(base: string = searxngBaseUrl()): SearchSource & { health(signal: AbortSignal): Promise<void> } {
-  const dispatcher = searxngDispatcher(base);
+  // one pooled Agent per target, reused across searches (the app builds a source per request)
+  let dispatcher = dispatchers.get(base);
+  if (!dispatcher) dispatchers.set(base, (dispatcher = searxngDispatcher(base)));
   return {
     name: 'searxng',
     async search(q, signal) {

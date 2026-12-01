@@ -197,7 +197,7 @@ export async function searchSchedule(cfg: SearchConfig): Promise<{ covered: numb
   if (next && u.today >= backgroundBudget(cfg, u)) {
     // today's share is spent: wait for tomorrow's (Brave: none once the month's cap is used up, until the 1st)
     const tomorrow = c!.tomorrow;
-    const more = cfg.source === 'brave' ? dailyBudget(cfg.monthlyCap, u.before + u.today, tomorrow) > 0 || tomorrow.getUTCDate() === 1 : budgetToday > 0;
+    const more = cfg.source === 'brave' ? dailyBudget(cfg.monthlyCap, u.before + u.today, tomorrow) > 0 || tomorrow.getUTCDate() === 1 : backgroundBudget(cfg, u) > 0;
     next = more ? new Date(Math.max(next.getTime(), tomorrow.getTime())) : null;
   }
   // never sooner than the queued run

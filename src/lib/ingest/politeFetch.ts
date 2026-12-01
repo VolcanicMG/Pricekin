@@ -2,6 +2,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { SafeFetchError, vetUrl } from '@/lib/net/safeFetch';
 import type { SafeFetch } from '@/lib/types';
 import { FETCH_CONCURRENCY, HOST_INTERVAL_MS, MAX_HTML_BYTES } from './caps';
+import { isAmazonHost } from './cleanUrl';
 import { BlockedError, GoneError } from './errors';
 
 /** Options a polite fetch forwards to `safeFetch`. */
@@ -230,5 +231,9 @@ export function createPoliteFetch(
   };
 
   return (url, opts = {}) =>
-    follow(new URL(url), { maxBytes: MAX_HTML_BYTES, ...opts, headers: { ...PAGE_HEADERS, ...opts.headers } }, (u) => assertAllowed(u, opts.signal));
+    follow(new URL(url), { maxBytes: MAX_HTML_BYTES, ...opts, headers: { ...PAGE_HEADERS, ...opts.headers } }, async (u) => {
+      // v0.18/v0.21: Amazon pages are never fetched, not even as a redirect hop
+      if (isAmazonHost(u.hostname)) throw new SafeFetchError('redirect', `redirect to ${u.host} not followed (Amazon is never fetched)`);
+      await assertAllowed(u, opts.signal);
+    });
 }
