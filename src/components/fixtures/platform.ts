@@ -37,6 +37,7 @@ let ai: AiConfig = { provider: 'anthropic', model: 'claude-sonnet-5-5', dailyPer
 let trustedRetailers: string[] = ['crutchfield.com', 'shop.example-outdoor-gear-cooperative.co.uk'];
 let registrationMode: 'invite_only' | 'approval' = 'invite_only';
 let totpPolicy: 'off' | 'admins' | 'everyone' = 'off';
+let aiItemTypes = false;
 
 const audit = (from: number): AuditRow[] =>
   Array.from({ length: 20 }, (_, i) => {
@@ -114,6 +115,8 @@ export const routes: FixtureRoute[] = [
   { method: 'GET', path: /^\/api\/admin\/ai$/, handle: () => ai },
   { method: 'PUT', path: /^\/api\/admin\/ai$/, handle: ({ body }) => (ai = body as AiConfig) },
   { method: 'GET', path: /^\/api\/admin\/ai\/models$/, handle: () => ({ models: ['claude-sonnet-5-5', 'claude-opus-5-5', 'claude-haiku-5-5', 'claude-a-very-long-model-identifier-2026-11-01-preview-extended-context'] }) },
+  { method: 'GET', path: /^\/api\/admin\/ai\/item-types$/, handle: () => ({ enabled: aiItemTypes }) },
+  { method: 'PUT', path: /^\/api\/admin\/ai\/item-types$/, handle: ({ body }) => ({ enabled: (aiItemTypes = (body as { enabled: boolean }).enabled) }) },
   { method: 'POST', path: /^\/api\/admin\/ai\/test$/, handle: () => ({ ok: false, error: 'Provider returned 401: invalid x-api-key. Check the key and that it belongs to the selected provider.' }) },
   { method: 'GET', path: /^\/api\/admin\/audit$/, handle: ({ query }) => {
     const rows = audit(query.get('before') ? Number(query.get('before')) - 1 : 45);

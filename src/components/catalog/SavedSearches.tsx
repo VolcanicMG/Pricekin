@@ -4,7 +4,9 @@ import { useState } from 'react';
 import { api, ApiFailure, money, toCents, useApi, when } from '../api';
 import { ConfirmButton, Field, Note, useAction } from '../forms';
 import { Empty, Panel, Status, Trunc } from '../ui';
+import type { SuggestionCard } from '@/lib/ai/cards';
 import type { SavedSearch } from '@/lib/types';
+import { AiCardView } from './AiCards';
 
 const MAX = 20;
 
@@ -22,8 +24,10 @@ export function SavedSearches() {
         <span className="label">{list.data?.length ?? 0} / {MAX}</span>
       </div>
       <p className="muted small" style={{ margin: 0 }}>
-        Each saved search runs once a day. Anything new it finds becomes a watch, and you get a notification.
+        Each saved search runs once a day. New matches among tracked products become watches, and you get a notification.
+        With AI lookup on, new store pages it finds show up below as suggestions: nothing is tracked until you choose Track.
       </p>
+      <Suggestions />
       <div className="grid-2">
         <Panel title="Your searches">
           {list.error ? <Note error={list.error} /> : !list.data ? <p className="dim small">Loading…</p> : list.data.length === 0 ? (
@@ -102,7 +106,7 @@ export function SearchForm({ initial, q: presetQ, onDone, onCancel }: { initial?
       <Field label="Max price (optional)" id={`ss-max-${id}`} name="max" inputMode="decimal" defaultValue={initial?.maxCents != null ? (initial.maxCents / 100).toFixed(2) : ''} hint="Becomes the target price on watches it creates." />
       <label className="check small">
         <input type="checkbox" role="switch" checked={ai} onChange={(e) => setAi(e.target.checked)} />
-        <span>AI lookup <span className="dim">— sends your search text to the AI provider to find product pages on the web. Never ranks or prices.</span></span>
+        <span>AI lookup <span className="dim">— sends your search text to the AI provider to find product pages on the web. We check each page ourselves and suggest it; you decide what to track.</span></span>
       </label>
       <Note error={error} ok={ok} />
       <div className="row" style={{ gap: 8 }}>
@@ -111,5 +115,38 @@ export function SearchForm({ initial, q: presetQ, onDone, onCancel }: { initial?
       </div>
       {dialog}
     </form>
+  );
+}
+
+/** v0.17: checked pages AI lookup found; the owner tracks or dismisses each (nothing is tracked automatically). */
+function Suggestions() {
+  const list = useApi<SuggestionCard[]>('/api/saved-searches/suggestions');
+  const act = useAction();
+  const drop = (id: string) => list.setData((d) => d?.filter((x) => x.suggestionId !== id));
+  if (list.error) return <Note error={list.error} retry={list.reload} />;
+  if (!list.data?.length) return null;
+  return (
+    <Panel title={`Suggestions (${list.data.length})`} focal>
+      <ul className="list">
+        {list.data.map((c) => (
+          <li key={c.suggestionId} style={{ padding: 0 }}>
+            <span className="small dim" style={{ display: 'block', padding: '8px 8px 0' }}>For <Trunc text={`“${c.q}”`} /></span>
+            <AiCardView card={c} actions={
+              <span className="row" style={{ gap: 6 }}>
+                <button type="button" className="btn btn-sm btn-primary" disabled={act.busy} onClick={() => void act.run(async () => {
+                  await api(`/api/saved-searches/suggestions/${encodeURIComponent(c.suggestionId)}/track`, { method: 'POST' });
+                  drop(c.suggestionId);
+                }, 'Tracking it. Find it on Tracking.')}>Track</button>
+                <button type="button" className="btn btn-sm btn-ghost" disabled={act.busy} onClick={() => void act.run(async () => {
+                  await api(`/api/saved-searches/suggestions/${encodeURIComponent(c.suggestionId)}`, { method: 'DELETE' });
+                  drop(c.suggestionId);
+                }, 'Dismissed.')}>Dismiss</button>
+              </span>
+            } />
+          </li>
+        ))}
+      </ul>
+      <Note error={act.error} ok={act.ok} />
+    </Panel>
   );
 }

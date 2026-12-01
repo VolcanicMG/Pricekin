@@ -2,11 +2,13 @@
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
-import type { ParsedQuery, SearchResult } from '@/lib/types';
+import type { AgentSearchResult } from '@/lib/ai/cards';
+import type { ParsedQuery } from '@/lib/types';
 import { api, ApiFailure, money, useApi } from '../api';
 import { Note, useAction } from '../forms';
 import { Empty, ProductImage, VerdictBadge } from '../ui';
 import { describeParsed, lookingFor } from '@/lib/search/describe';
+import { AiCardView } from './AiCards';
 
 /**
  * Search front page. The query lives in `?q=&ai=1` so reload/back work.
@@ -19,7 +21,7 @@ export function SearchView({ initialQ, initialAi, hasProducts, aiReady }: { init
   const [q, setQ] = useState(initialQ);
   const [aiDown, setAiDown] = useState(false);
   const useAi = ai && !aiDown;
-  const { data, error, loading } = useApi<SearchResult>(q ? `/api/search?q=${encodeURIComponent(q)}${useAi ? '&ai=true' : ''}` : null);
+  const { data, error, loading } = useApi<AgentSearchResult>(q ? `/api/search?q=${encodeURIComponent(q)}${useAi ? '&ai=true' : ''}` : null);
   // AI hard-failed: retry with the rule parser and say so.
   if (useAi && error instanceof ApiFailure && error.code === 'ai_unavailable') setAiDown(true);
 
@@ -40,7 +42,7 @@ export function SearchView({ initialQ, initialAi, hasProducts, aiReady }: { init
         </div>
         <label className="check small muted">
           <input type="checkbox" role="switch" checked={ai} onChange={(e) => { setAi(e.target.checked); if (q) go(q, e.target.checked); }} />
-          <span>AI assisted <span className="dim">— rewrites your query only; never ranks results</span></span>
+          <span>AI assisted <span className="dim">— an AI agent searches tracked products and checks store pages. Sends your search text to the AI provider.</span></span>
         </label>
       </form>
 
@@ -56,8 +58,13 @@ export function SearchView({ initialQ, initialAi, hasProducts, aiReady }: { init
             <Parsed parsed={data.parsed} usedAi={data.usedAi} />
             <SaveSearch q={q} maxCents={data.parsed.maxCents ?? null} />
           </div>
-          {ai && !data.usedAi && <p className="note small" role="status">AI unavailable — fell back to the rule parser.</p>}
-          {data.results.length === 0 ? (
+          {data.aiNote ? <p className="note small" role="status">{data.aiNote}</p>
+            : ai && !data.usedAi && <p className="note small" role="status">AI unavailable — fell back to the rule parser.</p>}
+          {data.cards ? (
+            <ul className="list panel" style={{ padding: '4px 8px' }} aria-label="AI picks">
+              {data.cards.map((c) => <li key={c.productId ?? c.storeUrl ?? c.title} style={{ padding: 0 }}><AiCardView card={c} /></li>)}
+            </ul>
+          ) : data.results.length === 0 ? (
             !hasProducts ? <EmptyCatalog aiReady={aiReady} /> : (
               <Empty>
                 <span className="stack-sm" style={{ gap: 4 }}>

@@ -1,4 +1,5 @@
 import { ApiFailure } from '../api';
+import type { AgentSearchResult, AiCard, SuggestionCard } from '@/lib/ai/cards';
 import type { MyListingRow, PriceHistory, SearchResult } from '@/lib/types';
 import { LONG, type FixtureRoute } from './types';
 import { parseQuery } from '@/lib/search/parse';
@@ -145,8 +146,47 @@ function search(q: string, ai: boolean): SearchResult {
   };
 }
 
+/** v0.17 agent cards: catalog products (verdict + ranges) and checked-but-untracked pages (longest strings). */
+function productCard(id: string, reason: string): AiCard {
+  const p = PRODUCTS[id]!;
+  const w = (d: 30 | 90) => p.deal.windows.find((x) => x.days === d);
+  return {
+    kind: 'product', productId: p.id, title: p.title, imageId: p.imageId, priceCents: p.deal.current?.cents ?? null, currency: 'USD',
+    inStock: p.deal.current?.inStock ?? null, retailer: p.deal.current?.retailer ?? null, storeUrl: p.listings[0]?.url ?? null,
+    camelUrl: p.externalHistory?.url ?? null, verdict: p.deal.verdict,
+    ranges: ([30, 90] as const).flatMap((d) => (w(d) ? [{ days: d, lowCents: w(d)!.lowCents, highCents: w(d)!.highCents }] : [])),
+    reason, checkedAt: null,
+  };
+}
+const PAGE_CARDS: AiCard[] = [
+  {
+    kind: 'page', productId: null, title: 'Sony BRAVIA 8 II 65" QD-OLED 4K HDR Google TV (2026 Model) — Open-Box Certified Excellent Condition with Full Manufacturer Warranty',
+    imageId: null, priceCents: 179_999, currency: 'USD', inStock: true, retailer: 'refurbished-electronics-outlet-store.example.co.uk',
+    storeUrl: 'https://refurbished-electronics-outlet-store.example.co.uk/products/bravia-8-ii-65', camelUrl: null, verdict: null, ranges: [],
+    reason: 'Same panel class as the LG for less; open-box with full warranty, in stock now at a store that ships nationwide, checked minutes ago.',
+    checkedAt: iso(4 * 60_000),
+  },
+  {
+    kind: 'page', productId: null, title: 'Samsung 65" S90F OLED 4K Smart TV', imageId: null, priceCents: 149_999, currency: 'USD', inStock: false,
+    retailer: 'amazon.com', storeUrl: 'https://www.amazon.com/dp/B0DS90F650', camelUrl: 'https://camelcamelcamel.com/product/B0DS90F650', verdict: null, ranges: [],
+    reason: 'Cheapest 65" OLED found, but out of stock right now.', checkedAt: iso(3 * 60_000),
+  },
+];
+function agentSearch(q: string, ai: boolean): AgentSearchResult {
+  if (!ai || /offline/i.test(q)) return { ...search(q, ai), cards: null, aiNote: null };
+  if (/fallback/i.test(q)) return { ...search(q, false), cards: null, aiNote: "AI search couldn't finish, so these are regular search results." };
+  return {
+    parsed: parseQuery(q), usedAi: true, results: [], aiNote: null,
+    cards: [productCard('p2', 'Tracked here with 90 days of history; today is near its 90-day low.'), ...PAGE_CARDS, productCard('p1', 'Not a TV, but on your watch list and at a good price.')],
+  };
+}
+let suggestions: SuggestionCard[] = PAGE_CARDS.map((c, i) => ({ ...c, reason: null, suggestionId: `sg${i}`, searchId: 's1', q: i ? '65 inch oled tv under $1500' : 'oled tv for the cabin, wall-mounted, with the low-latency game mode and Dolby Vision' }));
+
 export const routes: FixtureRoute[] = [
-  { method: 'GET', path: /^\/api\/search$/, handle: ({ query }) => search(query.get('q') ?? '', query.get('ai') === 'true') },
+  { method: 'GET', path: /^\/api\/search$/, handle: ({ query }) => agentSearch(query.get('q') ?? '', query.get('ai') === 'true') },
+  { method: 'GET', path: /^\/api\/saved-searches\/suggestions$/, handle: () => suggestions },
+  { method: 'POST', path: /^\/api\/saved-searches\/suggestions\/(?<id>[^/]+)\/track$/, handle: ({ params }) => { suggestions = suggestions.filter((s) => s.suggestionId !== params.id); return { productId: 'p2' }; } },
+  { method: 'DELETE', path: /^\/api\/saved-searches\/suggestions\/(?<id>[^/]+)$/, handle: ({ params }) => void (suggestions = suggestions.filter((s) => s.suggestionId !== params.id)) },
   { method: 'GET', path: /^\/api\/products\/(?<id>[^/]+)$/, handle: ({ params }) => product(params.id!) },
   {
     method: 'GET', path: /^\/api\/products\/(?<id>[^/]+)\/history$/,
