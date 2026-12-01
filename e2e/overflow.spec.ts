@@ -21,18 +21,29 @@ test('longest strings at 320 px: wishlist, item, group, notifications, account, 
     `insert into items (owner_id, title, notes, url) values ('${userId}', '${longTitle}', '${longNotes}', 'https://shop.example.com/${'p'.repeat(1500)}') returning id`,
   ).split('\n')[0];
   sql(`insert into item_groups (item_id, group_id) values ('${itemId}', '${groupId}')`);
-  sql(`insert into occasions (owner_id, name, on_date) values ('${userId}', '${'Birthday'.repeat(12)}', current_date + 30)`);
+  // Today, so the long title and occasion render in the visible calendar month.
+  const occId = sql(`insert into occasions (owner_id, name, on_date) values ('${userId}', '${'Birthday'.repeat(12)}', current_date) returning id`).split('\n')[0];
+  sql(`update items set occasion_id = '${occId}' where id = '${itemId}'`);
+  // Someone else's long-titled item in the group, so All items renders a row with claim actions.
+  const { userId: other } = seedUser(`${'Ö'.repeat(40)}${'N'.repeat(40)}`);
+  sql(`insert into group_members (group_id, user_id) values ('${groupId}', '${other}')`);
+  const otherItem = sql(`insert into items (owner_id, title, notes) values ('${other}', '${longTitle}', '${longNotes}') returning id`).split('\n')[0];
+  sql(`insert into item_groups (item_id, group_id) values ('${otherItem}', '${groupId}')`);
 
   sql(`insert into saved_searches (user_id, q, max_cents) values ('${userId}', '${'q'.repeat(200)}', 999999999)`);
   await signIn(page, token);
 
-  for (const path of ['/wishlist', `/groups/${groupId}`, '/groups', '/occasions', '/notifications', '/account', '/saved-searches', '/tracking', '/admin/settings']) {
+  for (const path of ['/gifts?view=calendar', '/gifts?view=mine', `/gifts?view=groups&group=${groupId}`, '/gifts?view=shopping', '/notifications', '/account', '/saved-searches', '/tracking', '/admin/settings']) {
     await page.goto(path);
     await expect(page.getByRole('main')).toBeVisible();
     await test.step(`no overflow on ${path}`, () => noOverflow(page));
   }
+  await page.goto(`/gifts?view=groups&group=${groupId}`);
+  await page.getByRole('button', { name: 'All items' }).click();
+  await expect(page.getByRole('button', { name: "I'll get it" })).toBeVisible();
+  await test.step('no overflow on Groups → All items', () => noOverflow(page));
   // The long strings were actually rendered somewhere (guards against an empty page passing).
-  await page.goto('/wishlist');
+  await page.goto('/gifts?view=mine');
   expect((await apiFromPage(page, 'GET', '/api/me')).status).toBe(200);
   await expect(page.getByRole('main')).toContainText(longTitle.slice(0, 20));
 });
@@ -47,7 +58,7 @@ test('longest strings at 320 px: a member’s gift controls (v0.12), and a stale
   const ids = titles.map((t) => sql(`insert into items (owner_id, title, notes) values ('${owner}', '${t}', '${longNotes}') returning id`).split('\n')[0]!);
   for (const id of ids) sql(`insert into item_groups (item_id, group_id) values ('${id}', '${groupId}')`);
   await signIn(page, token);
-  await page.goto(`/groups/${groupId}`);
+  await page.goto(`/gifts?view=groups&group=${groupId}`);
   const card = (n: number) => page.getByRole('article', { name: titles[n] });
 
   await card(0).getByRole('button', { name: 'Start a group gift' }).click();

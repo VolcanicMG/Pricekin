@@ -8,7 +8,7 @@ import { uuid } from './common';
 import { ITEM_UNSHARED_JOB } from './groups';
 import { ITEM_REMOVED_JOB, TRACK_ITEM_JOB } from './items';
 import { OCCASION_LIFECYCLE_JOB, runOccasionLifecycle } from './occasions';
-import { REVEAL_REQUESTED_JOB } from './reveals';
+import { refreshItemType } from './itemType';
 import { trackUrl } from './seams';
 
 const itemIds = obj({ itemIds: arr(uuid(), { max: 1000 }) }); // enqueueItemJob batches at 1000
@@ -42,21 +42,6 @@ export const jobs: JobHandlers = {
                                               where ig.item_id = i.id and gm.user_id = g.user_id)`,
     ),
 
-  [REVEAL_REQUESTED_JOB]: async (p) => {
-    const { requestId } = obj({ requestId: uuid() })(p);
-    await tx(async (c) => {
-      const rows = await query<{ user_id: string; item_id: string; title: string }>(
-        `select g.user_id, i.id as item_id, i.title from reveal_requests r
-           join items i on i.id = r.item_id join grabs g on g.item_id = i.id
-          where r.id = $1 and i.status <> 'removed'`,
-        [requestId],
-        c,
-      );
-      const first = rows[0];
-      if (first) await notifyMany(c, rows.map((r) => r.user_id), 'reveal_requested', { requestId, itemId: first.item_id, title: first.title });
-    });
-  },
-
   [TRACK_ITEM_JOB]: async (p) => {
     const { itemId } = obj({ itemId: uuid() })(p);
     const [it] = await query<{ owner_id: string; url: string }>(
@@ -76,7 +61,9 @@ export const jobs: JobHandlers = {
       throw err;
     }
     // Only if the URL is still the one we tracked.
-    await query('update items set product_id = $2 where id = $1 and url = $3', [itemId, productId, it.url]);
+    const linked = await query('update items set product_id = $2 where id = $1 and url = $3 returning id', [itemId, productId, it.url]);
+    // v0.16: the product's category now outranks a title guess (never the owner's own choice).
+    if (linked.length) await refreshItemType(itemId);
   },
 
   [OCCASION_LIFECYCLE_JOB]: async () => {

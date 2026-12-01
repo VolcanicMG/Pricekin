@@ -66,20 +66,43 @@ function Body({ n }: { n: Notif }) {
       );
     }
     case 'item_removed':
-      return <span>Something you were getting was removed: <Link prefetch={false} href="/shopping"><strong>{n.payload.title}</strong></Link></span>;
+      return <span>Something you were getting was removed: <Link prefetch={false} href="/gifts?view=shopping"><strong>{n.payload.title}</strong></Link></span>;
     case 'item_unshared':
-      return <span>Something you were getting is no longer shared with you: <Link prefetch={false} href="/shopping"><strong>{n.payload.title}</strong></Link></span>;
+      return <span>Something you were getting is no longer shared with you: <Link prefetch={false} href="/gifts?view=shopping"><strong>{n.payload.title}</strong></Link></span>;
     case 'reveal_requested':
-      return <span>Someone asked who got <strong>{n.payload.title}</strong>. <Link prefetch={false} href="/reveals">Answer</Link></span>;
+      return <RevealAnswer n={n} />;
     case 'reveal_answered':
-      return <span>You have an answer about <strong>{n.payload.title}</strong>. <Link prefetch={false} href="/wishlist">See wishlist</Link></span>;
+      return <span>You have an answer about who&apos;s getting <strong>{n.payload.title}</strong>. <Link prefetch={false} href="/gifts?view=groups">See it in Groups</Link></span>;
     case 'occasion_past':
-      return <span><strong>{n.payload.name}</strong> has passed. <Link prefetch={false} href="/occasions">Re-list items?</Link></span>;
+      return <span><strong>{n.payload.name}</strong> has passed. <Link prefetch={false} href="/gifts?view=mine">Re-list items?</Link></span>;
     case 'member_joined':
-      return <span><strong>{n.payload.member.displayName}</strong> joined <Link prefetch={false} href={`/groups/${encodeURIComponent(n.payload.groupId)}`}>{n.payload.groupName}</Link></span>;
+      return <span><strong>{n.payload.member.displayName}</strong> joined <Link prefetch={false} href={`/gifts?view=groups&group=${encodeURIComponent(n.payload.groupId)}`}>{n.payload.groupName}</Link></span>;
     case 'approval_needed':
       return <span><strong>{n.payload.displayName}</strong> ({n.payload.email}) is waiting for approval. <Link prefetch={false} href="/admin/users">Review</Link></span>;
   }
+}
+
+/** v0.16 A2: a fellow member asked who's getting something you reserved; answer right here. */
+function RevealAnswer({ n }: { n: Extract<Notif, { kind: 'reveal_requested' }> }) {
+  const [answer, setAnswer] = useState<'accepted' | 'declined' | null>(null);
+  const { run, busy, error, dialog } = useAction();
+  const post = (a: 'accepted' | 'declined') =>
+    void run(() => api(`/api/reveals/${encodeURIComponent(n.payload.requestId)}/answer`, { method: 'POST', body: { answer: a } })).then((ok) => ok && setAnswer(a));
+  return (
+    <span className="stack-sm wl-gap0">
+      <span><strong>{n.payload.asker?.displayName ?? 'A group member'}</strong> asked who&apos;s getting <strong>{n.payload.title}</strong>. Only they would see your name.</span>
+      {answer ? (
+        <span className="small muted">{answer === 'accepted' ? 'You told them.' : "You declined. They aren't told."} Change it in <Link prefetch={false} href="/gifts?view=shopping">Shopping</Link>.</span>
+      ) : (
+        <span className="row">
+          <button type="button" className="btn btn-sm" disabled={busy} onClick={() => post('accepted')}>Accept</button>
+          <button type="button" className="btn btn-sm" disabled={busy} onClick={() => post('declined')}>Decline</button>
+        </span>
+      )}
+      <Note error={error} />
+      {dialog}
+    </span>
+  );
 }
 
 /** base64url → bytes, for `applicationServerKey`. */

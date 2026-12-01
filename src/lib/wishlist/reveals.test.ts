@@ -1,106 +1,135 @@
 import { afterAll, describe, expect, it } from 'vitest';
 import * as groupsRoute from '@/app/api/groups/route';
 import * as itemsRoute from '@/app/api/items/route';
+import * as itemRoute from '@/app/api/items/[id]/route';
 import * as grabRoute from '@/app/api/items/[id]/grab/route';
 import * as revealRoute from '@/app/api/items/[id]/reveal/route';
+import * as notificationsRoute from '@/app/api/notifications/route';
 import * as revealsRoute from '@/app/api/reveals/route';
 import * as answerRoute from '@/app/api/reveals/[id]/answer/route';
 import * as withdrawRoute from '@/app/api/reveals/[id]/withdraw/route';
 import { pool, query } from '@/lib/db';
 import { joinGroup } from './groups';
-import { jobs } from './jobs';
-import { REVEAL_REQUESTED_JOB } from './reveals';
-import { call, drainJobs, user, type TestUser } from './testkit';
+import { call, user, type TestUser } from './testkit';
 
 afterAll(() => pool.end());
 
-async function setup(nGrabbers: number) {
+/** Owner + a solo grabber + an asker (+ an outsider), with one item the grabber reserved. */
+async function setup() {
   const owner = await user('Owner');
-  const fans: TestUser[] = [];
-  for (let i = 0; i < nGrabbers + 1; i++) fans.push(await user(`Fan${i}`));
+  const grabber = await user('Grabber');
+  const asker = await user('Asker');
+  const other = await user('Other');
   const { json: g } = await call(groupsRoute.POST, owner, { body: { name: 'Fam' } });
-  for (const f of fans) await joinGroup(f.id, g.id);
+  for (const u of [grabber, asker, other]) await joinGroup(u.id, g.id);
   const { json: item } = await call(itemsRoute.POST, owner, { body: { title: 'Bike', groupIds: [g.id] } });
-  for (const [k, f] of fans.slice(0, nGrabbers).entries()) await call(grabRoute.POST, f, { params: { id: item.id }, body: k ? { intent: 'join_group' } : { intent: 'start_group', targetCents: 9000 } });
-  return { owner, fans, item };
+  await call(grabRoute.POST, grabber, { params: { id: item.id }, body: { intent: 'solo' } });
+  return { owner, grabber, asker, other, item };
 }
 
-const ask = (owner: TestUser, id: string) => call(revealRoute.POST, owner, { params: { id } });
+const ask = (u: TestUser, id: string) => call(revealRoute.POST, u, { params: { id } });
 const answer = (u: TestUser, id: string, a: 'accepted' | 'declined') => call(answerRoute.POST, u, { params: { id }, body: { answer: a } });
-const strip = (j: { requestId: string; createdAt: string }) => ({ ...j, requestId: 'x', createdAt: 'x' });
+const asked = async (u: TestUser) => (await call(revealsRoute.GET, u, { path: '/api/reveals?asked' })).json;
+const incoming = async (u: TestUser) => (await call(revealsRoute.GET, u, { path: '/api/reveals?mine' })).json;
 
-describe('A2: reveal requests', () => {
-  it('the request response is identical for 0, 1 and N grabbers, and ≤1 per 30 days', async () => {
-    const shapes = [];
-    for (const n of [0, 1, 3]) {
-      const { owner, item } = await setup(n);
-      const r = await ask(owner, item.id);
-      expect(r.status).toBe(201);
-      shapes.push(strip(r.json));
-      const again = await ask(owner, item.id);
-      expect(again.status).toBe(429);
-      expect(again.json.error.code).toBe('rate_limited');
-    }
-    expect(shapes[1]).toEqual(shapes[0]);
-    expect(shapes[2]).toEqual(shapes[0]);
+describe('v0.16 A2: members ask a solo grabber; the owner never can', () => {
+  it('the owner gets 404 on every ask path, before and after a member asks', async () => {
+    const { owner, asker, item } = await setup();
+    expect((await ask(owner, item.id)).status).toBe(404);
+    const { json: r } = await ask(asker, item.id);
+    expect((await answer(owner, r.requestId, 'accepted')).status).toBe(404);
+    expect((await call(withdrawRoute.POST, owner, { params: { id: r.requestId } })).status).toBe(404);
+    expect(await asked(owner)).toEqual([]);
+    expect(await incoming(owner)).toEqual([]);
   });
 
-  it('only the owner can ask; the notification goes to current grabbers via the worker', async () => {
-    const { owner, fans, item } = await setup(2);
-    expect((await ask(fans[2]!, item.id)).status).toBe(404);
-    const { json: req } = await ask(owner, item.id);
-    expect(await query(`select 1 from notifications where kind = 'reveal_requested' and payload->>'requestId' = $1`, [req.requestId])).toHaveLength(0);
-    await drainJobs(REVEAL_REQUESTED_JOB, jobs[REVEAL_REQUESTED_JOB]!);
-    const notified = await query<{ user_id: string }>(`select user_id from notifications where kind = 'reveal_requested' and payload->>'requestId' = $1`, [req.requestId]);
-    expect(notified.map((n) => n.user_id).sort()).toEqual([fans[0]!.id, fans[1]!.id].sort());
+  it('a member asks; the grabber is notified and accepts; only the asker sees the name', async () => {
+    const { owner, grabber, asker, other, item } = await setup();
+    const ownerBefore = [(await call(itemRoute.GET, owner, { params: { id: item.id } })).text, (await call(notificationsRoute.GET, owner)).text];
+    const r = await ask(asker, item.id);
+    expect(r.status).toBe(201);
+    expect(r.json).toEqual({ requestId: expect.any(String), itemId: item.id, createdAt: expect.any(String), revealed: null });
+    const [note] = await query<{ payload: { asker: { displayName: string } } }>(`select payload from notifications where user_id = $1 and kind = 'reveal_requested'`, [grabber.id]);
+    expect(note!.payload.asker.displayName).toBe('Asker');
+    expect(await incoming(grabber)).toEqual([expect.objectContaining({ id: r.json.requestId, asker: { id: asker.id, displayName: 'Asker' }, myAnswer: null })]);
+
+    expect((await answer(grabber, r.json.requestId, 'accepted')).json.myAnswer).toBe('accepted');
+    expect((await asked(asker))[0].revealed).toEqual({ displayName: 'Grabber' });
+    expect(await asked(other)).toEqual([]);
+    expect(await query(`select 1 from notifications where user_id = $1 and kind = 'reveal_answered'`, [asker.id])).toHaveLength(1);
+    // The owner's view is byte-identical throughout.
+    expect([(await call(itemRoute.GET, owner, { params: { id: item.id } })).text, (await call(notificationsRoute.GET, owner)).text]).toEqual(ownerBefore);
+
+    // Withdraw removes the name and the asker's note.
+    await call(withdrawRoute.POST, grabber, { params: { id: r.json.requestId } });
+    expect((await asked(asker))[0].revealed).toBeNull();
+    expect(await query(`select 1 from notifications where user_id = $1 and kind = 'reveal_answered'`, [asker.id])).toHaveLength(0);
   });
 
-  it('declines stay invisible; accepts show the name snapshot; withdraw removes it', async () => {
-    const { owner, fans, item } = await setup(3);
-    const { json: req } = await ask(owner, item.id);
-    const view = async () => (await call(revealRoute.GET, owner, { params: { id: item.id } })).json;
-    const empty = await view();
-
-    expect((await answer(fans[0]!, req.requestId, 'declined')).json.myAnswer).toBe('declined');
-    expect(await view()).toEqual(empty);
-    expect(await query(`select 1 from notifications where user_id = $1 and kind = 'reveal_answered'`, [owner.id])).toHaveLength(0);
-
-    await answer(fans[1]!, req.requestId, 'accepted');
-    await query(`update users set display_name = 'Renamed' where id = $1`, [fans[1]!.id]);
-    expect((await view()).accepted).toEqual([{ displayName: 'Fan1' }]);
-    const notes = await query<{ payload: object }>(`select payload from notifications where user_id = $1 and kind = 'reveal_answered'`, [owner.id]);
-    expect(notes).toHaveLength(1);
-    expect(JSON.stringify(notes[0]!.payload)).not.toContain(fans[1]!.id);
-
-    // Non-grabbers can't answer; the grabber list shows the request.
-    expect((await answer(fans[3]!, req.requestId, 'accepted')).status).toBe(404);
-    const mine = (await call(revealsRoute.GET, fans[2]!, { path: '/api/reveals?mine' })).json;
-    expect(mine).toEqual([expect.objectContaining({ id: req.requestId, myAnswer: null, item: expect.objectContaining({ id: item.id }) })]);
-
-    // Answer survives an un-grab; withdraw erases the name.
-    await call(grabRoute.DELETE, fans[1]!, { method: 'DELETE', params: { id: item.id } });
-    expect((await view()).accepted).toHaveLength(1);
-    expect((await call(withdrawRoute.POST, fans[1]!, { params: { id: req.requestId } })).json.myAnswer).toBe('withdrawn');
-    expect(await view()).toEqual(empty);
-    // The owner's "someone revealed" notification goes with the last accept (A2).
-    expect(await query(`select 1 from notifications where user_id = $1 and kind = 'reveal_answered'`, [owner.id])).toHaveLength(0);
-    expect((await call(withdrawRoute.POST, fans[2]!, { params: { id: req.requestId } })).status).toBe(404);
+  it('a decline reads like no answer, and the asker can’t re-ask for 30 days', async () => {
+    const { grabber, asker, item } = await setup();
+    const { json: r } = await ask(asker, item.id);
+    const pending = await asked(asker);
+    const again = await ask(asker, item.id);
+    expect(again.status).toBe(429); // one open ask per asker per item
+    await answer(grabber, r.requestId, 'declined');
+    expect(await asked(asker)).toEqual(pending);
+    const afterDecline = await ask(asker, item.id);
+    expect([afterDecline.status, afterDecline.text]).toEqual([again.status, again.text]); // can't tell a decline from pending
+    // Past the window the asker may ask again.
+    await query(`update reveal_requests set created_at = now() - interval '31 days' where id = $1`, [r.requestId]);
+    expect((await ask(asker, item.id)).status).toBe(201);
   });
 
-  it('the owner gets exactly one reveal_answered note per request, gone only when the last accept goes', async () => {
-    const { owner, fans, item } = await setup(2);
-    const { json: req } = await ask(owner, item.id);
-    const notes = async () => (await query(`select 1 from notifications where user_id = $1 and kind = 'reveal_answered'`, [owner.id])).length;
-    await answer(fans[0]!, req.requestId, 'accepted');
-    expect(await notes()).toBe(1);
-    await answer(fans[1]!, req.requestId, 'accepted');
-    expect(await notes()).toBe(1); // a second accept adds nothing
-    await call(withdrawRoute.POST, fans[0]!, { params: { id: req.requestId } });
-    expect(await notes()).toBe(1); // someone backing out is invisible
-    await answer(fans[0]!, req.requestId, 'accepted');
-    await answer(fans[0]!, req.requestId, 'declined');
-    expect(await notes()).toBe(1);
-    await answer(fans[1]!, req.requestId, 'declined');
-    expect(await notes()).toBe(0);
+  it('only reserved solo items, never your own grab, never to outsiders', async () => {
+    const { owner, grabber, asker, item } = await setup();
+    const outsider = await user('Out');
+    expect((await ask(outsider, item.id)).status).toBe(404);
+    expect((await ask(grabber, item.id)).status).toBe(409);
+    const { json: free } = await call(itemsRoute.POST, owner, { body: { title: 'Free', groupIds: (await call(itemRoute.GET, owner, { params: { id: item.id } })).json.groupIds } });
+    expect((await ask(asker, free.id)).status).toBe(409);
+    await call(grabRoute.POST, grabber, { params: { id: free.id }, body: { intent: 'start_group', targetCents: 5000 } });
+    expect((await ask(asker, free.id)).status).toBe(409); // group gifts: contributors already see each other
+  });
+
+  it('a non-grabber can’t answer; an ex-grabber can’t answer a pending ask', async () => {
+    const { grabber, asker, other, item } = await setup();
+    const { json: r } = await ask(asker, item.id);
+    expect((await answer(other, r.requestId, 'accepted')).status).toBe(404);
+    await call(grabRoute.DELETE, grabber, { method: 'DELETE', params: { id: item.id } });
+    expect((await answer(grabber, r.requestId, 'accepted')).status).toBe(404);
+  });
+
+  it('the asker is named to the grabber only if they share a group', async () => {
+    const owner = await user('Owner');
+    const grabber = await user('Grabber');
+    const asker = await user('Asker');
+    const { json: g1 } = await call(groupsRoute.POST, owner, { body: { name: 'G1' } });
+    const { json: g2 } = await call(groupsRoute.POST, owner, { body: { name: 'G2' } });
+    await joinGroup(asker.id, g1.id);
+    await joinGroup(grabber.id, g2.id);
+    const { json: item } = await call(itemsRoute.POST, owner, { body: { title: 'Lamp', groupIds: [g1.id, g2.id] } });
+    await call(grabRoute.POST, grabber, { params: { id: item.id }, body: { intent: 'solo' } });
+    const { json: r } = await ask(asker, item.id);
+    const [note] = await query<{ payload: { asker: unknown } }>(`select payload from notifications where user_id = $1 and kind = 'reveal_requested'`, [grabber.id]);
+    expect(note!.payload.asker).toBeNull();
+    expect(await incoming(grabber)).toEqual([expect.objectContaining({ id: r.requestId, asker: null })]);
+    expect(JSON.stringify(await incoming(grabber))).not.toContain(asker.id);
+  });
+
+  it('an accept goes stale when the grab changes hands; the asker may ask the new grabber (normal window)', async () => {
+    const { owner, grabber, asker, item } = await setup();
+    const b = await user('NewGrabber');
+    await joinGroup(b.id, (await call(itemRoute.GET, owner, { params: { id: item.id } })).json.groupIds[0]);
+    const { json: r } = await ask(asker, item.id);
+    await answer(grabber, r.requestId, 'accepted');
+    expect((await asked(asker))[0].revealed).toEqual({ displayName: 'Grabber' });
+    expect((await ask(asker, item.id)).status).toBe(409); // same grabber: already told
+    await call(grabRoute.DELETE, grabber, { method: 'DELETE', params: { id: item.id } });
+    await call(grabRoute.POST, b, { params: { id: item.id }, body: { intent: 'solo' } });
+    expect((await asked(asker))[0].revealed).toBeNull();
+    expect((await ask(asker, item.id)).status).toBe(429); // new grabber, but still inside the 30-day window
+    await query(`update reveal_requests set created_at = now() - interval '31 days' where id = $1`, [r.requestId]);
+    expect((await ask(asker, item.id)).status).toBe(201);
   });
 });

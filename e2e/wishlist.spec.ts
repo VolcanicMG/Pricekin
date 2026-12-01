@@ -1,8 +1,9 @@
 // Flow 1: setup → admin enrolls TOTP and requires it for admins (v0.13: optional by default) → group invite → signup pending → approval → group → wishlist → grab →
-// owner sees nothing → reveal → accept → the giver turns it into a group gift / starts one (v0.12). Serial: each step builds on the last (first-run setup is once per DB).
+// owner sees nothing → the owner can't ask; a fellow member asks → the grabber accepts (v0.16) → the giver turns it into a group gift / starts one (v0.12).
+// Serial: each step builds on the last (first-run setup is once per DB).
 // Selectors match web c918a53.
 import { type Browser, type Locator, type Page, expect, test } from '@playwright/test';
-import { PASSWORD, apiFromPage, axe, freshTotp, setupToken, uniq } from './lib';
+import { PASSWORD, apiFromPage, axe, freshTotp, seedUser, setupToken, signIn, sql, uniq } from './lib';
 
 test.describe.configure({ mode: 'serial' });
 
@@ -31,12 +32,14 @@ async function stepUp(page: Page) {
   }
 }
 
-/** The owner's item card on /wishlist (an article named by its title). */
+const groupPath = () => `/gifts?view=groups&group=${groupId}`;
+
+/** The owner's item card on Gifts → My wishlist (an article named by its title). */
 const ownerItem = (page: Page): Locator => page.getByRole('article', { name: itemTitle });
 
-/** Everything the owner can see on /wishlist: must not change when someone grabs (A1). */
+/** Everything the owner can see on My wishlist: must not change when someone grabs (A1). */
 async function ownerView(page: Page): Promise<string> {
-  await page.goto('/wishlist');
+  await page.goto('/gifts?view=mine');
   await expect(ownerItem(page)).toBeVisible();
   return page.getByRole('main').innerText();
 }
@@ -87,7 +90,7 @@ test('admin makes a group and mints a group invite', async () => {
   const g = await apiFromPage<{ id: string }>(adminPage, 'POST', '/api/groups', { name: 'The Family' });
   expect(g.status).toBeLessThan(300);
   groupId = g.json.id;
-  await adminPage.goto(`/groups/${groupId}`);
+  await adminPage.goto(groupPath());
   await axe(adminPage);
   await adminPage.getByRole('button', { name: 'Create invite link' }).click();
   await stepUp(adminPage);
@@ -132,13 +135,13 @@ test('the member logs in and is in the group', async () => {
   await famPage.getByLabel('Password', { exact: true }).fill(PASSWORD);
   await famPage.getByRole('button', { name: 'Sign in' }).click();
   await expect(famPage).toHaveURL(/\/search/);
-  await famPage.goto(`/groups/${groupId}`);
+  await famPage.goto(groupPath());
   await expect(famPage.getByRole('main')).toContainText(admin.name);
   await expect(famPage.getByRole('main')).toContainText(fam.name);
 });
 
 test('owner adds a wishlist item shared to the group', async () => {
-  await adminPage.goto('/wishlist');
+  await adminPage.goto('/gifts?view=mine');
   // The 'Add an item' form is always visible.
   await adminPage.getByLabel('Title').fill(itemTitle);
   await adminPage.getByRole('group', { name: 'Share to groups' }).getByRole('checkbox', { name: 'The Family' }).check();
@@ -149,7 +152,7 @@ test('owner adds a wishlist item shared to the group', async () => {
 
 test('member reserves it; the owner’s view does not change at all (A1)', async () => {
   const before = await ownerView(adminPage);
-  await famPage.goto(`/groups/${groupId}`);
+  await famPage.goto(groupPath());
   await axe(famPage);
   await expect(famPage.getByText(/hidden from the owner/i).first()).toBeVisible(); // A9 note
   const card = famPage.getByRole('article', { name: itemTitle });
@@ -168,30 +171,46 @@ test('member reserves it; the owner’s view does not change at all (A1)', async
   expect(text).not.toContain(itemTitle);
 });
 
-test('owner asks who got it; the grabber accepts; the owner sees only that name', async () => {
-  await adminPage.goto('/wishlist');
-  const item = ownerItem(adminPage);
-  await item.getByRole('button', { name: 'Who got this?' }).click();
-  await item.getByRole('button', { name: 'Ask who got this' }).click();
-  await expect(item).toContainText('No answers yet');
-  await expect(adminPage.getByRole('main')).not.toContainText(fam.name);
+test('v0.16: the owner can never ask; a fellow member asks, the grabber accepts, only the asker sees the name', async ({ browser }) => {
+  const before = await ownerView(adminPage);
+  await expect(ownerItem(adminPage).getByRole('button', { name: /who/i })).toHaveCount(0);
+  expect((await apiFromPage(adminPage, 'POST', `/api/items/${await itemId()}/reveal`)).status).toBe(404);
 
-  await famPage.goto('/reveals');
+  // A third member of the group asks from the reserved item's card.
+  const { userId, token } = seedUser(`Asker ${id}`);
+  sql(`insert into group_members (group_id, user_id) values ('${groupId}', '${userId}')`);
+  const askerPage = await newPage(browser);
+  await signIn(askerPage, token);
+  await askerPage.goto(groupPath());
+  const card = askerPage.getByRole('article', { name: itemTitle });
+  await card.getByRole('button', { name: "Ask who's getting it" }).click();
+  await expect(card).toContainText('No answer yet');
+  await axe(askerPage);
+
+  // The grabber answers from Shopping.
+  await famPage.goto('/gifts?view=shopping');
+  const ask = famPage.getByRole('group', { name: `Asker ${id} asked` });
+  await ask.getByRole('button', { name: 'Accept' }).click();
+  await expect(ask.getByRole('button', { name: 'Withdraw' })).toBeVisible();
   await axe(famPage);
-  const req = famPage.locator('li, article, section').filter({ hasText: `asked who got ${itemTitle}` }).last();
-  await req.getByRole('button', { name: 'Accept' }).click();
-  await expect(req.getByRole('button', { name: 'Withdraw' })).toBeVisible();
 
-  await adminPage.reload();
-  const again = ownerItem(adminPage);
-  await again.getByRole('button', { name: 'Who got this?' }).click();
-  await expect(again).toContainText(`Revealed by: ${fam.name}`);
-  await axe(adminPage);
+  await askerPage.reload();
+  await expect(askerPage.getByRole('article', { name: itemTitle })).toContainText(`${fam.name} is getting this`);
+  // The owner's view never moved.
+  const after = await ownerView(adminPage);
+  expect(after).toBe(before);
+  expect(after).not.toContain(fam.name);
 });
+
+/** The test item's id, from the owner's own list. */
+async function itemId(): Promise<string> {
+  const r = await apiFromPage<{ id: string; title: string }[]>(adminPage, 'GET', '/api/items?owner=me');
+  return r.json.find((i) => i.title === itemTitle)!.id;
+}
 
 test('the grabber turns the reservation into a group gift; the owner’s view does not change (v0.12)', async () => {
   const before = await ownerView(adminPage);
-  await famPage.goto(`/groups/${groupId}`);
+  await famPage.goto(groupPath());
   const card = famPage.getByRole('article', { name: itemTitle });
   await card.getByRole('button', { name: 'Turn into a group gift' }).click();
   await card.getByLabel('Goal amount').fill('120');
@@ -208,7 +227,7 @@ test('a giver starts a group gift on an available item; the owner’s view does 
   const made = await apiFromPage<{ id: string }>(adminPage, 'POST', '/api/items', { title, groupIds: [groupId] });
   expect(made.status).toBe(201);
   const before = await ownerView(adminPage);
-  await famPage.goto(`/groups/${groupId}`);
+  await famPage.goto(groupPath());
   const card = famPage.getByRole('article', { name: title });
   await expect(card.getByRole('button', { name: "I'll get it" })).toBeVisible();
   await card.getByRole('button', { name: 'Start a group gift' }).click();

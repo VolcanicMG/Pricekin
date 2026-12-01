@@ -1,9 +1,6 @@
-import { requireSession } from '@/lib/auth/session';
-import { Shopping } from '@/components/wishlist/Shopping';
+import { redirect } from 'next/navigation';
 
-export const metadata = { title: 'Shopping list' };
-
-export default async function Page() {
-  await requireSession();
-  return <Shopping />;
+/** v0.16: moved into the Gifts hub. */
+export default function Page() {
+  redirect('/gifts?view=shopping');
 }

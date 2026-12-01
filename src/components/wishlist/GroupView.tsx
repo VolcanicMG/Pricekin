@@ -1,37 +1,53 @@
 'use client';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
 import { useState, type ReactNode } from 'react';
-import type { GroupDetail, InviteRow, Me, MemberItem } from '@/lib/types';
+import type { GroupDetail, InviteRow, ItemType, Me, MemberItem, Occasion, OwnerItem, RevealAsk } from '@/lib/types';
 import { api, ApiFailure, money, toCents, useApi, when } from '../api';
 import { ConfirmButton, Field, Note, useAction } from '../forms';
-import { Empty, ExtLink, Panel, Trunc } from '../ui';
-import { A9_NOTE, groupBy, isNotFound } from './util';
+import { Empty, ExtLink, Panel, ProductImage, Trunc, VerdictBadge } from '../ui';
+import { filterRows, rowStatus, sortRows, SORTS, type GroupRow, type RowStatus, type SortKey, type StatusFilter } from './giftsLogic';
+import { TypeOptions } from './ItemTypeField';
+import { A9_NOTE, day, groupBy, isNotFound } from './util';
 
-export function GroupView({ id }: { id: string }) {
+type Layout = 'member' | 'all';
+
+/** One group in Gifts → Groups: By member (cards) or All items (sortable, filterable list), members and admin tools. */
+export function GroupView({ id, onLeft }: { id: string; onLeft: () => void }) {
   const gid = encodeURIComponent(id);
   const detail = useApi<GroupDetail>(`/api/groups/${gid}`);
   const items = useApi<MemberItem[]>(`/api/items?group=${gid}`);
+  const asks = useApi<RevealAsk[]>('/api/reveals?asked');
   const me = useApi<Me>('/api/me');
-  const router = useRouter();
+  const [layout, setLayout] = useState<Layout>('member');
   const { run, busy, error, dialog } = useAction();
   const g = detail.data;
+  const reload = () => {
+    void items.reload();
+    void asks.reload();
+  };
 
-  if (isNotFound(detail.error)) return <Empty>Not found. <Link prefetch={false} href="/groups">Back to groups</Link></Empty>;
+  if (isNotFound(detail.error)) return <Empty>Not found.</Empty>;
   if (!g) return detail.error ? <Note error={detail.error} /> : <p className="dim">Loading…</p>;
   const admin = g.myRole === 'admin';
+  const askCtx: AskCtx = { asks: asks.data ?? [], reload: () => void asks.reload() };
 
   return (
     <div className="stack">
       <div className="row-between">
-        <Trunc as="h1" text={g.name} className="grow wl-title" />
-        <ConfirmButton confirm="Leave group" disabled={busy} onConfirm={() => void run(() => api(`/api/groups/${gid}/members/me`, { method: 'DELETE' })).then((ok) => ok && router.push('/groups'))}>
+        <Trunc as="h2" text={g.name} className="grow wl-title" />
+        <ConfirmButton confirm="Leave group" disabled={busy} onConfirm={() => void run(() => api(`/api/groups/${gid}/members/me`, { method: 'DELETE' })).then((ok) => ok && onLeft())}>
           Leave
         </ConfirmButton>
       </div>
       <Note error={error} />
       {dialog}
+      <div className="seg" role="group" aria-label="Layout">
+        <button type="button" className="btn btn-sm" aria-pressed={layout === 'member'} onClick={() => setLayout('member')}>By member</button>
+        <button type="button" className="btn btn-sm" aria-pressed={layout === 'all'} onClick={() => setLayout('all')}>All items</button>
+      </div>
+      {layout === 'all' && <AllItems groupId={id} members={g.members} items={items.data} error={items.error} me={me.data} askCtx={askCtx} onChange={reload} />}
       <div className="grid-2">
+        {layout === 'member' && (
         <Panel title="Wishlists">
           <p className="small dim">{A9_NOTE}</p>
           <Note error={items.error} />
@@ -42,12 +58,13 @@ export function GroupView({ id }: { id: string }) {
               <section key={ownerId} className="stack-sm" aria-label={`${rows[0]!.owner.displayName}'s list`}>
                 <Trunc as="h3" text={rows[0]!.owner.displayName} className="wl-title" />
                 <ul className="list">
-                  {rows.map((i) => <li key={i.id}><MemberItemCard item={i} onChange={() => void items.reload()} /></li>)}
+                  {rows.map((i) => <li key={i.id}><MemberItemCard item={i} askCtx={askCtx} onChange={reload} /></li>)}
                 </ul>
               </section>
             ))}
           </div>
         </Panel>
+        )}
         <div className="stack">
           <Panel title={`Members · ${g.members.length}`}>
             <ul className="list">
@@ -161,8 +178,195 @@ function GoalForm({ p, busy, open, submit, onSubmit, children }: {
 const CLAIM = { none: 'Available', reserved: 'Reserved', bought: 'Bought' } as const;
 const FUNDED = { open: 'Open', funded: 'Funded', bought: 'Bought' } as const;
 
+type AskCtx = { asks: RevealAsk[]; reload: () => void };
+
+/**
+ * v0.16 A2: ask the solo grabber of a reserved item who's getting it. Only the asker ever sees the answer,
+ * and a decline reads exactly like no answer yet.
+ */
+function AskButton({ item, ctx }: { item: MemberItem; ctx: AskCtx }) {
+  const { run, busy, error, dialog } = useAction();
+  if (item.mode !== 'solo' || item.viewer !== 'member' || item.claim === 'none') return null;
+  const ask = ctx.asks.find((a) => a.itemId === item.id);
+  const limited = error instanceof ApiFailure && error.code === 'rate_limited';
+  if (ask) {
+    return ask.revealed
+      ? <span className="small wl-asked"><Trunc text={`${ask.revealed.displayName} is getting this`} /></span>
+      : <span className="small dim wl-asked">You asked {when(ask.createdAt)}. No answer yet.</span>;
+  }
+  return (
+    <span className="stack-sm wl-self-start">
+      <button type="button" className="btn btn-sm" disabled={busy} onClick={() => void run(() => api(`/api/items/${encodeURIComponent(item.id)}/reveal`, { method: 'POST' })).then((ok) => ok && ctx.reload())}>
+        Ask who&apos;s getting it
+      </button>
+      {limited ? <span role="status" className="small dim">You can ask about an item once every 30 days.</span> : <Note error={error} />}
+      {dialog}
+    </span>
+  );
+}
+
+const STATUS_LABEL: Record<RowStatus, string> = {
+  mine: 'Your item', available: 'Available', reserved: 'Reserved', bought: 'Bought', group_open: 'Group gift · open', group_funded: 'Group gift · funded', group_bought: 'Group gift · bought',
+};
+const STATUS_CLASS: Partial<Record<RowStatus, string>> = { available: 'claim-none', reserved: 'claim-reserved', bought: 'claim-bought', group_open: 'claim-open', group_funded: 'claim-funded', group_bought: 'claim-bought' };
+
+/** Gifts → Groups → All items: every item shared to the group, yours included (with no claim status, A1). */
+function AllItems({ groupId, members, items, error, me, askCtx, onChange }: {
+  groupId: string; members: GroupDetail['members']; items: MemberItem[] | undefined; error: unknown; me: Me | undefined; askCtx: AskCtx; onChange: () => void;
+}) {
+  const own = useApi<OwnerItem[]>('/api/items?owner=me');
+  const occ = useApi<Occasion[]>('/api/occasions');
+  const [sort, setSort] = useState<SortKey>('due');
+  const [status, setStatus] = useState<StatusFilter>('all');
+  const [member, setMember] = useState<string | null>(null);
+  const [type, setType] = useState<ItemType | 'none' | null>(null);
+  const [budget, setBudget] = useState({ min: '', max: '' });
+  const ownRows: GroupRow[] = (own.data ?? []).filter((i) => i.status === 'active' && i.groupIds.includes(groupId)).map((item) => ({ mine: true, item, ownerName: me?.displayName ?? 'You' }));
+  const ownDue = new Map((own.data ?? []).flatMap((i) => {
+    const o = occ.data?.find((x) => x.id === i.occasionId);
+    return o ? [[i.id, o.onDate.slice(0, 10)] as [string, string]] : [];
+  }));
+  const all: GroupRow[] = [...(items ?? []).map((item): GroupRow => ({ mine: false, item })), ...ownRows];
+  const rows = sortRows(
+    filterRows(all, { status, memberId: member, type, budget: { minCents: budget.min ? toCents(budget.min) : null, maxCents: budget.max ? toCents(budget.max) : null } }),
+    sort,
+    ownDue,
+  );
+
+  return (
+    <Panel title={`All items · ${rows.length}`}>
+      <div className="stack">
+        <div className="row gifts-filters">
+          <div className="field">
+            <label className="label" htmlFor="all-sort">Sort</label>
+            <select id="all-sort" className="select" value={sort} onChange={(e) => setSort(e.target.value as SortKey)}>
+              {SORTS.map((s) => <option key={s.key} value={s.key}>{s.label}</option>)}
+            </select>
+          </div>
+          <div className="field">
+            <label className="label" htmlFor="all-status">Status</label>
+            <select id="all-status" className="select" value={status} onChange={(e) => setStatus(e.target.value as StatusFilter)}>
+              <option value="all">Any status</option>
+              <option value="available">Available</option>
+              <option value="reserved">Reserved</option>
+              <option value="group_open">Group gift open</option>
+            </select>
+          </div>
+          <div className="field">
+            <label className="label" htmlFor="all-member">Member</label>
+            <select id="all-member" className="select" value={member ?? ''} onChange={(e) => setMember(e.target.value || null)}>
+              <option value="">Everyone</option>
+              {members.map((m) => <option key={m.userId} value={m.userId === me?.id ? 'me' : m.userId}>{m.userId === me?.id ? `${m.displayName} (you)` : m.displayName}</option>)}
+            </select>
+          </div>
+          <div className="field">
+            <label className="label" htmlFor="all-type">Item type</label>
+            <select id="all-type" className="select" value={type ?? ''} onChange={(e) => setType((e.target.value || null) as ItemType | 'none' | null)}>
+              <option value="">All types</option>
+              <option value="none">Other / untyped</option>
+              <TypeOptions />
+            </select>
+          </div>
+          <div className="field">
+            <label className="label" htmlFor="all-min">Budget from</label>
+            <input id="all-min" className="input mono" inputMode="decimal" placeholder="0" value={budget.min} onChange={(e) => setBudget({ ...budget, min: e.target.value })} />
+          </div>
+          <div className="field">
+            <label className="label" htmlFor="all-max">Budget to</label>
+            <input id="all-max" className="input mono" inputMode="decimal" placeholder="Any" value={budget.max} onChange={(e) => setBudget({ ...budget, max: e.target.value })} />
+          </div>
+        </div>
+        <p className="small dim">{A9_NOTE}</p>
+        <Note error={error} />
+        {items && rows.length === 0 && <Empty>Nothing matches these filters.</Empty>}
+        {rows.length > 0 && (
+          <table className="all-items">
+            <thead>
+              <tr>
+                <th scope="col"><span className="sr-only">Image</span></th>
+                <th scope="col">Item</th>
+                <th scope="col">Member</th>
+                <th scope="col">Price</th>
+                <th scope="col">Due</th>
+                <th scope="col">Status</th>
+                <th scope="col"><span className="sr-only">Action</span></th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((r) => <AllItemsRow key={r.item.id} r={r} due={r.mine ? (ownDue.get(r.item.id) ?? null) : (r.item.occasion?.onDate ?? null)} askCtx={askCtx} onChange={onChange} />)}
+            </tbody>
+          </table>
+        )}
+      </div>
+    </Panel>
+  );
+}
+
+function AllItemsRow({ r, due, askCtx, onChange }: { r: GroupRow; due: string | null; askCtx: AskCtx; onChange: () => void }) {
+  const s = rowStatus(r);
+  const i = r.item;
+  return (
+    <tr aria-label={i.title}>
+      <td className="ai-img"><ProductImage imageId={i.product?.imageId} size={44} /></td>
+      <td data-label="Item" className="ai-title">
+        {i.productId ? <Link prefetch={false} href={`/products/${encodeURIComponent(i.productId)}`}><Trunc text={i.title} /></Link> : <Trunc text={i.title} />}
+      </td>
+      <td data-label="Member"><Trunc text={r.mine ? `${r.ownerName} (you)` : r.item.owner.displayName} /></td>
+      <td data-label="Price">
+        <span className="row ai-price">
+          <span className="mono">{money(i.product?.cents ?? null)}</span>
+          {i.product && i.product.verdict !== 'unknown' && <VerdictBadge verdict={i.product.verdict} />}
+        </span>
+      </td>
+      <td data-label="Due" className="mono">{due ? day(due) : '—'}</td>
+      <td data-label="Status">{s === 'mine' ? <span className="badge">Your item</span> : <span className={`badge claim ${STATUS_CLASS[s] ?? ''}`}>{STATUS_LABEL[s]}</span>}</td>
+      <td data-label="Action" className="ai-action">{r.mine ? <span className="small dim">—</span> : <RowAction item={r.item} askCtx={askCtx} onChange={onChange} />}</td>
+    </tr>
+  );
+}
+
+/** The one thing to do on a row: get it, start or join a group gift, ask who's getting it, or see your own grab. */
+function RowAction({ item, askCtx, onChange }: { item: MemberItem; askCtx: AskCtx; onChange: () => void }) {
+  const { run, busy, error, dialog } = useAction();
+  const [chip, setChip] = useState(false);
+  const post = (body: unknown) =>
+    void run(async () => {
+      try {
+        await api(`/api/items/${encodeURIComponent(item.id)}/grab`, { method: 'POST', body });
+      } catch (e) {
+        if (e instanceof ApiFailure && e.code === 'claim_changed') onChange();
+        throw e;
+      }
+    }).then((ok) => ok && onChange());
+  const p = `ai-${item.id}`;
+  let body: ReactNode;
+  if (item.viewer === 'grabber' || item.viewer === 'contributor') body = <Link prefetch={false} href="/gifts?view=shopping" className="small">Yours · Shopping</Link>;
+  else if (item.mode === 'solo' && item.claim === 'none') {
+    body = (
+      <GoalForm p={p} busy={busy} open="Start a group gift" submit="Start group gift" onSubmit={(b) => post({ intent: 'start_group', ...b })}>
+        <button type="button" className="btn btn-sm" disabled={busy} onClick={() => post({ intent: 'solo' })}>I&apos;ll get it</button>
+      </GoalForm>
+    );
+  } else if (item.mode === 'group' && item.funded !== 'bought') {
+    body = chip ? (
+      <form className="row wl-chip" onSubmit={(e) => { e.preventDefault(); post({ intent: 'join_group', amountCents: toCents(String(new FormData(e.currentTarget).get('amount') ?? '')) }); }}>
+        <Field id={`${p}-amount`} label="Amount (optional)" name="amount" type="number" min="0" step="0.01" inputMode="decimal" className="input mono" />
+        <button className="btn btn-sm" disabled={busy}>Chip in</button>
+        <button type="button" className="btn btn-sm" onClick={() => setChip(false)}>Cancel</button>
+      </form>
+    ) : <button type="button" className="btn btn-sm" onClick={() => setChip(true)}>Chip in</button>;
+  } else body = <AskButton item={item} ctx={askCtx} />;
+  return (
+    <div className="stack-sm">
+      {body}
+      <Note error={error} />
+      {dialog}
+    </div>
+  );
+}
+
 /** One item exactly as the view matrix allows (contract, Anonymity). */
-function MemberItemCard({ item, onChange }: { item: MemberItem; onChange: () => void }) {
+function MemberItemCard({ item, askCtx, onChange }: { item: MemberItem; askCtx: AskCtx; onChange: () => void }) {
   const { run, busy, error, ok, dialog } = useAction();
   const path = `/api/items/${encodeURIComponent(item.id)}/grab`;
   const grab = (method: 'POST' | 'PATCH' | 'DELETE', body?: unknown) =>
@@ -191,9 +395,12 @@ function MemberItemCard({ item, onChange }: { item: MemberItem; onChange: () => 
       </p>
       {item.notes && <p className="small muted">{item.notes}</p>}
       <div className="row small">
+        {item.product && <><span className="mono">{money(item.product.cents)}</span><VerdictBadge verdict={item.product.verdict} /></>}
+        {item.occasion && <Trunc className="dim" text={`For ${item.occasion.name} · ${day(item.occasion.onDate)}`} />}
         {item.url && <ExtLink url={item.url}>Store link ↗</ExtLink>}
         {item.productId && <Link prefetch={false} href={`/products/${encodeURIComponent(item.productId)}`}>Price history</Link>}
       </div>
+      <AskButton item={item} ctx={askCtx} />
 
       {/* v0.12: an unclaimed item; the first giver picks the gift type. */}
       {item.mode === 'solo' && item.viewer === 'member' && item.claim === 'none' && (

@@ -24,7 +24,17 @@ function ownerReads(itemId: string, groupId: string, productId: string): string[
     `/api/products/${productId}`,
     `/api/products/${productId}/history?days=365`,
     '/api/me',
+    // v0.16 gifts hub: the calendar (own items' "for" dates, archive dates, sale seasons) and the reveal/budget reads.
+    `/api/gifts/calendar?from=${addDays(-40)}&to=${addDays(360)}`,
+    '/api/reveals?asked',
+    '/api/reveals?mine',
+    '/api/budgets',
   ].filter((p) => has('GET', p));
+}
+
+/** Today ± `n` days as `YYYY-MM-DD` (UTC). */
+function addDays(n: number): string {
+  return new Date(Date.now() + n * 86_400_000).toISOString().slice(0, 10);
 }
 
 async function snapshot(owner: Actor, paths: string[]) {
@@ -45,6 +55,9 @@ describe('A1 owner reads are identical for 0, 1, N grabs', () => {
       const id = await item(owner, { groups: [g] });
       const { productId } = await product({ createdBy: grabbers[0] });
       await query('update items set product_id = $2 where id = $1', [id, productId]);
+      // An occasion so the item shows on the owner's calendar (for date + archive date).
+      const [o] = await query<{ id: string }>(`insert into occasions (owner_id, name, on_date) values ($1, 'Birthday', current_date + 60) returning id`, [owner.id]);
+      await query('update items set occasion_id = $2 where id = $1', [id, o!.id]);
       // An explicit watch by the owner so /api/watches has a row whose stats could leak.
       await query('insert into watches (user_id, product_id, target_price_cents) values ($1, $2, 1000)', [owner.id, productId]);
       const paths = ownerReads(id, g, productId);

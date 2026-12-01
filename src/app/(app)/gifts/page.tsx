@@ -1,0 +1,14 @@
+import { requireSession } from '@/lib/auth/session';
+import { Gifts, type GiftsView } from '@/components/wishlist/Gifts';
+
+export const metadata = { title: 'Gifts' };
+
+const VIEWS: GiftsView[] = ['calendar', 'mine', 'groups', 'shopping'];
+
+export default async function Page({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
+  await requireSession();
+  const q = await searchParams;
+  const view = VIEWS.find((v) => v === q.view) ?? 'calendar';
+  const group = typeof q.group === 'string' ? q.group : null;
+  return <Gifts view={view} group={group} />;
+}
