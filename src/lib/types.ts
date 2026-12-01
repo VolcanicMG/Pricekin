@@ -14,7 +14,7 @@ export type Session = { userId: string; role: 'admin' | 'member'; totpPending: b
 export type ErrorCode =
   | 'bad_request' | 'unauthenticated' | 'not_found' | 'rate_limited' | 'busy' | 'locked' | 'csrf'
   | 'step_up_required' | 'totp_required' | 'totp_enroll_required' | 'totp_code_required' | 'pending_approval' | 'invalid_invite'
-  | 'conflict' | 'claim_changed' | 'ai_unavailable' | 'internal';
+  | 'conflict' | 'claim_changed' | 'track_limit' | 'ai_unavailable' | 'internal';
 
 /** JSON error body every failing route returns (H9). */
 export type ApiError = { error: { code: ErrorCode; message: string } };
@@ -200,6 +200,9 @@ export type PriceChange = {
   observedAt: Date;
 };
 
+/** v0.18 `unsupported`: never fetched (Amazon product pages) or unreadable after repeated checks; never retried. */
+export type ListingStatus = 'ok' | 'blocked' | 'gone' | 'error' | 'unsupported';
+
 /** GET /api/products/:id. */
 export type ProductPage = {
   id: string;
@@ -212,7 +215,7 @@ export type ProductPage = {
   unitKind: string | null;
   imageId: string | null;
   /** `url` is null unless the listing had a successful check and isn't gone/blocked (R1, v0.15): render the retailer as plain text. */
-  listings: { id: string; retailer: string; url: string | null; status: 'ok' | 'blocked' | 'gone' | 'error'; hadAffiliateTag: boolean; currentCents: number | null; inStock: boolean | null; lastCheckedAt: string | null }[];
+  listings: { id: string; retailer: string; url: string | null; status: ListingStatus; hadAffiliateTag: boolean; currentCents: number | null; inStock: boolean | null; lastCheckedAt: string | null }[];
   deal: DealStats;
   /** v0.8: plain outbound link to camelcamelcamel for Amazon listings with an ASIN; never fetched. */
   externalHistory: { label: 'camelcamelcamel'; url: string } | null;
@@ -229,7 +232,7 @@ export type MyListingRow = {
   retailer: string;
   /** Null unless the listing had a successful check and isn't gone/blocked (R1, v0.15). */
   url: string | null;
-  status: 'ok' | 'blocked' | 'gone' | 'error';
+  status: ListingStatus;
   currentCents: number | null;
   trackedAt: string;
   lastCheckedAt: string | null;
@@ -289,7 +292,11 @@ type ItemFields = {
  * states, booleans, timestamps, notes or identities; JSON identical for 0, 1 or N grabs.
  * Enforced by type below (`_a1`). `cleanedAffiliateTag` appears only on write responses (R1).
  */
-export type OwnerItem = ItemFields & { groupIds: string[]; cleanedAffiliateTag?: true };
+export type OwnerItem = ItemFields & {
+  groupIds: string[]; cleanedAffiliateTag?: true;
+  /** v0.18: the link isn't tracked because the owner is at the tracking limit (shown as a quiet note, never a toast). */
+  trackLimit: boolean;
+};
 
 /** The viewer's own grab on an item (view matrix row "grabber / contributor"). */
 export type OwnGrab = {

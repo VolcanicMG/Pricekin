@@ -1,4 +1,5 @@
 import { cleanText } from '../clean';
+import { UnreadableError } from '../errors';
 import type { Adapter, Extracted } from './types';
 import { imageUrl, pickGtin, readText, toCents } from './util';
 
@@ -158,7 +159,7 @@ export const jsonld: Adapter = {
     const res = await f(u.href, { signal });
     const html = await readText(res);
     const all = nodes(html);
-    if (!all.some((n) => typeOf(n).some((t) => t === 'Product' || t === 'ProductGroup'))) throw new Error('no schema.org Product found');
+    if (!all.some((n) => typeOf(n).some((t) => t === 'Product' || t === 'ProductGroup'))) throw new UnreadableError('no schema.org Product found');
     const chosen = choose(all, u, currency);
     const p = chosen?.node;
     const title = cleanText(p?.name, 300);

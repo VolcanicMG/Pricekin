@@ -178,6 +178,28 @@ async function dispatch(call: ToolCall, st: State, userId: string, signal: Abort
   }
 }
 
+/**
+ * A catalog product as a card, from the product page as `userId` sees it (A7). `storeUrl` = the vouched link of the
+ * current best listing (R1), else null. Null when the product isn't readable.
+ */
+export async function productCard(productId: string, userId: string, reason: string | null): Promise<AiCard | null> {
+  let p;
+  try {
+    p = await getProductPage(productId, userId);
+  } catch {
+    return null;
+  }
+  const cur = p.deal.current;
+  return {
+    kind: 'product', productId: p.id, title: p.title, imageId: p.imageId, priceCents: cur?.cents ?? null, currency: p.deal.currency,
+    inStock: cur?.inStock ?? null, retailer: cur?.retailer ?? null,
+    storeUrl: p.listings.find((l) => l.id === cur?.listingId)?.url ?? null, camelUrl: p.externalHistory?.url ?? null,
+    verdict: p.deal.verdict,
+    ranges: p.deal.windows.filter((w) => w.days === 30 || w.days === 90).map((w) => ({ days: w.days as 30 | 90, lowCents: w.lowCents, highCents: w.highCents })),
+    reason, checkedAt: null, newStore: false,
+  };
+}
+
 /** Verified cards for the surviving candidates; data only from our DB and this run's checks. */
 async function buildCards(cands: Candidate[], st: State, userId: string, signal: AbortSignal): Promise<AiCard[]> {
   const cards: AiCard[] = [];
@@ -188,21 +210,8 @@ async function buildCards(cands: Candidate[], st: State, userId: string, signal:
     if ('productId' in c) {
       if (!st.products.has(c.productId) || seen.has(c.productId)) continue;
       seen.add(c.productId);
-      let p;
-      try {
-        p = await getProductPage(c.productId, userId);
-      } catch {
-        continue;
-      }
-      const cur = p.deal.current;
-      cards.push({
-        kind: 'product', productId: p.id, title: p.title, imageId: p.imageId, priceCents: cur?.cents ?? null, currency: p.deal.currency,
-        inStock: cur?.inStock ?? null, retailer: cur?.retailer ?? null,
-        storeUrl: p.listings.find((l) => l.id === cur?.listingId)?.url ?? null, camelUrl: p.externalHistory?.url ?? null,
-        verdict: p.deal.verdict,
-        ranges: p.deal.windows.filter((w) => w.days === 30 || w.days === 90).map((w) => ({ days: w.days as 30 | 90, lowCents: w.lowCents, highCents: w.highCents })),
-        reason: c.reason, checkedAt: null, newStore: false,
-      });
+      const card = await productCard(c.productId, userId, c.reason);
+      if (card) cards.push(card);
     } else {
       const page = st.pages.get(c.url);
       if (!page || seen.has(page.url)) continue;

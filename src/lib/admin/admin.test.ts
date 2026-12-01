@@ -3,6 +3,7 @@ import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { GET as auditGET } from '@/app/api/admin/audit/route';
 import { DELETE as inviteDELETE } from '@/app/api/admin/invites/[id]/route';
 import { GET as invitesGET, POST as invitesPOST } from '@/app/api/admin/invites/route';
+import { POST as pushRotatePOST } from '@/app/api/admin/push/rotate/route';
 import { DELETE as pushDELETE, GET as pushGET, POST as pushPOST } from '@/app/api/admin/push/route';
 import { DELETE as secretDELETE, PUT as secretPUT } from '@/app/api/admin/secrets/[name]/route';
 import { GET as secretsGET } from '@/app/api/admin/secrets/route';
@@ -321,11 +322,28 @@ describe('invites, audit, secrets, push', () => {
     expect((await json(await call(pushPOST, a.cookie, { method: 'POST', body: {} }))).vapidPublicKey).toBe(k1);
     const both = await Promise.all([call(pushPOST, a.cookie, { method: 'POST' }), call(pushPOST, a.cookie, { method: 'POST' })]);
     for (const r of both) expect((await json(r)).vapidPublicKey).toBe(k1);
-    const k2 = (await json(await call(pushPOST, a.cookie, { method: 'POST', body: { rotate: true } }))).vapidPublicKey;
+    // rotation moved to its own action; the old body shape is refused, not silently ignored
+    expect((await call(pushPOST, a.cookie, { method: 'POST', body: { rotate: true } })).status).toBe(400);
+    const k2 = (await json(await call(pushRotatePOST, a.cookie, { method: 'POST' }))).vapidPublicKey;
     expect(k2).not.toBe(k1);
     expect(await json(await call(pushGET, a.cookie))).toEqual({ vapidPublicKey: k2 });
     expect((await call(pushDELETE, a.cookie, { method: 'DELETE' })).status).toBe(204);
     expect(await json(await call(pushGET, a.cookie))).toEqual({ vapidPublicKey: null });
     expect(await query("select 1 from app_secrets where name = 'vapid_private_key'")).toHaveLength(0);
   });
+
+  it('v0.18 push: on/off need no step-up, rotate does; members get 404 everywhere', async () => {
+    const id = await mkUser({ role: 'admin', totp: true });
+    const fresh = await cookieFor(id, false);
+    expect((await call(pushPOST, fresh, { method: 'POST' })).status).toBe(200);
+    const rotate = await call(pushRotatePOST, fresh, { method: 'POST' });
+    expect(rotate.status).toBe(403);
+    expect(((await json(rotate)).error as { code: string }).code).toBe('step_up_required');
+    expect((await call(pushDELETE, fresh, { method: 'DELETE' })).status).toBe(204);
+    const member = await cookieFor(await mkUser());
+    for (const [h, method] of [[pushPOST, 'POST'], [pushRotatePOST, 'POST'], [pushDELETE, 'DELETE']] as const) {
+      expect((await call(h, member, { method })).status).toBe(404);
+    }
+  });
+
 });

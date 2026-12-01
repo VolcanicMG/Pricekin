@@ -490,3 +490,7 @@ section > h3.wl-title { color: var(--pine-text); font-size: 1.15rem; }
   .windows td::before { content: attr(data-label); color: var(--text-3); }
   .windows td:first-child { font-family: var(--font-display); color: var(--pine-text); }
 }
+/* v0.18: inline text action (e.g. "try again" in a quiet note) */
+.btn-link { background: none; border: 0; padding: 0; font: inherit; color: var(--accent-text); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.btn-link:disabled { opacity: 0.55; cursor: not-allowed; }
+.store-finder { padding: 8px 0 0; border-top: 1px dashed var(--line); }

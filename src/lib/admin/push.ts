@@ -16,7 +16,7 @@ export async function pushStatus(): Promise<{ vapidPublicKey: string | null }> {
 }
 
 /**
- * POST /api/admin/push (step-up on the route): generates a VAPID keypair; private key → `app_secrets`,
+ * POST /api/admin/push (no step-up, v0.18) or /api/admin/push/rotate (step-up): generates a VAPID keypair; private key → `app_secrets`,
  * public → `app_settings.push`, one transaction with its audit. Idempotent unless `rotate`
  * (rotation invalidates every existing push subscription).
  */
@@ -35,7 +35,7 @@ export async function enablePush(actorId: string, ipPrefix: string, rotate: bool
   });
 }
 
-/** DELETE /api/admin/push (step-up on the route): removes both halves of the keypair. */
+/** DELETE /api/admin/push (no step-up, v0.18): removes both halves of the keypair. */
 export async function disablePush(actorId: string, ipPrefix: string): Promise<void> {
   await tx(async (c) => {
     await deleteSecret('vapid_private_key', actorId, { ipPrefix, db: c });

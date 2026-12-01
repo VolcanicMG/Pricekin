@@ -85,7 +85,8 @@ http {
   js_import pricekin from pricekin.js;
   js_set $bad_next_internal pricekin.badNextInternal;
 
-  limit_req zone=perip burst=50 nodelay;
+  # v0.18: burst 100 (was 50) so a family behind one home IP can load the Gifts hub together.
+  limit_req zone=perip burst=100 nodelay;
   limit_conn connip 20;
 
   # Unknown Host / no Host: drop the connection (444 on :80, no handshake on :443).
@@ -180,6 +181,12 @@ http {
     proxy_set_header Next-Action "";
 
     location / {
+      proxy_pass http://app:3000;
+    }
+
+    # v0.18: the service worker script is fetched on every page load; static bucket (proxy.ts still sets its headers).
+    location = /sw.js {
+      limit_req zone=static burst=200 nodelay;
       proxy_pass http://app:3000;
     }
 

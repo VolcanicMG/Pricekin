@@ -60,6 +60,7 @@ let vapidPublicKey: string | null = 'BEl62iUYgUivxIkv69yViEuiBIa-Ib9-SkvMeAtA3LF
 export const routes: FixtureRoute[] = [
   { method: 'GET', path: /^\/api\/admin\/push$/, handle: () => ({ vapidPublicKey }) },
   { method: 'POST', path: /^\/api\/admin\/push$/, handle: () => ({ vapidPublicKey: (vapidPublicKey = `BK${Date.now()}`) }) },
+  { method: 'POST', path: /^\/api\/admin\/push\/rotate$/, handle: () => ({ vapidPublicKey: (vapidPublicKey = `BK${Date.now()}`) }) },
   { method: 'DELETE', path: /^\/api\/admin\/push$/, handle: () => void (vapidPublicKey = null) },
   { method: 'GET', path: /^\/api\/setup\/status$/, handle: (): SetupStatus => ({ needsSetup: true }) },
   { method: 'POST', path: /^\/api\/setup$/, handle: () => ok },

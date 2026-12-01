@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import type { Verdict } from '@/lib/types';
 import { safeHref } from '@/lib/http/safeHref';
+import { camelUrlFor } from '@/lib/ingest/cleanUrl';
 
 /** Single-line text that ellipsizes and shows the full string on hover (overflow rule). */
 export function Trunc({ text, as: Tag = 'span', className = '' }: { text: string; as?: 'span' | 'h1' | 'h2' | 'h3' | 'strong'; className?: string }) {
@@ -56,6 +57,17 @@ export function ExtLink({ url, children, className, title }: { url: string | nul
     <a href={href} target="_blank" rel="noopener noreferrer nofollow ugc" className={className} title={title}>
       {children}
     </a>
+  );
+}
+
+/** v0.18: Amazon product links are never price-checked; says so, with the camelcamelcamel history link (never fetched). */
+export function AmazonNote({ url }: { url: string | null }) {
+  const camel = url ? camelUrlFor(url) : null;
+  if (!camel) return null;
+  return (
+    <p className="small muted" style={{ margin: 0 }}>
+      Amazon blocks automatic price checks. <ExtLink url={camel}>Price history on camelcamelcamel ↗</ExtLink>
+    </p>
   );
 }
 

@@ -1,12 +1,13 @@
 import 'server-only';
 import { pool, query, tx } from '@/lib/db';
 import type { OnPriceChange, PriceChange } from '@/lib/types';
+import { SafeFetchError } from '@/lib/net/safeFetch';
 import {
-  BLOCKED_AFTER, CHECK_INTERVAL_MS, ERROR_BACKOFF_BASE_MS, ERROR_BACKOFF_MAX_MS, EXTRACT_TIMEOUT_MS,
+  BLOCKED_AFTER, CHECK_INTERVAL_MS, ERROR_BACKOFF_BASE_MS, ERROR_BACKOFF_MAX_MS, EXTRACT_TIMEOUT_MS, UNSUPPORTED_AFTER,
 } from './caps';
-import { hasAffiliateParams, isRedirectLink, REDIRECT_LINK_MESSAGE } from './cleanUrl';
+import { amazonAsin, hasAffiliateParams, isRedirectLink, REDIRECT_LINK_MESSAGE } from './cleanUrl';
 import { ingestDeps } from './deps';
-import { BlockedError, GoneError, safeMessage } from './errors';
+import { BlockedError, GoneError, safeMessage, UnreadableError } from './errors';
 import type { Extracted } from './adapters/types';
 import { attachProduct, enqueueImage } from './match';
 import { notifyPriceChange } from './priceChange';
@@ -27,6 +28,8 @@ export function backoff(failCount: number): number {
  * Checks one listing: extract -> price point -> status/schedule -> `notify` when price or stock
  * changed. 403/429 count toward `blocked`; 404/410 -> `gone`; other failures back off. A page that
  * redirected onto a shortener/redirector or an affiliate-tagged URL is `gone` (R1: we never keep a redirector).
+ * v0.18: an Amazon product page is never fetched (straight to `unsupported`), and a page that stays unreadable
+ * (over MAX_HTML_BYTES, no schema.org Product) for UNSUPPORTED_AFTER checks in a row becomes `unsupported`.
  * Extraction and write failures are recorded (backoff), not thrown; only an abort (worker shutdown) or a
  * failure while recording throws.
  * @param listingId Listing to check.
@@ -36,6 +39,10 @@ export function backoff(failCount: number): number {
 export async function checkListing(listingId: string, signal: AbortSignal, deps: { notify?: OnPriceChange } = {}): Promise<void> {
   const [l] = await query<Row>('select id, product_id, retailer, url, external_id, status, fail_count from listings where id = $1', [listingId]);
   if (!l || (l.status !== 'ok' && l.status !== 'error')) return;
+  if (amazonAsin(l.url)) {
+    await pool.query("update listings set status = 'unsupported', last_checked_at = now(), next_check_at = 'infinity' where id = $1", [l.id]);
+    return;
+  }
 
   let ex;
   try {
@@ -111,12 +118,13 @@ async function recordFailure(l: Row, err: unknown): Promise<void> {
     console.error(JSON.stringify({ msg: 'listing gone', listingId: l.id, retailer: l.retailer, error: safeMessage(err, 200) }));
     return;
   }
-  const blocked = err instanceof BlockedError && fails >= BLOCKED_AFTER;
+  const unreadable = err instanceof UnreadableError || (err instanceof SafeFetchError && err.reason === 'too_large');
+  const status = err instanceof BlockedError && fails >= BLOCKED_AFTER ? 'blocked' : unreadable && fails >= UNSUPPORTED_AFTER ? 'unsupported' : 'error';
   await pool.query(
     `update listings set status = $2, fail_count = $3, last_checked_at = now(),
-            next_check_at = case when $2 = 'blocked' then 'infinity'::timestamptz else now() + make_interval(secs => $4::float8) end
+            next_check_at = case when $2 = 'error' then now() + make_interval(secs => $4::float8) else 'infinity'::timestamptz end
       where id = $1`,
-    [l.id, blocked ? 'blocked' : 'error', fails, backoff(fails) / 1000],
+    [l.id, status, fails, backoff(fails) / 1000],
   );
   console.error(JSON.stringify({ msg: 'listing check failed', listingId: l.id, retailer: l.retailer, kind: (err as Error)?.name, error: safeMessage(err, 200) }));
 }

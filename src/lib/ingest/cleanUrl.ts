@@ -135,11 +135,11 @@ export function isRedirectLink(url: string): boolean {
 
 /**
  * R1: the store URL a listing may expose as a clickable link. Only a listing that has had a successful check (a price
- * point) and isn't `gone`/`blocked`: anything else may be a redirector we never vouched for. Else null (plain text).
+ * point) and isn't `gone`/`blocked`/`unsupported`: anything else may be a redirector we never vouched for. Else null (plain text).
  * @param l The listing's stored URL, status and whether it has any price point.
  */
 export function vouchedUrl(l: { url: string; status: string; hasPrice: boolean }): string | null {
-  return l.hasPrice && l.status !== 'gone' && l.status !== 'blocked' ? l.url : null;
+  return l.hasPrice && l.status !== 'gone' && l.status !== 'blocked' && l.status !== 'unsupported' ? l.url : null;
 }
 
 /**
@@ -150,4 +150,28 @@ export function vouchedUrl(l: { url: string; status: string; hasPrice: boolean }
  */
 export function retailerOf(url: string): string {
   return new URL(url).hostname.toLowerCase().replace(/\.$/, '').replace(/^(?:www|m|smile)\./, '');
+}
+
+const AMAZON_STORE = /(^|\.)amazon\.[a-z.]{2,6}$/;
+const ASIN_PATH = /\/(?:dp|gp\/product)\/([A-Za-z0-9]{10})(?:[/?#]|$)/;
+
+/**
+ * v0.18: the ASIN of an Amazon product page (`/dp/<ASIN>` or `/gp/product/<ASIN>` on an amazon.* host), else null.
+ * Pricekin never fetches these pages (Amazon blocks automatic price checks); their listings are `unsupported`.
+ * @param url Any string; a non-URL returns null.
+ */
+export function amazonAsin(url: string): string | null {
+  try {
+    const u = new URL(url);
+    if (!AMAZON_STORE.test(u.hostname.toLowerCase().replace(/\.$/, ''))) return null;
+    return ASIN_PATH.exec(u.pathname)?.[1]?.toUpperCase() ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/** camelcamelcamel history link for an Amazon product URL (a plain link; never fetched, v0.8), else null. */
+export function camelUrlFor(url: string): string | null {
+  const asin = amazonAsin(url);
+  return asin ? `https://camelcamelcamel.com/product/${asin}` : null;
 }

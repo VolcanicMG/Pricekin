@@ -92,12 +92,14 @@ One box, Docker Compose: `db` (Postgres 17), `migrate` (one-shot), `app` (Next.j
 
 - **Anonymity holds against other app users, not the server operator.** Anyone with database or host access can see who grabbed what. A second account needs an admin's approval, so an alt account needs the admin's help.
 - **No self-hosted box stops a volumetric DDoS.** Put an upstream proxy (e.g. Cloudflare free tier) in front and enable the documented real-IP toggle.
-- **Amazon and Walmart usually block automated price checks.** Expect failed checks there; the product page offers a [camelcamelcamel](https://camelcamelcamel.com) link for Amazon history instead.
+- **Amazon blocks automatic price checks, so Pricekin never fetches Amazon product pages.** An Amazon link still saves (wishlist items included, tracking and affiliate parameters stripped), but its listing is marked *unsupported* and never checked; the item and product page show a [camelcamelcamel](https://camelcamelcamel.com) link for Amazon's price history instead. Walmart and others that answer 403/429 end up *blocked*.
+- **Pages Pricekin can't read stop being checked.** A page over 2 MB or without a readable schema.org Product is retried with backoff, then marked *unsupported* after 3 failed checks in a row, instead of retrying forever.
 - **Short and redirect links can't be tracked.** `amzn.to`, `bit.ly`, `google.com/url?…` and affiliate click-trackers are refused; paste the store's own product link. This applies to wishlist item links too. A tracked page that later redirects to a short link or an affiliate-tagged URL is marked gone. A store link becomes clickable only after its first successful price check, and stops being clickable once the listing is gone or blocked.
 - **Search covers this instance's tracked products only.** It is not a web-wide product search.
 - **AI discovery is optional and untested against live providers.** It stays off until an admin configures a provider.
 - **A delivered push notification can't be recalled.** Deleting or un-grabbing later doesn't remove what a device already shows.
 - **Single Next process + single worker.** Rate limits are in-memory; running more than one Next process needs a shared store.
+- **Everyone behind one IP shares the edge rate limit.** nginx allows 10 requests/s per IP prefix with a burst of 100, so a household on one home connection can load pages together; a single scripted client from that IP gets the same allowance.
 - **Deal verdicts start thin.** With under 30 days of history most verdicts are `unknown`; 90/365-day windows, fake-sale and seasonal checks switch on as data accumulates.
 - **No email in v1.** Password resets are admin-issued links; emails are unverified.
 - **A database dump contains emails, password hashes and grab identities.** Encrypt it (age) and keep it apart from `APP_KEY`.

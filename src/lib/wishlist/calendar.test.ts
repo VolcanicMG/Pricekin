@@ -14,7 +14,7 @@ afterAll(() => pool.end());
 
 const T = '2026-11-01T00:00:00.000Z';
 const fieldsOf = { url: null, notes: '', priority: 3, status: 'active' as const, createdAt: T, pastAt: null, typeSource: null };
-const own = (o: Partial<OwnerItem>): OwnerItem => ({ ...fieldsOf, id: 'i1', title: 'Headphones', productId: 'p1', occasionId: 'o1', type: 'headphones', product: { imageId: null, cents: 19900, verdict: 'fair' }, groupIds: ['g1'], ...o });
+const own = (o: Partial<OwnerItem>): OwnerItem => ({ ...fieldsOf, id: 'i1', title: 'Headphones', productId: 'p1', occasionId: 'o1', type: 'headphones', product: { imageId: null, cents: 19900, verdict: 'fair' }, groupIds: ['g1'], trackLimit: false, ...o });
 const ana = { id: 'u-ana', displayName: 'Ana' };
 const member = (o: Partial<MemberItem>): MemberItem =>
   ({ ...fieldsOf, id: 'm1', title: 'Pan', productId: null, occasionId: 'ox', type: 'kitchen', product: null, owner: ana, groupIds: ['g1'], occasion: { name: 'Ana bday', onDate: '2026-12-10' }, mode: 'solo', targetCents: null, viewer: 'member', claim: 'reserved', ...o }) as MemberItem;

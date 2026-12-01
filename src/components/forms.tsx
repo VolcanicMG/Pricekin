@@ -1,4 +1,5 @@
 'use client';
+import Link from 'next/link';
 import { useRef, useState, type ReactNode } from 'react';
 import { api, ApiFailure, errorText } from './api';
 
@@ -8,9 +9,19 @@ import { api, ApiFailure, errorText } from './api';
  */
 export function Note({ error, ok, retry }: { error?: unknown; ok?: string | null; retry?: () => unknown }) {
   if (retry && error instanceof ApiFailure && error.code === 'step_up_required') return <StepUpPrompt retry={retry} />;
+  if (error instanceof ApiFailure && error.code === 'track_limit') return <TrackLimitNote message={error.message} />;
   if (error) return <p role="alert" className="note note-error">{errorText(error)}</p>;
   if (ok) return <p role="status" className="note note-ok">{ok}</p>;
   return null;
+}
+
+/** v0.18: the tracking cap, wherever tracking is triggered; links to the tracked list so the user can untrack one. */
+export function TrackLimitNote({ message }: { message: string }) {
+  return (
+    <p role="alert" className="note">
+      {message} <Link prefetch={false} href="/tracking">See tracked items</Link>
+    </p>
+  );
 }
 
 /** Labelled input. Extra props pass straight to <input>. */

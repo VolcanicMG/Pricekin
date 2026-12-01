@@ -2,6 +2,8 @@
 
 /** Per-user tracked-listing cap. */
 export const MAX_TRACKED_PER_USER = 200;
+/** v0.18 `track_limit` message; the UI adds a link to the tracked list. */
+export const TRACK_LIMIT_MESSAGE = `You're tracking ${MAX_TRACKED_PER_USER} items, the limit. Untrack one to add more.`;
 /** New listings one user may create per day (untracking can't be used to churn the table). */
 export const MAX_NEW_LISTINGS_PER_USER_DAY = 50;
 /** Global cap on listings that have at least one tracker. */
@@ -14,6 +16,8 @@ export const ERROR_BACKOFF_BASE_MS = 15 * 60_000;
 export const ERROR_BACKOFF_MAX_MS = 24 * 3600_000;
 /** Consecutive 403/429 before a listing is parked as `blocked`. */
 export const BLOCKED_AFTER = 3;
+/** v0.18: consecutive unreadable checks (page too large, no parseable product) before a listing is `unsupported`. */
+export const UNSUPPORTED_AFTER = 3;
 
 /** Global in-flight outbound fetch cap and per-host spacing (H12). */
 export const FETCH_CONCURRENCY = 4;

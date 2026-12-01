@@ -4,7 +4,9 @@ import type { PriceChange } from '@/lib/types';
 import type { Extracted } from './adapters/types';
 import { checkListing } from './check';
 import { ingestDeps } from './deps';
-import { BlockedError, GoneError } from './errors';
+import { SafeFetchError } from '@/lib/net/safeFetch';
+import { UNSUPPORTED_AFTER } from './caps';
+import { BlockedError, GoneError, UnreadableError } from './errors';
 
 afterAll(() => pool.end());
 const real = ingestDeps.extract;
@@ -246,5 +248,44 @@ describe('checkListing', () => {
       await query("delete from app_settings where key = 'trusted_retailers'");
     }
     expect(await query("select 1 from jobs where kind = 'catalog.image'")).toHaveLength(0);
+  });
+});
+
+describe('v0.18 unsupported', () => {
+  const never = async (id: string) => (await query<{ never: boolean }>("select next_check_at = 'infinity' as never from listings where id = $1", [id]))[0]!.never;
+  it('an Amazon product listing is never fetched: straight to unsupported, no schedule', async () => {
+    const [p] = await query<{ id: string }>("insert into products (title) values ('amz') returning id");
+    const [l] = await query<{ id: string }>(
+      "insert into listings (product_id, retailer, url, status, fail_count) values ($1, 'amazon.com', 'https://www.amazon.com/x/dp/B0FLYDJHB4?psc=1', 'error', 1) returning id",
+      [p!.id],
+    );
+    let fetched = 0;
+    ingestDeps.extract = async () => { fetched++; return ex(); };
+    await checkListing(l!.id, sig);
+    expect(fetched).toBe(0);
+    expect([(await row(l!.id)).status, await never(l!.id)]).toEqual(['unsupported', true]);
+  });
+
+  it('a page too large or without a readable product goes unsupported after UNSUPPORTED_AFTER checks, not endless retries', async () => {
+    for (const err of [new SafeFetchError('too_large', 'body exceeds 2097152 bytes'), new UnreadableError()]) {
+      const l = await listing();
+      ingestDeps.extract = async () => { throw err; };
+      for (let i = 1; i < UNSUPPORTED_AFTER; i++) {
+        await checkListing(l.id, sig);
+        expect((await row(l.id)).status).toBe('error');
+      }
+      await checkListing(l.id, sig);
+      const r = await row(l.id);
+      expect([r.status, r.fail_count, await never(l.id)]).toEqual(['unsupported', UNSUPPORTED_AFTER, true]);
+      await checkListing(l.id, sig); // left alone from now on
+      expect((await row(l.id)).fail_count).toBe(UNSUPPORTED_AFTER);
+    }
+  });
+
+  it('other failures keep backing off as error', async () => {
+    const l = await listing();
+    ingestDeps.extract = async () => { throw new Error('HTTP 500 from shop.test/x'); };
+    for (let i = 0; i < UNSUPPORTED_AFTER + 1; i++) await checkListing(l.id, sig);
+    expect((await row(l.id)).status).toBe('error');
   });
 });

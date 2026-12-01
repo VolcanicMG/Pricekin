@@ -58,6 +58,8 @@ export const jobs: JobHandlers = {
         console.warn(JSON.stringify({ msg: 'track_item: URL refused, not tracking', itemId }));
         return;
       }
+      // v0.18: at the tracking limit the item shows a quiet note (`OwnerItem.trackLimit`); re-saving the link retries
+      if (err instanceof HttpError && err.code === 'track_limit') return;
       throw err;
     }
     // Only if the URL is still the one we tracked.

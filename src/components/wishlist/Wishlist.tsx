@@ -4,8 +4,9 @@ import { useState } from 'react';
 import type { Group, ItemType, Notification as Notif, Occasion, OwnerItem } from '@/lib/types';
 import { api, money, useApi } from '../api';
 import { ConfirmButton, Field, Note, useAction } from '../forms';
-import { Empty, ExtLink, Panel, Trunc, VerdictBadge } from '../ui';
+import { AmazonNote, Empty, ExtLink, Panel, Trunc, VerdictBadge } from '../ui';
 import { TypeOptions, typeLabel } from './ItemTypeField';
+import { StoreLinkFinder } from './StoreLinkFinder';
 import { day, groupBy, today } from './util';
 
 type Ctx = { occ: Occasion[]; grp: Group[]; reloadOcc: () => void };
@@ -114,6 +115,14 @@ function OwnerItemRow({ item, ctx, onChange }: { item: OwnerItem; ctx: Ctx; onCh
         {item.url && <ExtLink url={item.url}>Store link ↗</ExtLink>}
         {item.productId && <Link prefetch={false} href={`/products/${encodeURIComponent(item.productId)}`}>Price history</Link>}
       </div>
+      <AmazonNote url={item.url} />
+      {item.trackLimit && (
+        <p className="small muted" style={{ margin: 0 }}>
+          Not price-tracked yet: you&apos;re at the tracking limit. <Link prefetch={false} href="/tracking">Untrack something</Link>, then{' '}
+          <button type="button" className="btn-link" disabled={busy} onClick={() => void run(() => api(`/api/items/${item.id}`, { method: 'PATCH', body: { url: item.url } })).then((ok) => ok && onChange())}>try again</button>.
+        </p>
+      )}
+      {item.status === 'active' && !item.url && <StoreLinkFinder itemId={item.id} onPicked={onChange} />}
       <div className="row">
         {item.status === 'active' && (
           <select

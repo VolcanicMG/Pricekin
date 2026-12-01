@@ -2,7 +2,7 @@
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import type { Notification } from '@/lib/types';
-import { api } from './api';
+import { getShared } from './api';
 
 /** Unread notification count. Polls every 60 s while the tab is visible; call once per page and pass the count down. */
 export function useUnread(): number {
@@ -11,7 +11,7 @@ export function useUnread(): number {
     let live = true;
     const load = () => {
       if (document.visibilityState !== 'visible') return;
-      api<Notification[]>('/api/notifications')
+      getShared<Notification[]>('/api/notifications')
         .then((n) => live && setUnread(n.filter((x) => !x.readAt).length))
         .catch(() => {});
     };

@@ -37,7 +37,7 @@ const PRODUCTS: Record<string, ProductPage> = {
     id: 'p1', title: LONG.title, brand: 'Sony', category: 'headphones', gtin: '0027242923782', model: 'WH1000XM6/B', unitQty: null, unitKind: null, imageId: null,
     listings: [
       { id: 'l1', retailer: 'crutchfield.com', url: 'https://www.crutchfield.com/p_sony-wh1000xm6.html', status: 'ok', hadAffiliateTag: false, currentCents: last('l1'), inStock: true, lastCheckedAt: iso(40 * 60_000) },
-      { id: 'l2', retailer: 'amazon.com', url: LONG.url, status: 'blocked', hadAffiliateTag: true, currentCents: last('l2'), inStock: null, lastCheckedAt: iso(2 * DAY) },
+      { id: 'l2', retailer: 'amazon.com', url: null, status: 'unsupported', hadAffiliateTag: true, currentCents: null, inStock: null, lastCheckedAt: null },
       { id: 'l3', retailer: 'refurbished-electronics-outlet-store.example.co.uk', url: 'https://refurbished-electronics-outlet-store.example.co.uk/products/wh1000xm6', status: 'ok', hadAffiliateTag: false, currentCents: last('l3'), inStock: true, lastCheckedAt: iso(3 * 3_600_000) },
     ],
     deal: {
@@ -50,7 +50,7 @@ const PRODUCTS: Record<string, ProductPage> = {
       ],
       percentile365: 18,
       fakeSale: null,
-      otherRetailers: [{ retailer: 'amazon.com', cents: last('l2'), listingId: 'l2' }, { retailer: 'refurbished-electronics-outlet-store.example.co.uk', cents: last('l3'), listingId: 'l3' }],
+      otherRetailers: [{ retailer: 'refurbished-electronics-outlet-store.example.co.uk', cents: last('l3'), listingId: 'l3' }],
       seasonal: 'Headphones usually dip around Black Friday; this price is already near that low.',
       verdict: 'buy',
       reasons: [
@@ -147,7 +147,7 @@ function search(q: string, ai: boolean): SearchResult {
 }
 
 /** v0.17 agent cards: catalog products (verdict + ranges) and checked-but-untracked pages (longest strings). */
-function productCard(id: string, reason: string): AiCard {
+function productCard(id: string, reason: string | null): AiCard {
   const p = PRODUCTS[id]!;
   const w = (d: 30 | 90) => p.deal.windows.find((x) => x.days === d);
   return {
@@ -182,7 +182,15 @@ function agentSearch(q: string, ai: boolean): AgentSearchResult {
 }
 let suggestions: SuggestionCard[] = PAGE_CARDS.map((c, i) => ({ ...c, reason: null, suggestionId: `sg${i}`, searchId: 's1', q: i ? '65 inch oled tv under $1500' : 'oled tv for the cabin, wall-mounted, with the low-latency game mode and Dolby Vision' }));
 
+/** v0.18 "Find a store link": catalog cards (GET), plus checked pages when the owner asks AI (POST). */
+const storeLinks = (ai: boolean) => ({
+  cards: [...(ai ? PAGE_CARDS : []), productCard('p1', null), productCard('p2', null)].filter((c) => c.storeUrl && !c.camelUrl),
+  aiReady: true, aiNote: null,
+});
+
 export const routes: FixtureRoute[] = [
+  { method: 'GET', path: /^\/api\/items\/[^/]+\/store-links$/, handle: () => storeLinks(false) },
+  { method: 'POST', path: /^\/api\/items\/[^/]+\/store-links$/, handle: () => storeLinks(true) },
   { method: 'GET', path: /^\/api\/search$/, handle: ({ query }) => agentSearch(query.get('q') ?? '', false) },
   { method: 'POST', path: /^\/api\/search$/, handle: ({ body }) => agentSearch(String((body as { q?: unknown })?.q ?? ''), true) },
   { method: 'GET', path: /^\/api\/saved-searches\/suggestions$/, handle: () => suggestions },
@@ -204,6 +212,7 @@ export const routes: FixtureRoute[] = [
     handle: ({ body }) => {
       const url = String((body as { url?: unknown })?.url ?? '');
       if (/ratelimit/.test(url)) throw new ApiFailure('rate_limited', 'Too many requests.', 429);
+      if (/limit/.test(url)) throw new ApiFailure('track_limit', "You're tracking 200 items, the limit. Untrack one to add more.", 409);
       if (!/^https:\/\/(www\.)?(amazon|crutchfield|walmart|target)\./.test(url)) throw new ApiFailure('bad_request', 'Unsupported URL.', 400);
       return { productId: 'p1', listingId: 'l1', ...(/[?&](tag|utm_)/.test(url) ? { cleanedAffiliateTag: true as const } : {}) };
     },

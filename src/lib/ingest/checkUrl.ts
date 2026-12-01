@@ -4,7 +4,7 @@ import { visibleListing } from '@/lib/deals/visibility';
 import { downloadImage, storeImage } from '@/lib/images/store';
 import { EXTRACT_TIMEOUT_MS } from './caps';
 import { cleanText } from './clean';
-import { cleanUrl, hasAffiliateParams, isRedirectLink, retailerOf } from './cleanUrl';
+import { amazonAsin, cleanUrl, hasAffiliateParams, isRedirectLink, retailerOf } from './cleanUrl';
 import { ingestDeps, politeImageFetch } from './deps';
 import { instanceCurrency } from './currency';
 import { BlockedError, GoneError } from './errors';
@@ -18,7 +18,7 @@ export type CheckedPage = {
 
 /** Why a check was refused, as a short code the agent sees. */
 export class CheckRefused extends Error {
-  constructor(readonly code: 'bad_url' | 'redirect_link' | 'blocked' | 'gone' | 'failed') {
+  constructor(readonly code: 'bad_url' | 'redirect_link' | 'blocked' | 'gone' | 'unsupported' | 'failed') {
     super(code);
     this.name = 'CheckRefused';
   }
@@ -54,6 +54,8 @@ export async function checkProductUrl(raw: string, signal: AbortSignal): Promise
   } catch {
     throw new CheckRefused(isRedirectLink(url) ? 'redirect_link' : 'bad_url');
   }
+  // v0.18: Amazon blocks automatic price checks; never fetched
+  if (amazonAsin(url)) throw new CheckRefused('unsupported');
   const hit = cache.get(url);
   if (hit && Date.now() - hit.at < TTL_MS) return hit.page;
 

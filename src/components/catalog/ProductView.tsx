@@ -111,9 +111,9 @@ function DealPanel({ deal }: { deal: Deal }) {
   );
 }
 
-const STATUS_BADGE = { ok: '', blocked: 'badge-wait', gone: 'badge-unknown', error: 'badge-wait' } as const;
+const STATUS_BADGE = { ok: '', blocked: 'badge-wait', gone: 'badge-unknown', error: 'badge-wait', unsupported: 'badge-unknown' } as const;
 
-/** Listing status pill (ok / blocked / gone / error). */
+/** Listing status pill (ok / blocked / gone / error / unsupported). */
 export function ListingStatus({ status }: { status: keyof typeof STATUS_BADGE }) {
   return <span className={`badge ${STATUS_BADGE[status]}`}>{status}</span>;
 }
@@ -138,6 +138,13 @@ function Listings({ product }: { product: ProductPage }) {
           {l.hadAffiliateTag && <span className="badge" title="Tracking or affiliate parameters removed" aria-description="Tracking or affiliate parameters removed">link cleaned</span>}
         </div>
         <span className="dim small mono">checked {when(l.lastCheckedAt, true)}</span>
+        {l.status === 'unsupported' && (
+          <p className="small muted" style={{ margin: 0 }}>
+            {/^amazon\./.test(l.retailer)
+              ? 'Amazon blocks automatic price checks, so Pricekin never fetches this page. Use the price history link below.'
+              : 'Pricekin couldn\u2019t read a price from this page after several tries, so it stopped checking it.'}
+          </p>
+        )}
         {l.status === 'blocked' && (
           <p className="small muted" style={{ margin: 0 }}>
             {STORE_NAME[l.retailer] ?? 'This store'} blocks automated price checks, so Pricekin can&apos;t keep this price current. It never tries to get around that.

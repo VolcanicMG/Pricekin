@@ -25,7 +25,9 @@ export function TrackingView() {
   const listings = useApi<MyListingRow[]>('/api/listings?mine');
   const watches = useApi<Watch[]>('/api/watches');
   const act = useAction();
-  const pending = done ? listings.data?.find((l) => l.listingId === done.listingId)?.lastCheckedAt == null : false;
+  const row = done ? listings.data?.find((l) => l.listingId === done.listingId) : undefined;
+  // v0.18: an unsupported listing (e.g. Amazon) is never checked, so there's nothing to wait for
+  const pending = done ? row?.status !== 'unsupported' && row?.lastCheckedAt == null : false;
   const { reload } = listings;
 
   // v0.7: track only writes a placeholder; poll until the worker's first check lands (cap ~2 min).
@@ -61,13 +63,14 @@ export function TrackingView() {
           <button className="btn btn-primary" disabled={busy}>{busy ? 'Tracking…' : 'Track'}</button>
         </div>
         <span className="hint">Paste a product page. Pricekin checks its price in the background and keeps the history.</span>
-        {err !== undefined && <p role="alert" className="note note-error">{trackError(err)}</p>}
+        {err instanceof ApiFailure && err.code === 'track_limit' ? <Note error={err} /> : err !== undefined && <p role="alert" className="note note-error">{trackError(err)}</p>}
         {done && (
           <div role="status" className="note note-ok stack-sm" style={{ gap: 4 }}>
             <span className="row" style={{ gap: 8 }}>
               {pending ? <Status label="Checking the page…" tone="accent" live /> : <span>Tracking.</span>}
               <Link prefetch={false} href={`/products/${done.productId}`}>View the product →</Link>
             </span>
+            {row?.status === 'unsupported' && /^amazon\./.test(row.retailer) && <span className="small">Amazon blocks automatic price checks, so Pricekin won&apos;t check this page. The product page links to its price history.</span>}
             {done.cleanedAffiliateTag && <span className="small">Link cleaned: tracking or affiliate parameters removed. Pricekin never adds affiliate links.</span>}
           </div>
         )}
@@ -89,7 +92,7 @@ export function TrackingView() {
                     <span className="row" style={{ gap: 8, minWidth: 0 }}>
                       <ExtLink url={l.url} className="trunc muted" title={l.retailer}>{l.retailer}</ExtLink>
                       <ListingStatus status={l.status} />
-                      {l.lastCheckedAt ? <span className="dim mono">checked {when(l.lastCheckedAt, true)}</span> : <Status label="Checking…" tone="accent" live />}
+                      {l.lastCheckedAt ? <span className="dim mono">checked {when(l.lastCheckedAt, true)}</span> : l.status === 'unsupported' ? <span className="dim">not checked</span> : <Status label="Checking…" tone="accent" live />}
                     </span>
                     <ConfirmButton confirm="Untrack" disabled={act.busy} onConfirm={() => void act.run(async () => {
                       await api(`/api/listings/${encodeURIComponent(l.listingId)}/track`, { method: 'DELETE' });

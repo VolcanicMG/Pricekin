@@ -14,6 +14,14 @@ export class GoneError extends Error {
   }
 }
 
+/** v0.18: the page has no schema.org Product we can read. Counts toward `unsupported` (UNSUPPORTED_AFTER), like a page over MAX_HTML_BYTES. */
+export class UnreadableError extends Error {
+  constructor(message = 'unreadable page') {
+    super(message);
+    this.name = 'UnreadableError';
+  }
+}
+
 /**
  * Error text safe to store or log (C2-4): query strings stripped from URLs, credential-looking
  * `key=value` pairs and bearer tokens redacted, capped.

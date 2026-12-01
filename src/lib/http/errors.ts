@@ -17,6 +17,8 @@ const DEFAULT_STATUS: Record<ErrorCode, number> = {
   conflict: 409,
   // v0.12: a grab's intent no longer matches the item's claim (someone claimed or released it); refresh.
   claim_changed: 409,
+  // v0.18: the user is at MAX_TRACKED_PER_USER; the UI links to the tracked list.
+  track_limit: 409,
   ai_unavailable: 503,
   internal: 500,
 };

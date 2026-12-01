@@ -7,7 +7,7 @@ import type { Contributor, FundedState, GrabState, ItemMode, ItemProduct, ItemSt
 import { notFound, uuid } from './common';
 import { ITEM_UNSHARED_JOB } from './groups';
 import { itemType, queueAiItemType, refreshItemType } from './itemType';
-import { cleanUrl, getDealStatsBatch, isRedirectLink, REDIRECT_LINK_MESSAGE } from './seams';
+import { cleanUrl, getDealStatsBatch, isRedirectLink, MAX_TRACKED_PER_USER, REDIRECT_LINK_MESSAGE } from './seams';
 
 /** Job: tell grabbers an item they grabbed was removed (A3). Payload `{ itemIds }`. */
 export const ITEM_REMOVED_JOB = 'wishlist.item_removed';
@@ -55,19 +55,24 @@ type ItemRow = {
   type: ItemType | null;
   type_source: ItemTypeSource | null;
   image_id: string | null;
+  listing_id: string | null;
   group_ids: string[];
 };
 
+// listing_id: the item's own listing (its product + its cleaned URL), the v0.18 A7 exception in `productsFor`
 const ITEM_COLS = `i.id, i.title, i.url, i.notes, i.priority, i.product_id, i.occasion_id, i.status, i.created_at, i.past_at, i.type, i.type_source,
-                   (select p.image_id from products p where p.id = i.product_id) as image_id`;
+                   (select p.image_id from products p where p.id = i.product_id) as image_id,
+                   (select l.id from listings l where l.product_id = i.product_id and l.url = i.url limit 1) as listing_id`;
 
 /**
  * Linked products' price + verdict as `viewerId` sees them (A7 viewer-relative stats; never reads grabs).
+ * v0.18 A7 exception: each row's own listing (`listing_id`) counts as visible, so anyone who can see the item sees its
+ * price at once. Callers pass only rows the viewer may see; nothing else about the product widens.
  * @returns productId → ItemProduct.
  */
-export async function productsFor(rows: { product_id: string | null; image_id: string | null }[], viewerId: string): Promise<Map<string, ItemProduct>> {
+export async function productsFor(rows: { product_id: string | null; image_id: string | null; listing_id: string | null }[], viewerId: string): Promise<Map<string, ItemProduct>> {
   const ids = [...new Set(rows.map((r) => r.product_id).filter((x): x is string => !!x))];
-  const stats = await getDealStatsBatch(ids, viewerId);
+  const stats = await getDealStatsBatch(ids, viewerId, rows.flatMap((r) => (r.listing_id ? [r.listing_id] : [])));
   const out = new Map<string, ItemProduct>();
   for (const r of rows) {
     if (!r.product_id || out.has(r.product_id)) continue;
@@ -96,27 +101,30 @@ const fields = (r: ItemRow, products: Map<string, ItemProduct>) => ({
 
 // ───────────── owner reads (A1: never touch grabs) ─────────────
 
+// track_limit: the link has no product yet and the owner is at the tracking cap (the job gave up, v0.18)
 const OWNER_SQL = `
   select ${ITEM_COLS},
-         array(select ig.group_id::text from item_groups ig where ig.item_id = i.id order by 1) as group_ids
+         array(select ig.group_id::text from item_groups ig where ig.item_id = i.id order by 1) as group_ids,
+         (i.url is not null and i.product_id is null
+          and (select count(*) from listing_trackers t where t.user_id = i.owner_id) >= ${MAX_TRACKED_PER_USER}) as track_limit
     from items i
    where i.owner_id = $1 and i.status <> 'removed'`;
 
-const toOwnerItem = (r: ItemRow, products: Map<string, ItemProduct>): OwnerItem => ({ ...fields(r, products), groupIds: r.group_ids });
+const toOwnerItem = (r: ItemRow & { track_limit: boolean }, products: Map<string, ItemProduct>): OwnerItem => ({ ...fields(r, products), groupIds: r.group_ids, trackLimit: r.track_limit });
 
 /**
  * The owner's own items (active + past), A1/A10: reads `items` and `item_groups` only — never
  * `grabs` — with an explicit `ORDER BY created_at, id`.
  */
 export async function ownerItems(ownerId: string, db: Db = pool): Promise<OwnerItem[]> {
-  const rows = await query<ItemRow>(`${OWNER_SQL} order by i.created_at, i.id`, [ownerId], db);
+  const rows = await query<ItemRow & { track_limit: boolean }>(`${OWNER_SQL} order by i.created_at, i.id`, [ownerId], db);
   const products = await productsFor(rows, ownerId);
   return rows.map((r) => toOwnerItem(r, products));
 }
 
 /** One of the owner's items, or null if it isn't theirs / is removed. Never touches `grabs` (A1). */
 export async function ownerItem(ownerId: string, itemId: string, db: Db = pool): Promise<OwnerItem | null> {
-  const [r] = await query<ItemRow>(`${OWNER_SQL} and i.id = $2`, [ownerId, itemId], db);
+  const [r] = await query<ItemRow & { track_limit: boolean }>(`${OWNER_SQL} and i.id = $2`, [ownerId, itemId], db);
   return r ? toOwnerItem(r, await productsFor([r], ownerId)) : null;
 }
 
@@ -310,8 +318,8 @@ export async function createItem(ownerId: string, input: Infer<typeof createItem
 export async function updateItem(ownerId: string, itemId: string, p: Infer<typeof updateItemBody>): Promise<OwnerItem> {
   const u = clean(p.url);
   const item = await tx(async (c) => {
-    const [cur] = await query<{ status: ItemStatus; url: string | null }>(
-      `select status, url from items where id = $1 and owner_id = $2 and status <> 'removed' for no key update`,
+    const [cur] = await query<{ status: ItemStatus; url: string | null; product_id: string | null }>(
+      `select status, url, product_id from items where id = $1 and owner_id = $2 and status <> 'removed' for no key update`,
       [itemId, ownerId],
       c,
     );
@@ -336,7 +344,8 @@ export async function updateItem(ownerId: string, itemId: string, p: Infer<typeo
       await refreshItemType(itemId, c);
       await queueAiItemType(itemId, c);
     }
-    if (urlChanged && u.url) await enqueue(c, TRACK_ITEM_JOB, { itemId });
+    // re-sending the same unlinked URL retries the link (e.g. after the tracking limit, v0.18)
+    if (u.url && (urlChanged || cur.product_id === null)) await enqueue(c, TRACK_ITEM_JOB, { itemId });
 
     if (p.groupIds) {
       const next = [...new Set(p.groupIds)];

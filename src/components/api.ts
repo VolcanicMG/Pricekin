@@ -66,6 +66,22 @@ export function errorText(e: unknown): string {
   }
 }
 
+const inflight = new Map<string, Promise<unknown>>();
+
+/**
+ * GET that shares one in-flight request per path: components mounting together (the side nav's unread count and
+ * My wishlist both read `/api/notifications`) cost one request against nginx's per-IP budget. Mount loads only;
+ * `reload()` after a mutation always fetches fresh.
+ */
+export function getShared<T>(path: string): Promise<T> {
+  let p = inflight.get(path);
+  if (!p) {
+    p = api<T>(path).finally(() => inflight.delete(path));
+    inflight.set(path, p);
+  }
+  return p as Promise<T>;
+}
+
 /**
  * Loads a GET endpoint on mount. `reload()` refetches; `setData` allows optimistic edits.
  * @param path API path, or null to skip.
@@ -74,11 +90,11 @@ export function useApi<T>(path: string | null) {
   const [data, setData] = useState<T | undefined>();
   const [error, setError] = useState<unknown>();
   const [loading, setLoading] = useState(path !== null);
-  const reload = useCallback(async () => {
+  const reload = useCallback(async (shared = false) => {
     if (path === null) return;
     setLoading(true);
     try {
-      setData(await api<T>(path));
+      setData(await (shared ? getShared<T>(path) : api<T>(path)));
       setError(undefined);
     } catch (e) {
       setError(e);
@@ -88,9 +104,9 @@ export function useApi<T>(path: string | null) {
   }, [path]);
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- fetch-on-mount
-    void reload();
+    void reload(true);
   }, [reload]);
-  return { data, error, loading, reload, setData };
+  return { data, error, loading, reload: useCallback(() => reload(), [reload]), setData };
 }
 
 /** Formats integer cents in the instance currency. */

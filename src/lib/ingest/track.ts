@@ -3,8 +3,8 @@ import { isIP } from 'node:net';
 import { tx } from '@/lib/db';
 import { HttpError } from '@/lib/http/errors';
 import { assertSafeTarget } from '@/lib/net/safeFetch';
-import { MAX_LISTINGS_GLOBAL, MAX_NEW_LISTINGS_PER_USER_DAY, MAX_TRACKED_PER_USER } from './caps';
-import { cleanUrl, isRedirectLink, REDIRECT_LINK_MESSAGE, retailerOf } from './cleanUrl';
+import { MAX_LISTINGS_GLOBAL, MAX_NEW_LISTINGS_PER_USER_DAY, MAX_TRACKED_PER_USER, TRACK_LIMIT_MESSAGE } from './caps';
+import { amazonAsin, cleanUrl, isRedirectLink, REDIRECT_LINK_MESSAGE, retailerOf } from './cleanUrl';
 import { createPlaceholderProduct } from './match';
 
 const bad = (m: string) => new HttpError('bad_request', 400, m);
@@ -30,20 +30,22 @@ export function assertPublicTarget(clean: string): void {
 /**
  * Tracks a retailer URL for a user (R1 cleaning, H12 caps). Never fetches: a new URL gets a
  * placeholder product and a listing with no price points that is due immediately; the worker's
- * first check matches/enriches it (C2-3).
+ * first check matches/enriches it (C2-3). An Amazon product page (v0.18) is never fetched: its listing is created
+ * `unsupported` with its ASIN and no check schedule.
  * @param url Pasted URL; must be http(s).
  * @param userId Tracking user.
  * @returns Ids, `created` (true only when this call added the user's tracker, DB-decided), plus `cleanedAffiliateTag` when an affiliate/tracking param was removed.
- * @throws HttpError bad_request (bad/unsafe URL, shortener/redirector link), conflict (user cap), busy (global cap).
+ * @throws HttpError bad_request (bad/unsafe URL, shortener/redirector link), track_limit (user cap), conflict (daily new-listing cap), busy (global cap).
  */
 export async function trackUrl(url: string, userId: string): Promise<{ productId: string; listingId: string; cleanedAffiliateTag?: true; created: boolean }> {
   const { url: clean, stripped } = cleanUrl(url);
   assertPublicTarget(clean);
   const retailer = retailerOf(clean);
+  const asin = amazonAsin(clean);
 
   const r = await tx(async (db) => {
     await db.query("select pg_advisory_xact_lock(hashtextextended('track:' || $1::text, 0))", [userId]);
-    const known = await lookup(db, retailer, clean);
+    const known = await lookup(db, retailer, clean, asin);
     if (known) return addTracker(db, userId, known);
     // serialize the global check so concurrent tracks can't overshoot
     await db.query("select pg_advisory_xact_lock(hashtextextended('track:global', 0))");
@@ -55,14 +57,15 @@ export async function trackUrl(url: string, userId: string): Promise<{ productId
     const productId = await createPlaceholderProduct(db, clean);
     // C1-2: had_affiliate_tag is set only at creation
     const { rows: [l] } = await db.query<{ id: string }>(
-      `insert into listings (product_id, retailer, url, had_affiliate_tag, status, next_check_at, created_by)
-       values ($1, $2, $3, $4, 'ok', now(), $5) on conflict (retailer, url) do nothing returning id`,
-      [productId, retailer, clean, stripped, userId],
+      `insert into listings (product_id, retailer, url, had_affiliate_tag, status, next_check_at, created_by, external_id)
+       values ($1, $2, $3, $4, $6, case when $6 = 'ok' then now() else 'infinity'::timestamptz end, $5, $7)
+       on conflict do nothing returning id`,
+      [productId, retailer, clean, stripped, userId, asin ? 'unsupported' : 'ok', asin],
     );
     if (!l) {
       // lost a race for the same URL: drop our unreferenced placeholder and join the winner's listing
       await db.query('delete from products where id = $1', [productId]);
-      return addTracker(db, userId, (await lookup(db, retailer, clean))!);
+      return addTracker(db, userId, (await lookup(db, retailer, clean, asin))!);
     }
     await db.query('insert into listing_trackers (listing_id, user_id) values ($1, $2)', [l.id, userId]);
     return { productId, listingId: l.id, created: true };
@@ -72,8 +75,12 @@ export async function trackUrl(url: string, userId: string): Promise<{ productId
 
 type Client = Parameters<Parameters<typeof tx>[0]>[0];
 
-async function lookup(db: Client, retailer: string, url: string) {
-  return (await db.query<{ id: string; product_id: string }>('select id, product_id from listings where retailer = $1 and url = $2', [retailer, url])).rows[0] ?? null;
+/** The listing for this URL, or (Amazon) the one already holding its ASIN. */
+async function lookup(db: Client, retailer: string, url: string, externalId: string | null) {
+  return (await db.query<{ id: string; product_id: string }>(
+    'select id, product_id from listings where retailer = $1 and (url = $2 or external_id = $3) order by url = $2 desc limit 1',
+    [retailer, url, externalId],
+  )).rows[0] ?? null;
 }
 
 /** Adds the user's tracker to an existing listing (cap-checked unless already tracking it). */
@@ -88,5 +95,5 @@ async function addTracker(db: Client, userId: string, l: { id: string; product_i
 
 async function checkUserCap(db: Client, userId: string): Promise<void> {
   const { rows: [c] } = await db.query<{ n: string }>('select count(*) n from listing_trackers where user_id = $1', [userId]);
-  if (Number(c!.n) >= MAX_TRACKED_PER_USER) throw new HttpError('conflict', 409, `tracking limit of ${MAX_TRACKED_PER_USER} reached`);
+  if (Number(c!.n) >= MAX_TRACKED_PER_USER) throw new HttpError('track_limit', 409, TRACK_LIMIT_MESSAGE);
 }

@@ -4,7 +4,7 @@ import { useState, type ReactNode } from 'react';
 import type { GroupDetail, InviteRow, ItemType, Me, MemberItem, Occasion, OwnerItem, RevealAsk } from '@/lib/types';
 import { api, ApiFailure, money, toCents, useApi, when } from '../api';
 import { ConfirmButton, Field, Note, useAction } from '../forms';
-import { Empty, ExtLink, Panel, ProductImage, Trunc, VerdictBadge } from '../ui';
+import { AmazonNote, Empty, ExtLink, Panel, ProductImage, Trunc, VerdictBadge } from '../ui';
 import { filterRows, rowStatus, sortRows, SORTS, type GroupRow, type RowStatus, type SortKey, type StatusFilter } from './giftsLogic';
 import { TypeOptions } from './ItemTypeField';
 import { A9_NOTE, day, groupBy, isNotFound } from './util';
@@ -400,6 +400,7 @@ function MemberItemCard({ item, askCtx, onChange }: { item: MemberItem; askCtx: 
         {item.url && <ExtLink url={item.url}>Store link ↗</ExtLink>}
         {item.productId && <Link prefetch={false} href={`/products/${encodeURIComponent(item.productId)}`}>Price history</Link>}
       </div>
+      <AmazonNote url={item.url} />
       <AskButton item={item} ctx={askCtx} />
 
       {/* v0.12: an unclaimed item; the first giver picks the gift type. */}

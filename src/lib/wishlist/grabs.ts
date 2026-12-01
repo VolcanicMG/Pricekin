@@ -186,6 +186,7 @@ export async function myGrabs(userId: string): Promise<MyGrab[]> {
       on_date: string | null;
       product_id: string | null;
       image_id: string | null;
+      listing_id: string | null;
       group_ids: string[];
     }
   >(
@@ -193,6 +194,7 @@ export async function myGrabs(userId: string): Promise<MyGrab[]> {
             i.id as item_id, i.title, i.url, i.owner_id, ou.display_name as owner_name, g.mode, i.status,
             o.id as occasion_id, o.name as occasion_name, o.on_date::text as on_date,
             i.product_id, (select p.image_id from products p where p.id = i.product_id) as image_id,
+            (select l.id from listings l where l.product_id = i.product_id and l.url = i.url limit 1) as listing_id,
             array(select ig.group_id::text from item_groups ig join group_members gm on gm.group_id = ig.group_id and gm.user_id = $1
                    where ig.item_id = i.id order by 1) as group_ids
        from grabs g

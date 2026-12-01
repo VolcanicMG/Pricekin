@@ -121,7 +121,7 @@ describe('POST /api/track', () => {
 
   it('C2-3: tracks without fetching; the listing is pending (ok, no price points, due now)', async () => {
     const u = await signedIn();
-    const r = await post(u.cookie, { url: `https://www.amazon.com/Widget/dp/B0ABC12345?tag=blog-20&th=1` });
+    const r = await post(u.cookie, { url: `https://shop.example.com/products/Widget-B0ABC?utm_source=blog&th=1` });
     expect(r.status).toBe(200);
     const b = await r.json();
     expect(b.cleanedAffiliateTag).toBe(true);
@@ -130,9 +130,28 @@ describe('POST /api/track', () => {
       'select url, retailer, had_affiliate_tag, status, next_check_at <= now() as due from listings where id = $1',
       [b.listingId],
     );
-    expect(l).toEqual({ url: 'https://www.amazon.com/Widget/dp/B0ABC12345?th=1', retailer: 'amazon.com', had_affiliate_tag: true, status: 'ok', due: true });
+    expect(l).toEqual({ url: 'https://shop.example.com/products/Widget-B0ABC?th=1', retailer: 'shop.example.com', had_affiliate_tag: true, status: 'ok', due: true });
     expect(await query('select 1 from price_points where listing_id = $1', [b.listingId])).toHaveLength(0);
-    expect((await query<{ title: string }>('select title from products where id = $1', [b.productId]))[0]!.title).toBe('B0ABC12345');
+    expect((await query<{ title: string }>('select title from products where id = $1', [b.productId]))[0]!.title).toBe('Widget B0ABC');
+  });
+
+  it('v0.18: an Amazon product page is never fetched; its cleaned listing is unsupported, never due, keyed by ASIN', async () => {
+    const u = await signedIn();
+    const v = await signedIn();
+    const asin = `B0${String(n).padStart(3, '0')}AMZN1`.slice(0, 10);
+    const r = await post(u.cookie, { url: `https://www.amazon.com/Some-Thing/dp/${asin}?psc=1&tag=blog-20&ref_=x` });
+    expect(r.status).toBe(200);
+    const b = await r.json();
+    expect(b.cleanedAffiliateTag).toBe(true);
+    expect(fetches).toBe(0);
+    const [l] = await query<{ url: string; status: string; external_id: string; never: boolean }>(
+      "select url, status, external_id, next_check_at = 'infinity' as never from listings where id = $1",
+      [b.listingId],
+    );
+    expect(l).toEqual({ url: `https://www.amazon.com/Some-Thing/dp/${asin}?psc=1`, status: 'unsupported', external_id: asin, never: true });
+    // another paste of the same ASIN (different slug) joins that listing
+    const r2 = await (await post(v.cookie, { url: `https://amazon.com/dp/${asin}` })).json();
+    expect(r2.listingId).toBe(b.listingId);
   });
 
   it('C1-2: a later paster\'s tagged URL does not flag an existing clean listing', async () => {
@@ -173,7 +192,9 @@ describe('POST /api/track', () => {
       [p!.id, MAX_TRACKED_PER_USER - 1, n, u.id],
     );
     expect((await post(u.cookie, { url })).status).toBe(200);
-    expect((await post(u.cookie, { url: U() })).status).toBe(409);
+    const over = await post(u.cookie, { url: U() });
+    expect(over.status).toBe(409);
+    expect((await over.json()).error).toEqual({ code: 'track_limit', message: `You're tracking ${MAX_TRACKED_PER_USER} items, the limit. Untrack one to add more.` });
     await query("delete from listings where retailer = 'bulk.test'");
   });
 
