@@ -4,7 +4,7 @@ import { visibleListing } from '@/lib/deals/visibility';
 import { downloadImage, storeImage } from '@/lib/images/store';
 import { EXTRACT_TIMEOUT_MS } from './caps';
 import { cleanText } from './clean';
-import { amazonAsin, cleanUrl, hasAffiliateParams, isRedirectLink, retailerOf } from './cleanUrl';
+import { amazonAsin, amazonProductUrl, cleanUrl, hasAffiliateParams, isAmazonHost, isRedirectLink, retailerOf } from './cleanUrl';
 import { ingestDeps, politeImageFetch } from './deps';
 import { instanceCurrency } from './currency';
 import { BlockedError, GoneError } from './errors';
@@ -56,8 +56,12 @@ export async function checkProductUrl(raw: string, signal: AbortSignal): Promise
   } catch {
     throw new CheckRefused(isRedirectLink(url) ? 'redirect_link' : 'bad_url');
   }
-  // v0.18: Amazon blocks automatic price checks; never fetched
-  if (amazonAsin(url)) throw new CheckRefused('unsupported');
+  // v0.22: on Amazon only /dp/<ASIN> pages of a read store are fetched, at their canonical URL
+  if (amazonAsin(url) || isAmazonHost(new URL(url).hostname)) {
+    const canonical = amazonProductUrl(url);
+    if (!canonical) throw new CheckRefused('unsupported');
+    url = canonical;
+  }
   const hit = cache.get(url);
   if (hit && Date.now() - hit.at < TTL_MS) return hit.page;
 

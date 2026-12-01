@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { amazonAsin, camelUrlFor, cleanUrl, hasAffiliateParams, isAmazonHost, isRedirectLink, retailerOf, vouchedUrl } from './cleanUrl';
+import { amazonAsin, amazonHopRefused, amazonProductUrl, camelUrlFor, cleanUrl, hasAffiliateParams, isAmazonHost, isRedirectLink, retailerOf, vouchedUrl } from './cleanUrl';
 
 const T = 'https://www.target.com/p/widget/-/A-123?color=red';
 
@@ -148,5 +148,34 @@ describe('v0.18 amazonAsin', () => {
     expect(amazonAsin('https://notamzn.com/dp/B0FLYDJHB4')).toBeNull();
     expect(amazonAsin('https://www.amazon.com/s?k=tv')).toBeNull();
     expect(amazonAsin('not a url')).toBeNull();
+  });
+});
+
+describe('v0.22 Amazon product pages', () => {
+  it('amazonProductUrl: canonical /dp/<ASIN> on a read store only', () => {
+    expect(amazonProductUrl('https://www.amazon.com/Thing/dp/B0FLYDJHB4?psc=1&tag=x-20')).toBe('https://www.amazon.com/dp/B0FLYDJHB4');
+    expect(amazonProductUrl('https://smile.amazon.co.uk/gp/product/b0flydjhb4')).toBe('https://www.amazon.co.uk/dp/B0FLYDJHB4');
+    expect(amazonProductUrl('https://amazon.de/gp/aw/d/B0FLYDJHB4/')).toBe('https://www.amazon.de/dp/B0FLYDJHB4');
+    for (const u of ['https://www.amazon.co.jp/dp/B0FLYDJHB4', 'https://amzn.com/dp/B0FLYDJHB4', 'https://www.amazon.com/s?k=tv', 'https://foo.amazon.com/dp/B0FLYDJHB4', 'https://amazon.com.evil.example/dp/B0FLYDJHB4', 'x']) {
+      expect(amazonProductUrl(u), u).toBeNull();
+    }
+  });
+
+  it('R1: the canonical URL of a pasted Amazon link never carries a tag', () => {
+    const { url, stripped } = cleanUrl('https://www.amazon.com/Echo/dp/B09B8V1LZ3/ref=sr_1_1?tag=blog-20&linkCode=ll1');
+    expect(stripped).toBe(true);
+    expect(amazonProductUrl(url)).toBe('https://www.amazon.com/dp/B09B8V1LZ3');
+    expect(hasAffiliateParams(amazonProductUrl(url)!)).toBe(false);
+  });
+
+  it('amazonHopRefused: any Amazon path but a /dp/ product page (and only on read stores); other hosts pass', () => {
+    const r = (u: string) => amazonHopRefused(new URL(u));
+    for (const u of ['https://www.amazon.com/dp/B0FLYDJHB4', 'https://amazon.com/Slug/dp/B0FLYDJHB4/?th=1', 'https://www.amazon.co.uk/dp/B0FLYDJHB4']) expect(r(u), u).toBe(false);
+    for (const u of [
+      'https://www.amazon.com/robots.txt', 'https://www.amazon.com/gp/product/B0FLYDJHB4', 'https://www.amazon.com/dp/shipping/B0FLYDJHB4',
+      'https://www.amazon.com/dp/product-availability/B0FLYDJHB4', 'https://www.amazon.com/ap/signin', 'https://www.amazon.co.jp/dp/B0FLYDJHB4',
+      'https://amzn.to/3abc', 'https://m.amazon.com/dp/B0FLYDJHB4',
+    ]) expect(r(u), u).toBe(true);
+    expect(r('https://m.media-amazon.com/images/I/x.jpg')).toBe(false);
   });
 });

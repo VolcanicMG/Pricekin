@@ -9,7 +9,7 @@ import { ExtLink, ProductImage, Trunc } from '../ui';
 import { AiCardView, TrackButton } from './AiCards';
 
 const MISS_NOTE: Record<WebHit['why'], string> = {
-  amazon: 'Price not available: Amazon blocks automatic checks.',
+  amazon: 'Price not available: Pricekin doesn’t read this Amazon store.',
   blocked: 'Price not available: this store blocks automatic checks.',
   failed: "Price not available: we couldn't read a price on this page.",
   unchecked: 'Price not checked: only the top results are checked.',

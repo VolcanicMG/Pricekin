@@ -1,12 +1,13 @@
 import { BlockedError } from '../errors';
+import { amazon } from './amazon';
 import type { PoliteFetch } from '../politeFetch';
 import { jsonld } from './jsonld';
 import { shopify } from './shopify';
 import type { Adapter, Extracted } from './types';
 
-/** Shopify by URL shape, else generic JSON-LD. */
+/** Amazon product pages (v0.22), Shopify by URL shape, else generic JSON-LD. */
 export async function pickAdapter(u: URL): Promise<Adapter> {
-  return shopify.matches(u) ? shopify : jsonld;
+  return amazon.matches(u) ? amazon : shopify.matches(u) ? shopify : jsonld;
 }
 
 /**

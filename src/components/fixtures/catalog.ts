@@ -29,6 +29,7 @@ const HISTORY: Record<string, PriceHistory['points']> = {
   p1: [...walk('l1', 120, 34_900), ...walk('l2', 120, 36_900), ...walk('l3', 95, 33_900)],
   p2: walk('l4', 120, 89_900),
   p3: [{ listingId: 'l5', at: iso(3 * DAY), cents: 12_999 }, { listingId: 'l5', at: iso(1 * DAY), cents: 11_999 }],
+  'p-amz': [{ listingId: 'l9', at: iso(25 * DAY), cents: 7999 }, { listingId: 'l9', at: iso(12 * DAY), cents: 4999 }, { listingId: 'l9', at: iso(5 * 3_600_000), cents: 7999 }],
 };
 const last = (id: string) => HISTORY[id === 'l4' ? 'p2' : id === 'l5' ? 'p3' : 'p1']!.filter((p) => p.listingId === id).at(-1)!.cents;
 
@@ -38,7 +39,7 @@ const PRODUCTS: Record<string, ProductPage> = {
     id: 'p1', title: LONG.title, brand: 'Sony', category: 'headphones', gtin: '0027242923782', model: 'WH1000XM6/B', unitQty: null, unitKind: null, imageId: null,
     listings: [
       { id: 'l1', retailer: 'crutchfield.com', url: 'https://www.crutchfield.com/p_sony-wh1000xm6.html', status: 'ok', hadAffiliateTag: false, currentCents: last('l1'), inStock: true, lastCheckedAt: iso(40 * 60_000) },
-      { id: 'l2', retailer: 'amazon.com', url: null, status: 'unsupported', hadAffiliateTag: true, currentCents: 35_999, inStock: true, lastCheckedAt: null, viaSearch: true, failReason: 'amazon' },
+      { id: 'l2', retailer: 'amazon.com', url: null, status: 'blocked', hadAffiliateTag: true, currentCents: 35_999, inStock: true, lastCheckedAt: iso(2 * 3_600_000), viaSearch: true, failReason: 'blocked' },
       { id: 'l3', retailer: 'refurbished-electronics-outlet-store.example.co.uk', url: 'https://refurbished-electronics-outlet-store.example.co.uk/products/wh1000xm6', status: 'ok', hadAffiliateTag: false, currentCents: last('l3'), inStock: true, lastCheckedAt: iso(3 * 3_600_000) },
       { id: 'l6', retailer: 'very-large-catalog-pages.audio-specialists-warehouse.example.com', url: null, status: 'unsupported', hadAffiliateTag: false, currentCents: null, inStock: null, lastCheckedAt: iso(5 * DAY), failReason: 'too_large' },
       { id: 'l7', retailer: 'bestbuy.com', url: null, status: 'error', hadAffiliateTag: false, currentCents: null, inStock: null, lastCheckedAt: iso(2 * 3_600_000), failReason: 'no_product' },
@@ -88,6 +89,21 @@ const PRODUCTS: Record<string, ProductPage> = {
       historyDays: 120,
     },
   },
+  // v0.22: an Amazon /dp/ page read like any store (page price, image, verdict) plus the camelcamelcamel extra
+  'p-amz': {
+    externalHistory: { label: 'camelcamelcamel', url: 'https://camelcamelcamel.com/product/B09B8V1LZ3' },
+    id: 'p-amz', title: 'Amazon Echo Dot (5th gen), Vibrant sounding speaker, Great for bedrooms, dining rooms and offices, Designed for Alexa+, Charcoal', brand: null, category: null, gtin: null, model: null, unitQty: null, unitKind: null, imageId: 'img-amz',
+    listings: [
+      { id: 'l9', retailer: 'amazon.com', url: 'https://www.amazon.com/dp/B09B8V1LZ3', status: 'ok', hadAffiliateTag: true, currentCents: 7999, inStock: true, lastCheckedAt: iso(5 * 3_600_000) },
+    ],
+    searchFallback: true,
+    deal: {
+      productId: 'p-amz', currency: 'USD', current: { cents: 7999, retailer: 'amazon.com', listingId: 'l9', inStock: true }, listCents: null,
+      windows: [{ days: 30, lowCents: 4999, medianCents: 7999, highCents: 7999, points: 4 }],
+      percentile365: 52, fakeSale: null, otherRetailers: [], seasonal: null,
+      verdict: 'fair', reasons: ['Now $79.99 at amazon.com, at its 30-day median.', 'Was $49.99 twelve days ago.'], historyDays: 30,
+    },
+  },
   p3: {
     externalHistory: null,
     id: 'p3', title: 'Anker 737 Power Bank (PowerCore 24K)', brand: 'Anker', category: 'accessories', gtin: '0194644098551', model: 'A1289', unitQty: null, unitKind: null, imageId: null,
@@ -133,7 +149,7 @@ let watches: Watch[] = [
   { productId: 'p2', title: PRODUCTS.p2!.title, imageId: null, targetPriceCents: null, armed: false, createdAt: iso(10 * DAY), sourceSearchId: 's1' },
 ];
 
-let mine: MyListingRow[] = PRODUCTS.p1!.listings.slice(0, 2).concat(PRODUCTS.p1!.listings.slice(3), PRODUCTS.p3!.listings).map((l) => {
+let mine: MyListingRow[] = PRODUCTS.p1!.listings.slice(0, 2).concat(PRODUCTS.p1!.listings.slice(3), PRODUCTS.p3!.listings, PRODUCTS['p-amz']!.listings).map((l) => {
   const p = Object.values(PRODUCTS).find((x) => x.listings.some((y) => y.id === l.id))!;
   return { listingId: l.id, productId: p.id, title: p.title, retailer: l.retailer, url: l.url, status: l.status, currentCents: l.currentCents, trackedAt: iso(40 * DAY), lastCheckedAt: l.lastCheckedAt, viaSearch: l.viaSearch, failReason: l.failReason, searchFallback: p.searchFallback };
 });

@@ -8,6 +8,13 @@ export class BlockedError extends Error {
   }
 }
 
+/** v0.22: Amazon answered with its robot check / CAPTCHA page. Never solved or retried around: the listing is `blocked` at once. */
+export class RobotCheckError extends BlockedError {
+  constructor() {
+    super("Amazon showed a robot check; we don't solve those");
+  }
+}
+
 /** 404/410, or a page we deliberately don't support. */
 export class GoneError extends Error {
   constructor(message = 'gone') {

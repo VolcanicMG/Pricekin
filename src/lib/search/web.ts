@@ -6,7 +6,7 @@ import { visibleListing } from '@/lib/deals/visibility';
 import { HttpError } from '@/lib/http/errors';
 import { CheckRefused, checkProductUrl, knownStores, storePageImage, type CheckedPage } from '@/lib/ingest/checkUrl';
 import { cleanText } from '@/lib/ingest/clean';
-import { amazonAsin, camelUrlFor } from '@/lib/ingest/cleanUrl';
+import { amazonAsin, amazonProductUrl, camelUrlFor } from '@/lib/ingest/cleanUrl';
 import { MAX_QUERY_TITLE, type SearchSource } from '@/lib/ingest/searchMatch';
 import { searchConfig, takeQuery, untakeQuery } from '@/lib/ingest/searchPrice';
 import { SearchUnavailable, searxngBaseUrl, searxngSource } from '@/lib/ingest/searxngSource';
@@ -23,7 +23,7 @@ const TITLE_MAX = 200;
 
 /**
  * Stores whose pages wall automatic checks (bot walls, connection resets): never page-checked from web search, to save
- * time. Amazon is never fetched anyway (v0.18). Walmart isn't here: it serves pages to standard headers (v0.21).
+ * time. Amazon `/dp/` pages are read (v0.22). Walmart isn't here: it serves pages to standard headers (v0.21).
  */
 export const BLOCKED_STORES: ReadonlySet<string> = new Set(['target.com', 'bestbuy.com', 'costco.com', 'homedepot.com', 'lowes.com']);
 
@@ -180,8 +180,8 @@ function pageCard(page: CheckedPage): AiCard {
 
 /**
  * v0.21 web product search: the user's own text (never anyone else's data) → SearXNG → product-page filter
- * (`filterProductHits`) → up to 6 page checks (`checkProductUrl`: robots, host spacing; 3 at a time) skipping Amazon and
- * stores known to wall us. Verified pages become cards with our own price and image; the rest stay search-result text.
+ * (`filterProductHits`) → up to 6 page checks (`checkProductUrl`: robots, host spacing; 3 at a time) skipping Amazon pages we
+ * don't read (v0.22) and stores known to wall us. Verified pages become cards with our own price and image; the rest stay search-result text.
  * Counts one query against SearXNG's daily budget (`search_usage`, shared with the background fallback, which stops at
  * 80 %); a failed search is refunded. Per user: the route's `expensive` tier plus a daily share (`userDayLimit`).
  * Verified pages whose JSON-LD offer points at another store (editorial/affiliate pages) are dropped.
@@ -213,8 +213,8 @@ export async function webSearch(rawQ: string, userId: string, signal: AbortSigna
 
   const cands = filterProductHits(hits);
   const blocked = await blockedStores(cands.map((c) => c.retailer), userId);
-  // the filter keeps Amazon only with an ASIN: never page-fetched (v0.18)
-  const amazon = (c: WebCandidate) => amazonAsin(c.url) !== null;
+  // the filter keeps Amazon only with an ASIN; v0.22 reads those on a read store, never any other
+  const amazon = (c: WebCandidate) => amazonAsin(c.url) !== null && amazonProductUrl(c.url) === null;
   const toCheck = cands.filter((c) => !amazon(c) && !blocked.has(c.retailer)).slice(0, WEB_LIMITS.checks);
   const checkSignal = AbortSignal.any([signal, AbortSignal.timeout(WEB_LIMITS.checkWallMs)]);
   const results = new Map<string, CheckedPage | WebMiss>();

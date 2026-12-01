@@ -136,7 +136,7 @@ describe('POST /api/track', () => {
     expect((await query<{ title: string }>('select title from products where id = $1', [b.productId]))[0]!.title).toBe('Widget B0ABC');
   });
 
-  it('v0.18: an Amazon product page is never fetched; its cleaned listing is unsupported, never due, keyed by ASIN', async () => {
+  it('v0.22: an Amazon /dp/ page is tracked like any page (R1: tag stripped, due now, keyed by ASIN); other Amazon stores stay unsupported', async () => {
     const u = await signedIn();
     const v = await signedIn();
     const asin = `B0${String(n).padStart(3, '0')}AMZN1`.slice(0, 10);
@@ -145,14 +145,15 @@ describe('POST /api/track', () => {
     const b = await r.json();
     expect(b.cleanedAffiliateTag).toBe(true);
     expect(fetches).toBe(0);
-    const [l] = await query<{ url: string; status: string; external_id: string; never: boolean }>(
-      "select url, status, external_id, next_check_at = 'infinity' as never from listings where id = $1",
-      [b.listingId],
-    );
-    expect(l).toEqual({ url: `https://www.amazon.com/Some-Thing/dp/${asin}?psc=1`, status: 'unsupported', external_id: asin, never: true });
+    const sel = "select url, status, external_id, fail_reason, next_check_at = 'infinity' as never from listings where id = $1";
+    const [l] = await query<{ url: string; status: string; external_id: string; never: boolean }>(sel, [b.listingId]);
+    expect(l).toEqual({ url: `https://www.amazon.com/Some-Thing/dp/${asin}?psc=1`, status: 'ok', external_id: asin, fail_reason: null, never: false });
     // another paste of the same ASIN (different slug) joins that listing
     const r2 = await (await post(v.cookie, { url: `https://amazon.com/dp/${asin}` })).json();
     expect(r2.listingId).toBe(b.listingId);
+    const jp = await (await post(u.cookie, { url: `https://www.amazon.co.jp/dp/${asin}?tag=x-22` })).json();
+    const [j] = await query<{ url: string; status: string; never: boolean }>(sel, [jp.listingId]);
+    expect(j).toMatchObject({ url: `https://www.amazon.co.jp/dp/${asin}`, status: 'unsupported', fail_reason: 'amazon', never: true });
   });
 
   it('migration 012 backfills the ASIN on existing Amazon listings (one per ASIN), parks them, and a new paste joins', async () => {
@@ -172,6 +173,31 @@ describe('POST /api/track', () => {
     expect(rows.filter((r) => r.external_id === asin)).toHaveLength(1);
     const joined = await (await post(u.cookie, { url: `https://www.amazon.com/New-Slug/dp/${asin}` })).json();
     expect(ids).toContain(joined.listingId);
+  });
+
+  it('migration 014 moves 012-parked Amazon /dp/ listings back to checking (counts cleared, due now); others stay parked', async () => {
+    const u = await signedIn();
+    const [p] = await query<{ id: string }>("insert into products (title) values ('amz parked') returning id");
+    const park = async (retailer: string, path: string, reason: string | null = 'amazon') => (await query<{ id: string }>(
+      `insert into listings (product_id, retailer, url, status, fail_count, too_large_count, fail_reason, next_check_at, created_by)
+       values ($1, $2, $3, 'unsupported', 2, 1, $4, 'infinity', $5) returning id`,
+      [p!.id, retailer, `https://www.${retailer}${path}`, reason, u.id],
+    ))[0]!.id;
+    const k = String(n).padStart(6, '0');
+    const dp = await park('amazon.com', `/Ray-Ban-Meta/dp/B0RB${k}?th=1`);
+    const gp = await park('amazon.co.uk', `/gp/product/B0GP${k}`);
+    const jp = await park('amazon.co.jp', `/dp/B0JP${k}`);
+    const big = await park('shop-big.test', '/p/huge', 'too_large');
+    const sql = readFileSync(new URL('../../../db/migrations/014_amazon_product_pages.sql', import.meta.url), 'utf8');
+    for (const stmt of sql.split(';').map((x) => x.replace(/^\s*--.*$/gm, '').trim()).filter((x) => /^update\b/.test(x))) await query(stmt);
+    const rows = await query<{ id: string; status: string; fail_count: number; too_large_count: number; fail_reason: string | null; due: boolean }>(
+      'select id, status, fail_count, too_large_count, fail_reason, next_check_at <= now() as due from listings where id = any($1::uuid[])',
+      [[dp, gp, jp, big]],
+    );
+    const by = Object.fromEntries(rows.map((r) => [r.id, r]));
+    for (const id of [dp, gp]) expect(by[id]).toMatchObject({ status: 'ok', fail_count: 0, too_large_count: 0, fail_reason: null, due: true });
+    expect(by[jp]).toMatchObject({ status: 'unsupported', fail_reason: 'amazon', due: false });
+    expect(by[big]).toMatchObject({ status: 'unsupported', fail_reason: 'too_large', due: false });
   });
 
   it('C1-2: a later paster\'s tagged URL does not flag an existing clean listing', async () => {

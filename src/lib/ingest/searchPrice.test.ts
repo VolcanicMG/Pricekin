@@ -5,7 +5,6 @@ import { getProductPage } from '@/lib/deals/product';
 import { getDealStats } from '@/lib/deals/stats';
 import type { PriceChange } from '@/lib/types';
 import { braveDeps } from './braveSource';
-import { checkListing } from './check';
 import { ingestDeps } from './deps';
 import type { SearchHit } from './searchMatch';
 import { backgroundBudget, dailyBudget, runSearchPrices, searchSchedule, searchConfig, searchDeps, searchFallbackOn } from './searchPrice';
@@ -127,7 +126,7 @@ describe('runSearchPrices (v0.20, source-agnostic)', () => {
     expect(await points(l.id)).toEqual([]);
   });
 
-  it('Amazon: gets a search price, is never page-fetched (by search or by checkListing)', async () => {
+  it('Amazon: an unsupported listing gets a search price; the search never page-fetches', async () => {
     const l = await listing('https://www.amazon.com/dp/B0DXYZ1234', { status: 'unsupported', reason: 'amazon', title: 'B0DXYZ1234', ext: 'B0DXYZ1234' });
     reply = () => [hit('https://www.amazon.com/Sony-WH-1000XM6/dp/B0DXYZ1234?tag=x-20', 'Amazon.com: Sony WH-1000XM6', 'Price: $398.00')];
     const extract = vi.fn(async () => { throw new Error('page fetch must not happen'); });
@@ -135,10 +134,7 @@ describe('runSearchPrices (v0.20, source-agnostic)', () => {
     await runSearchPrices(sig);
     expect(queries).toEqual(['site:amazon.com B0DXYZ1234']);
     expect(await points(l.id)).toEqual([{ price_cents: 39_800, source: 'search' }]);
-    await query("update listings set status = 'ok' where id = $1", [l.id]);
-    await checkListing(l.id, sig);
     expect(extract).not.toHaveBeenCalled();
-    expect((await query<{ status: string }>('select status from listings where id = $1', [l.id]))[0]!.status).toBe('unsupported');
   });
 
   it('priority: urgent listings first (occasion ≤30 days, target price, recent change), then oldest last search; cold ones wait 4 days on Brave', async () => {

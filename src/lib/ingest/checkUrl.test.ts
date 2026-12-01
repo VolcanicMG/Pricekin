@@ -34,6 +34,10 @@ describe('checkProductUrl (v0.17)', () => {
     ['https://user:pw@shop.example.com/p', 'bad_url'],
     ['ftp://shop.example.com/p', 'bad_url'],
     ['not a url', 'bad_url'],
+    // v0.22: on Amazon only /dp/<ASIN> on a read store
+    ['https://www.amazon.com/s?k=ray-ban', 'unsupported'],
+    ['https://www.amazon.com/gp/cart/view.html', 'unsupported'],
+    ['https://www.amazon.co.jp/dp/B09B8V1LZ3', 'unsupported'],
   ])('refuses %s (%s) without fetching', async (url, code) => {
     const spy = vi.fn(async () => ex());
     ingestDeps.extract = spy;
@@ -59,6 +63,14 @@ describe('checkProductUrl (v0.17)', () => {
     await expect(checkProductUrl('https://shop.example.com/p/1', sig)).rejects.toMatchObject({ code: 'redirect_link' });
     ingestDeps.extract = async () => ex({ finalUrl: 'https://bit.ly/zzz' });
     await expect(checkProductUrl('https://shop.example.com/p/2', sig)).rejects.toMatchObject({ code: 'redirect_link' });
+  });
+
+  it('v0.22: an Amazon product URL is read at its canonical /dp/ URL, affiliate tag stripped (R1)', async () => {
+    const spy = vi.fn(async (u: URL) => ex({ externalId: 'B09B8V1LZ3', finalUrl: u.href }));
+    ingestDeps.extract = spy;
+    const a = await checkProductUrl('https://www.amazon.com/Echo-Dot/gp/product/B09B8V1LZ3/ref=sr_1_1?tag=blog-20&th=1', sig);
+    expect(spy.mock.calls.map(([u]) => u.href)).toEqual(['https://www.amazon.com/dp/B09B8V1LZ3']);
+    expect(a).toMatchObject({ url: 'https://www.amazon.com/dp/B09B8V1LZ3', retailer: 'amazon.com', externalId: 'B09B8V1LZ3' });
   });
 
   it('returns cleaned, verified fields and caches briefly', async () => {

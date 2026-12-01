@@ -164,7 +164,7 @@ export const AMAZON_RETAILER = /^(amazon\.[a-z.]{2,6}|amzn\.com)$/;
 
 /**
  * v0.18: the ASIN of an Amazon product page (`/dp/`, `/gp/product/` or `/gp/aw/d/<ASIN>` on an amazon.* or amzn.com host), else null.
- * Pricekin never fetches these pages (Amazon blocks automatic price checks); their listings are `unsupported`.
+ * v0.22: only those on a read store (`amazonProductUrl`) are fetched; any other Amazon listing is `unsupported`.
  * @param url Any string; a non-URL returns null.
  */
 export function amazonAsin(url: string): string | null {
@@ -177,9 +177,37 @@ export function amazonAsin(url: string): string | null {
   }
 }
 
-/** True for an Amazon store or shortener host (amazon.*, amzn.com, amzn.to). Pages there are never fetched (v0.18). */
+/** True for an Amazon store or shortener host (amazon.*, amzn.com, amzn.to). Only `amazonProductUrl` pages are fetched (v0.22). */
 export function isAmazonHost(hostname: string): boolean {
   return AMAZON_HOST.test(hostname.toLowerCase().replace(/\.$/, ''));
+}
+
+/** v0.22: Amazon stores whose product pages Pricekin reads, and the currency each prices in. */
+export const AMAZON_READ_STORES: Readonly<Record<string, string>> = {
+  'amazon.com': 'USD', 'amazon.ca': 'CAD', 'amazon.co.uk': 'GBP', 'amazon.com.au': 'AUD',
+  'amazon.de': 'EUR', 'amazon.fr': 'EUR', 'amazon.it': 'EUR', 'amazon.es': 'EUR',
+};
+const AMAZON_READ_HOST = /^(?:www\.)?amazon\.(?:com|ca|co\.uk|com\.au|de|fr|it|es)$/;
+const AMAZON_DP_PATH = /^\/(?:[^/]{1,200}\/)?dp\/[A-Za-z0-9]{10}\/?$/;
+
+/**
+ * v0.22: the canonical `https://www.amazon.<tld>/dp/<ASIN>` for an Amazon product URL (`/dp/`, `/gp/product/`,
+ * `/gp/aw/d/`; `www.`/`m.`/`smile.` or bare host) on a store in AMAZON_READ_STORES, else null. Only these pages are ever fetched from Amazon.
+ * @param url Any string; a non-URL returns null.
+ */
+export function amazonProductUrl(url: string): string | null {
+  const asin = amazonAsin(url);
+  const store = asin ? retailerOf(url) : '';
+  return asin && AMAZON_READ_STORES[store] ? `https://www.${store}/dp/${asin}` : null;
+}
+
+/**
+ * v0.22 politeFetch hop rule: true for an Amazon host unless the hop is a product page (`[/<slug>]/dp/<ASIN>` on a
+ * read store, any query). Every other Amazon path is refused, including as a redirect hop.
+ */
+export function amazonHopRefused(u: URL): boolean {
+  if (!isAmazonHost(u.hostname)) return false;
+  return !AMAZON_READ_HOST.test(u.hostname.toLowerCase().replace(/\.$/, '')) || !AMAZON_DP_PATH.test(u.pathname);
 }
 
 // camelcamelcamel's site per Amazon store; other Amazon stores get no history link

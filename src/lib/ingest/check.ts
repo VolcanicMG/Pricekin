@@ -3,21 +3,24 @@ import { pool, query, tx } from '@/lib/db';
 import { HttpError } from '@/lib/http/errors';
 import type { OnPriceChange, PriceChange } from '@/lib/types';
 import {
-  BLOCKED_AFTER, CHECK_INTERVAL_MS, ERROR_BACKOFF_BASE_MS, ERROR_BACKOFF_MAX_MS, EXTRACT_TIMEOUT_MS, UNSUPPORTED_AFTER,
+  AMAZON_CHECK_INTERVAL_MS, BLOCKED_AFTER, CHECK_INTERVAL_MS, ERROR_BACKOFF_BASE_MS, ERROR_BACKOFF_MAX_MS, EXTRACT_TIMEOUT_MS, UNSUPPORTED_AFTER,
 } from './caps';
-import { amazonAsin, hasAffiliateParams, isRedirectLink, REDIRECT_LINK_MESSAGE } from './cleanUrl';
+import { amazonProductUrl, hasAffiliateParams, isAmazonHost, isRedirectLink, REDIRECT_LINK_MESSAGE } from './cleanUrl';
 import { ingestDeps } from './deps';
-import { BlockedError, failReasonOf, GoneError, PageTooLargeError, safeMessage } from './errors';
+import { BlockedError, failReasonOf, GoneError, PageTooLargeError, RobotCheckError, safeMessage } from './errors';
 import type { Extracted } from './adapters/types';
 import { attachProduct, enqueueImage } from './match';
 import { notifyPriceChange } from './priceChange';
 
 type Row = { id: string; product_id: string; retailer: string; url: string; external_id: string | null; status: string; fail_count: number; too_large_count: number };
 
-/** Next healthy check: the base interval, jittered +-20 %. */
-export function nextInterval(): number {
-  return Math.round(CHECK_INTERVAL_MS * (0.8 + Math.random() * 0.4));
+/** Next healthy check: the base interval, jittered +-20 %; an Amazon page (v0.22) 12 h, jittered up to +20 % only. */
+export function nextInterval(amazon = false): number {
+  return Math.round(amazon ? AMAZON_CHECK_INTERVAL_MS * (1 + Math.random() * 0.2) : CHECK_INTERVAL_MS * (0.8 + Math.random() * 0.4));
 }
+
+/** v0.22: an Amazon listing Pricekin never fetches (not a `/dp/<ASIN>` page on a read store). */
+const unreadableAmazon = (url: string) => isAmazonHost(new URL(url).hostname) && !amazonProductUrl(url);
 
 /** Exponential error backoff with jitter. */
 export function backoff(failCount: number): number {
@@ -28,7 +31,8 @@ export function backoff(failCount: number): number {
  * Checks one listing: extract -> price point -> status/schedule -> `notify` when price or stock
  * changed. 403/429 count toward `blocked`; 404/410 -> `gone`; other failures back off. A page that
  * redirected onto a shortener/redirector or an affiliate-tagged URL is `gone` (R1: we never keep a redirector).
- * v0.18: only definite signals park a listing as `unsupported`: an Amazon product page (never fetched) and the product
+ * v0.18: only definite signals park a listing as `unsupported`: an Amazon page we don't read (v0.22: anything but a
+ * `/dp/<ASIN>` page on a read store; those are checked at most every 12 h, and a robot check parks them `blocked`) and the product
  * page body over MAX_HTML_BYTES (`PageTooLargeError`) UNSUPPORTED_AFTER times (`too_large_count`, reset on success). A page with no readable product (maybe a bot wall) stays
  * `error`, backing off to at most once a day.
  * Extraction and write failures are recorded (backoff), not thrown; only an abort (worker shutdown) or a
@@ -40,7 +44,7 @@ export function backoff(failCount: number): number {
 export async function checkListing(listingId: string, signal: AbortSignal, deps: { notify?: OnPriceChange } = {}): Promise<void> {
   const [l] = await query<Row>('select id, product_id, retailer, url, external_id, status, fail_count, too_large_count from listings where id = $1', [listingId]);
   if (!l || (l.status !== 'ok' && l.status !== 'error')) return;
-  if (amazonAsin(l.url)) {
+  if (unreadableAmazon(l.url)) {
     await pool.query("update listings set status = 'unsupported', fail_reason = 'amazon', last_checked_at = now(), next_check_at = 'infinity' where id = $1", [l.id]);
     return;
   }
@@ -89,13 +93,16 @@ export async function emitPriceChange(change: PriceChange, notify?: OnPriceChang
 async function write(l: Row, ex: Extracted): Promise<PriceChange | null> {
   return tx(async (db) => {
     await db.query('select 1 from listings where id = $1 for update', [l.id]);
-    const { rows: [prev] } = await db.query<{ price_cents: number; in_stock: boolean }>(
-      'select price_cents, in_stock from price_points where listing_id = $1 order by observed_at desc limit 1',
+    const { rows: [prev] } = await db.query<{ price_cents: number; in_stock: boolean; paged: boolean }>(
+      `select price_cents, in_stock, exists (select 1 from price_points where listing_id = $1 and source = 'page') paged
+         from price_points where listing_id = $1 order by observed_at desc limit 1`,
       [l.id],
     );
+    const amazon = amazonProductUrl(l.url) !== null;
     let productId = l.product_id;
     let enriched = false;
-    if (!prev && !l.external_id) ({ id: productId, enriched } = await attachProduct(db, l.id, l.product_id, l.retailer, ex));
+    // first page price; Amazon listings carry their ASIN from trackUrl and may already hold search prices (v0.22)
+    if (amazon ? !prev?.paged : !prev && !l.external_id) ({ id: productId, enriched } = await attachProduct(db, l.id, l.product_id, l.retailer, ex));
     const { rows: [pt] } = await db.query<{ observed_at: Date }>(
       `insert into price_points (listing_id, observed_at, price_cents, in_stock, list_price_cents)
        values ($1, now(), $2, $3, $4) on conflict do nothing returning observed_at`,
@@ -104,7 +111,7 @@ async function write(l: Row, ex: Extracted): Promise<PriceChange | null> {
     await db.query(
       `update listings set status = 'ok', fail_count = 0, too_large_count = 0, fail_reason = null, last_checked_at = now(),
               next_check_at = now() + make_interval(secs => $2::float8) where id = $1`,
-      [l.id, nextInterval() / 1000],
+      [l.id, nextInterval(amazon) / 1000],
     );
     // C2-5: only a freshly enriched placeholder may set the image, never an existing shared product
     if (enriched) await enqueueImage(db, productId, ex.imageUrl);
@@ -127,12 +134,15 @@ async function recordFailure(l: Row, err: unknown): Promise<void> {
   }
   // only the product page body itself counts (robots.txt and Shopify sub-fetches never throw PageTooLargeError)
   const tooLarge = l.too_large_count + (err instanceof PageTooLargeError ? 1 : 0);
-  const status = err instanceof BlockedError && fails >= BLOCKED_AFTER ? 'blocked' : err instanceof PageTooLargeError && tooLarge >= UNSUPPORTED_AFTER ? 'unsupported' : 'error';
+  // a robot check is never retried around (S-rules): blocked at once
+  const blocked = err instanceof RobotCheckError || (err instanceof BlockedError && fails >= BLOCKED_AFTER);
+  const status = blocked ? 'blocked' : err instanceof PageTooLargeError && tooLarge >= UNSUPPORTED_AFTER ? 'unsupported' : 'error';
+  const wait = amazonProductUrl(l.url) ? Math.max(backoff(fails), AMAZON_CHECK_INTERVAL_MS) : backoff(fails);
   await pool.query(
     `update listings set status = $2, fail_count = $3, too_large_count = $5, fail_reason = $6, last_checked_at = now(),
             next_check_at = case when $2 = 'error' then now() + make_interval(secs => $4::float8) else 'infinity'::timestamptz end
       where id = $1`,
-    [l.id, status, fails, backoff(fails) / 1000, tooLarge, failReasonOf(err)],
+    [l.id, status, fails, wait / 1000, tooLarge, failReasonOf(err)],
   );
   console.error(JSON.stringify({ msg: 'listing check failed', listingId: l.id, retailer: l.retailer, kind: (err as Error)?.name, error: safeMessage(err, 200) }));
 }
@@ -143,7 +153,7 @@ async function recordFailure(l: Row, err: unknown): Promise<void> {
  * UNSUPPORTED_AFTER, so another too-large page parks it again at once and a success makes it `ok`.
  * @param listingId Listing id (a uuid).
  * @param viewer The caller; must track the listing or be an admin.
- * @throws HttpError not_found (no such listing, or not theirs), conflict (not unsupported, or an Amazon page).
+ * @throws HttpError not_found (no such listing, or not theirs), conflict (not unsupported, or an Amazon page we don't read).
  */
 export async function recheckListing(listingId: string, viewer: { userId: string; role: 'admin' | 'member' }): Promise<void> {
   const [l] = await query<{ status: string; url: string }>(
@@ -152,7 +162,7 @@ export async function recheckListing(listingId: string, viewer: { userId: string
     [listingId, viewer.userId, viewer.role === 'admin'],
   );
   if (!l) throw new HttpError('not_found');
-  if (amazonAsin(l.url)) throw new HttpError('conflict', 409, 'Amazon blocks automatic price checks');
+  if (unreadableAmazon(l.url)) throw new HttpError('conflict', 409, 'Pricekin reads only Amazon product pages');
   const rows = await query(
     `update listings set status = 'error', fail_count = 0, too_large_count = $2, next_check_at = now()
       where id = $1 and status = 'unsupported' returning 1`,

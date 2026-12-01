@@ -5,7 +5,7 @@ import { searchEligible } from '@/lib/ingest/searchMatch';
 import type { FailReason, ListingStatus } from '@/lib/types';
 
 const REASON: Record<FailReason, string> = {
-  amazon: 'Amazon blocks automatic price checks, so Pricekin never fetches its pages.',
+  amazon: 'Pricekin reads only Amazon product pages (/dp/ links) on amazon.com, .ca, .co.uk, .com.au, .de, .fr, .it and .es, so it doesn’t check this link.',
   blocked: 'This store blocks automated price checks. Pricekin never tries to get around that.',
   robots: 'This store asks automated tools not to check this page (robots.txt), so Pricekin doesn’t.',
   no_product: 'Couldn’t find a price on this page. The store may be showing a bot check or loading prices with scripts.',
@@ -16,16 +16,20 @@ const REASON: Record<FailReason, string> = {
   http: 'The store answered with an error page.',
 };
 
+// v0.22: an Amazon page that hit Amazon's robot check is blocked at once, never retried around
+const ROBOT_CHECK_TEXT = 'Amazon showed a robot check; Pricekin doesn’t solve those, so it stopped checking this page.';
+
 /**
- * v0.20 plain reason a listing's page check failed, from its status + `failReason` (Amazon by retailer). Null when the
- * listing is fine.
+ * v0.20 plain reason a listing's page check failed, from its status + `failReason`; Amazon `blocked` is the v0.22 robot
+ * check. Null when the listing is fine.
  */
 export function failReasonText(status: ListingStatus, failReason: FailReason | null | undefined, retailer: string): string | null {
   if (status === 'ok') return null;
-  if (AMAZON_RETAILER.test(retailer)) return REASON.amazon;
+  const amazon = AMAZON_RETAILER.test(retailer);
+  if (amazon && status === 'blocked') return ROBOT_CHECK_TEXT;
   if (failReason) return REASON[failReason];
   if (status === 'blocked') return REASON.blocked;
-  if (status === 'unsupported') return REASON.too_large;
+  if (status === 'unsupported') return amazon ? REASON.amazon : REASON.too_large;
   if (status === 'gone') return REASON.not_found;
   return 'The last price check failed; Pricekin will try again later.';
 }
@@ -44,7 +48,7 @@ export function CheckReason({ status, failReason, retailer, searchFallback, admi
 }) {
   const reason = failReasonText(status, failReason, retailer);
   if (!reason) return null;
-  const eligible = searchEligible(status, AMAZON_RETAILER.test(retailer) ? 'amazon' : failReason);
+  const eligible = searchEligible(status, failReason);
   return (
     <p className="small muted check-reason" style={{ margin: 0 }}>
       {reason}{' '}

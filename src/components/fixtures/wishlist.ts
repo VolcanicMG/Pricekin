@@ -23,7 +23,7 @@ const prod = (cents: number, verdict: 'buy' | 'fair' | 'wait' | 'unknown' = 'fai
 // A1: owner items carry item fields only.
 const ownerItems: OwnerItem[] = ([
   { ...base, id: 'i-1', title: LONG.title, url: LONG.url, notes: 'Black, not silver. The over-ear ones, not the earbuds.', priority: 5, productId: 'p-1', occasionId: 'o-xmas', groupIds: ['g-fam', 'g-work'], type: 'headphones', typeSource: 'product', product: prod(27999, 'buy') },
-  { ...base, id: 'i-2', title: 'Stand mixer', url: 'https://www.amazon.com/KitchenAid-Artisan-Tilt-Head-Stand-Mixer/dp/B00005UP2P?th=1', productId: 'p-amz', occasionId: 'o-long', groupIds: ['g-fam'], type: 'kitchen', typeSource: 'rules', product: { imageId: null, cents: 37_999, verdict: 'fair' as const, viaSearch: true } },
+  { ...base, id: 'i-2', title: 'Smart speaker for the kitchen', url: 'https://www.amazon.com/Echo-Dot-5th-Gen/dp/B09B8V1LZ3', productId: 'p-amz', occasionId: 'o-long', groupIds: ['g-fam'], type: 'electronics', typeSource: 'rules', product: { imageId: 'img-amz', cents: 7999, verdict: 'fair' as const } },
   { ...base, id: 'i-3', title: 'Wool socks', url: null, priority: 1, groupIds: [], type: 'clothing', typeSource: 'owner' },
   { ...base, id: 'i-6', title: LONG.title, url: 'https://www.crutchfield.com/p_158WH1KM6B/Sony-WH-1000XM6-Black.html', priority: 2, groupIds: ['g-fam'], trackNote: 'track_limit' },
   { ...base, id: 'i-7', title: 'Reading lamp', url: 'https://www.target.com/p/brass-reading-lamp/-/A-90210', priority: 2, groupIds: ['g-work'], trackNote: 'untracked' },

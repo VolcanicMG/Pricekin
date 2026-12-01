@@ -180,11 +180,11 @@ function GoalForm({ p, busy, open, submit, onSubmit, children }: {
 /** True when someone else's item can't be taken any more (reserved, bought, or a funded/bought group gift). */
 const isTaken = (i: MemberItem) => (i.mode === 'solo' ? i.claim !== 'none' : i.funded !== 'open');
 
-/** The item's price and deal verdict, or a quiet hint for why there isn't one. Amazon links are never price-checked (v0.18). */
+/** The item's price and deal verdict, or a quiet hint for why there isn't one. Amazon links add a history link. */
 function PriceLine({ item, link = false }: { item: Pick<OwnerItem, 'url' | 'product'>; link?: boolean }) {
   if (item.product?.cents != null) return <span className="row ai-price"><span className="mono">{money(item.product.cents)}</span>{item.product.verdict !== 'unknown' && <VerdictBadge verdict={item.product.verdict} />}{item.product.viaSearch && <ViaSearch />}</span>;
   const camel = item.url ? camelUrlFor(item.url) : null;
-  const hint = !item.url ? 'No store link yet' : camel ? 'Price unavailable' : 'Checking price…';
+  const hint = item.url ? 'Checking price…' : 'No store link yet';
   return <span className="small dim ai-hint">{hint}{link && camel && <> <ExtLink url={camel}>History ↗</ExtLink></>}</span>;
 }
 

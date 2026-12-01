@@ -74,7 +74,7 @@ export function TrackingView() {
               {pending ? <Status label="Checking the page…" tone="accent" live /> : <span>Tracking.</span>}
               <Link prefetch={false} href={`/products/${done.productId}`}>View the product →</Link>
             </span>
-            {row?.status === 'unsupported' && AMAZON_RETAILER.test(row.retailer) && <span className="small">Amazon blocks automatic price checks, so Pricekin won&apos;t check this page. The product page links to its price history.</span>}
+            {row?.status === 'unsupported' && AMAZON_RETAILER.test(row.retailer) && <span className="small">Pricekin reads only Amazon product pages (/dp/ links) on its main stores, so it won&apos;t check this link. The product page links to its price history.</span>}
             {done.cleanedAffiliateTag && <span className="small">Link cleaned: tracking or affiliate parameters removed. Pricekin never adds affiliate links.</span>}
           </div>
         )}

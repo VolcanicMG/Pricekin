@@ -60,13 +60,13 @@ export function ExtLink({ url, children, className, title }: { url: string | nul
   );
 }
 
-/** v0.18: Amazon product links are never price-checked; says so, with the camelcamelcamel history link (never fetched). */
+/** Amazon links get the camelcamelcamel history link as an extra (a plain link, never fetched). v0.22: their price is checked like any store's. */
 export function AmazonNote({ url }: { url: string | null }) {
   const camel = url ? camelUrlFor(url) : null;
   if (!camel) return null;
   return (
     <p className="small muted" style={{ margin: 0 }}>
-      Amazon blocks automatic price checks. <ExtLink url={camel}>Price history on camelcamelcamel ↗</ExtLink>
+      <ExtLink url={camel}>Amazon price history on camelcamelcamel ↗</ExtLink>
     </p>
   );
 }

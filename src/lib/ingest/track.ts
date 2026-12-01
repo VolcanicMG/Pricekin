@@ -4,7 +4,7 @@ import { tx } from '@/lib/db';
 import { HttpError } from '@/lib/http/errors';
 import { assertSafeTarget } from '@/lib/net/safeFetch';
 import { MAX_LISTINGS_GLOBAL, MAX_NEW_LISTINGS_PER_USER_DAY, MAX_TRACKED_PER_USER, TRACK_LIMIT_MESSAGE } from './caps';
-import { amazonAsin, cleanUrl, isRedirectLink, REDIRECT_LINK_MESSAGE, retailerOf } from './cleanUrl';
+import { amazonAsin, amazonProductUrl, cleanUrl, isAmazonHost, isRedirectLink, REDIRECT_LINK_MESSAGE, retailerOf } from './cleanUrl';
 import { createPlaceholderProduct } from './match';
 
 const bad = (m: string) => new HttpError('bad_request', 400, m);
@@ -30,8 +30,8 @@ export function assertPublicTarget(clean: string): void {
 /**
  * Tracks a retailer URL for a user (R1 cleaning, H12 caps). Never fetches: a new URL gets a
  * placeholder product and a listing with no price points that is due immediately; the worker's
- * first check matches/enriches it (C2-3). An Amazon product page (v0.18) is never fetched: its listing is created
- * `unsupported` with its ASIN and no check schedule.
+ * first check matches/enriches it (C2-3). An Amazon listing carries its ASIN (same-ASIN pastes join it); one Pricekin
+ * doesn't read (v0.22: anything but a `/dp/<ASIN>` page on a read store) is created `unsupported` with no check schedule.
  * @param url Pasted URL; must be http(s).
  * @param userId Tracking user.
  * @returns Ids, `created` (true only when this call added the user's tracker, DB-decided), plus `cleanedAffiliateTag` when an affiliate/tracking param was removed.
@@ -42,6 +42,7 @@ export async function trackUrl(url: string, userId: string): Promise<{ productId
   assertPublicTarget(clean);
   const retailer = retailerOf(clean);
   const asin = amazonAsin(clean);
+  const unread = isAmazonHost(new URL(clean).hostname) && !amazonProductUrl(clean);
 
   const r = await tx(async (db) => {
     await db.query("select pg_advisory_xact_lock(hashtextextended('track:' || $1::text, 0))", [userId]);
@@ -60,7 +61,7 @@ export async function trackUrl(url: string, userId: string): Promise<{ productId
       `insert into listings (product_id, retailer, url, had_affiliate_tag, status, next_check_at, created_by, external_id, fail_reason)
        values ($1, $2, $3, $4, $6, case when $6 = 'ok' then now() else 'infinity'::timestamptz end, $5, $7, case when $6 = 'ok' then null else 'amazon' end)
        on conflict do nothing returning id`,
-      [productId, retailer, clean, stripped, userId, asin ? 'unsupported' : 'ok', asin],
+      [productId, retailer, clean, stripped, userId, unread ? 'unsupported' : 'ok', asin],
     );
     if (!l) {
       // lost a race for the same URL: drop our unreferenced placeholder and join the winner's listing

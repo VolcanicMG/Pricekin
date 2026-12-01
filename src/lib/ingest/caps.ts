@@ -11,6 +11,8 @@ export const MAX_LISTINGS_GLOBAL = 5000;
 
 /** Healthy listing recheck interval (jittered ±20 %). */
 export const CHECK_INTERVAL_MS = 6 * 3600_000;
+/** v0.22: an Amazon product page is checked at most this often (also the floor of its error backoff); jittered up to +20 %. */
+export const AMAZON_CHECK_INTERVAL_MS = 12 * 3600_000;
 /** Error backoff: BASE * 2^fail_count, capped at MAX. */
 export const ERROR_BACKOFF_BASE_MS = 15 * 60_000;
 export const ERROR_BACKOFF_MAX_MS = 24 * 3600_000;

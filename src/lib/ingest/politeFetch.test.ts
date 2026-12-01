@@ -34,16 +34,30 @@ describe('robots parsing', () => {
 describe('createPoliteFetch', () => {
   const opts = { hostIntervalMs: 0 };
 
-  it('v0.21 L1: a redirect into Amazon is never followed (no request to Amazon, not even robots.txt)', async () => {
-    const a = fake({ 'https://shop.test/p': { status: 302, body: '' } });
-    const safe: SafeFetch = async (url, o) => {
-      if (url === 'https://shop.test/p') return new Response('', { status: 302, headers: { location: 'https://www.amazon.com/dp/B09XS7JWHH' } });
-      return a.safe(url, o);
-    };
+  it('v0.22 (was L1): only Amazon /dp/<ASIN> pages are fetched; any other Amazon hop is refused before a request', async () => {
     const calls: string[] = [];
-    const spy: SafeFetch = async (url, o) => { calls.push(url); return safe(url, o); };
-    await expect(createPoliteFetch(spy, opts)('https://shop.test/p')).rejects.toThrow(/Amazon is never fetched/);
-    expect(calls.some((u) => /amazon/.test(u))).toBe(false);
+    const routes: Record<string, string> = {
+      'https://shop.test/to-cart': 'https://www.amazon.com/gp/cart/view.html',
+      'https://shop.test/to-dp': 'https://www.amazon.com/Sony/dp/B09XS7JWHH?th=1',
+      'https://www.amazon.com/dp/B0SIGNIN01': 'https://www.amazon.com/ap/signin?openid=x',
+      'https://shop.test/to-jp': 'https://www.amazon.co.jp/dp/B09XS7JWHH',
+      'https://shop.test/to-short': 'https://amzn.to/3abc',
+    };
+    const spy: SafeFetch = async (url) => {
+      calls.push(url);
+      if (routes[url]) return new Response('', { status: 302, headers: { location: routes[url]! } });
+      return new Response(url.endsWith('/robots.txt') ? '' : 'page', { status: url.endsWith('/robots.txt') ? 404 : 200 });
+    };
+    const f = createPoliteFetch(spy, opts);
+    for (const start of ['https://shop.test/to-cart', 'https://shop.test/to-jp', 'https://shop.test/to-short', 'https://www.amazon.com/s?k=sony', 'https://www.amazon.com/dp/shipping/B09XS7JWHH']) {
+      await expect(f(start)).rejects.toThrow(/only Amazon product pages are read/);
+    }
+    expect(calls.filter((u) => /amazon|amzn/.test(u))).toEqual([]);
+    // a /dp/ page that redirects to a sign-in page: the second hop is refused before it's requested
+    await expect(f('https://www.amazon.com/dp/B0SIGNIN01')).rejects.toThrow(/only Amazon product pages are read/);
+    expect(calls.some((u) => u.includes('/ap/signin'))).toBe(false);
+    // a redirect onto a product page is followed
+    expect((await f('https://shop.test/to-dp')).url).toBe('https://www.amazon.com/Sony/dp/B09XS7JWHH?th=1');
   });
 
   it('v0.21: sends standard Accept / Accept-Language / Accept-Encoding on robots and page requests, never a UA', async () => {

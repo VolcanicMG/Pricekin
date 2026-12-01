@@ -59,7 +59,7 @@ afterAll(async () => {
 });
 
 describe('webSearch pipeline (v0.21)', () => {
-  it('verifies up to 6 product pages; Amazon is never fetched; blocked stores are skipped; failures stay unverified', async () => {
+  it('verifies up to 6 product pages (v0.22: Amazon /dp/ too, with its history link); blocked stores are skipped; failures stay unverified', async () => {
     hits = [
       hit('https://www.amazon.com/Sony/dp/B09XS7JWHH', 'Sony WH-1000XM5 on Amazon'),
       hit('https://www.target.com/p/sony-wh-1000xm5/-/A-86190000', 'Sony at Target'),
@@ -73,19 +73,18 @@ describe('webSearch pipeline (v0.21)', () => {
     const r = await webSearch('  sony   wh-1000xm5 ', me.id);
     expect(sent).toEqual(['sony wh-1000xm5']);
     expect(checked).toEqual([
-      'https://shop-a.example/products/sony-xm5', 'https://shop-b.example/products/broken', 'https://shop-c.example/products/walled', 'https://www.walmart.com/ip/Sony/1234567890',
+      'https://www.amazon.com/Sony/dp/B09XS7JWHH', 'https://shop-a.example/products/sony-xm5', 'https://shop-b.example/products/broken', 'https://shop-c.example/products/walled', 'https://www.walmart.com/ip/Sony/1234567890',
     ]);
     expect(r.trouble).toBeNull();
     expect(r.verified.map((c) => [c.storeUrl, c.priceCents, c.kind])).toEqual([
-      ['https://shop-a.example/products/sony-xm5', 1999, 'page'], ['https://www.walmart.com/ip/Sony/1234567890', 1999, 'page'],
+      ['https://www.amazon.com/Sony/dp/B09XS7JWHH', 1999, 'page'], ['https://shop-a.example/products/sony-xm5', 1999, 'page'], ['https://www.walmart.com/ip/Sony/1234567890', 1999, 'page'],
     ]);
     expect(r.unverified.map((h) => [h.retailer, h.why, h.camelUrl])).toEqual([
-      ['amazon.com', 'amazon', 'https://camelcamelcamel.com/product/B09XS7JWHH'],
       ['target.com', 'blocked', null],
       ['shop-b.example', 'failed', null],
       ['shop-c.example', 'blocked', null],
     ]);
-    expect(r.unverified[0]!.title).toBe('Sony WH-1000XM5 on Amazon');
+    expect(r.verified[0]!.camelUrl).toBe('https://camelcamelcamel.com/product/B09XS7JWHH');
     expect(await used()).toBe(1);
   });
 
@@ -222,8 +221,8 @@ describe('POST /api/items/:id/store-links/web (v0.21)', () => {
     const r = await call(storeLinksWebRoute.POST, owner, { params: { id: item.id }, body: {} });
     expect(r.status).toBe(200);
     expect(sent).toEqual(['Darn Tough hiking socks']);
-    expect(r.json.verified.map((c: { storeUrl: string }) => c.storeUrl)).toEqual(['https://darntough.example/products/hiker-micro-crew']);
-    expect(r.json.unverified.map((h: { why: string }) => h.why)).toEqual(['amazon']);
+    expect(r.json.verified.map((c: { storeUrl: string }) => c.storeUrl)).toEqual(['https://darntough.example/products/hiker-micro-crew', 'https://www.amazon.com/dp/B000SOCKS1']);
+    expect(r.json.unverified).toEqual([]);
     expect((await query<{ url: string | null }>('select url from items where id = $1', [item.id]))[0]!.url).toBeNull();
     expect(await query("select 1 from jobs where kind = 'wishlist.track_item' and payload->>'itemId' = $1", [item.id])).toHaveLength(0);
 

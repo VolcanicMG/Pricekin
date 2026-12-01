@@ -6,7 +6,7 @@ import { checkListing, recheckListing } from './check';
 import { ingestDeps } from './deps';
 import { SafeFetchError } from '@/lib/net/safeFetch';
 import { UNSUPPORTED_AFTER } from './caps';
-import { BlockedError, GoneError, PageTooLargeError } from './errors';
+import { BlockedError, GoneError, PageTooLargeError, RobotCheckError } from './errors';
 
 afterAll(() => pool.end());
 const real = ingestDeps.extract;
@@ -276,17 +276,58 @@ describe('checkListing', () => {
 
 describe('v0.18 unsupported', () => {
   const never = async (id: string) => (await query<{ never: boolean }>("select next_check_at = 'infinity' as never from listings where id = $1", [id]))[0]!.never;
-  it('an Amazon product listing is never fetched: straight to unsupported, no schedule', async () => {
-    const [p] = await query<{ id: string }>("insert into products (title) values ('amz') returning id");
+  const reasonOf = async (id: string) => (await query<{ fail_reason: string | null }>('select fail_reason from listings where id = $1', [id]))[0]!.fail_reason;
+  it('v0.22: an Amazon page we don\'t read (other store, not /dp/) is never fetched: straight to unsupported, no schedule', async () => {
+    for (const url of ['https://www.amazon.co.jp/x/dp/B0FLYDJHB4?psc=1', 'https://www.amazon.com/s?k=ray-ban']) {
+      const [p] = await query<{ id: string }>("insert into products (title) values ('amz') returning id");
+      const [l] = await query<{ id: string }>(
+        "insert into listings (product_id, retailer, url, status, fail_count) values ($1, $2, $3, 'error', 1) returning id",
+        [p!.id, new URL(url).hostname.replace(/^www\./, ''), url],
+      );
+      let fetched = 0;
+      ingestDeps.extract = async () => { fetched++; return ex(); };
+      await checkListing(l!.id, sig);
+      expect(fetched).toBe(0);
+      expect([(await row(l!.id)).status, await never(l!.id), await reasonOf(l!.id)]).toEqual(['unsupported', true, 'amazon']);
+    }
+  });
+
+  it('v0.22: an Amazon /dp/ listing is read: enriches its ASIN-keyed placeholder (even after search prices), then every 12 h at most', async () => {
+    const [p] = await query<{ id: string }>("insert into products (title) values ('B0AMZ00001') returning id");
     const [l] = await query<{ id: string }>(
-      "insert into listings (product_id, retailer, url, status, fail_count) values ($1, 'amazon.com', 'https://www.amazon.com/x/dp/B0FLYDJHB4?psc=1', 'error', 1) returning id",
+      `insert into listings (product_id, retailer, url, status, external_id) values ($1, 'amazon.com', 'https://www.amazon.com/Ray-Ban/dp/B0AMZ00001', 'ok', 'B0AMZ00001') returning id`,
       [p!.id],
     );
-    let fetched = 0;
-    ingestDeps.extract = async () => { fetched++; return ex(); };
+    await query("insert into price_points (listing_id, observed_at, price_cents, in_stock, source) values ($1, now() - interval '1 day', 16900, true, 'search')", [l!.id]);
+    const seen: URL[] = [];
+    ingestDeps.extract = async (u) => { seen.push(u); return ex({ title: 'Ray-Ban Meta Wayfarer', externalId: 'B0AMZ00001', priceCents: 15900, imageUrl: 'https://m.media-amazon.com/images/I/x.jpg' }); };
     await checkListing(l!.id, sig);
-    expect(fetched).toBe(0);
-    expect([(await row(l!.id)).status, await never(l!.id)]).toEqual(['unsupported', true]);
+    expect(seen.map(String)).toEqual(['https://www.amazon.com/Ray-Ban/dp/B0AMZ00001']);
+    const r = await row(l!.id);
+    expect(r.status).toBe('ok');
+    const h = (r.next_check_at.getTime() - Date.now()) / 3600_000;
+    expect(h).toBeGreaterThanOrEqual(11.99);
+    expect(h).toBeLessThan(14.5);
+    expect((await query<{ title: string }>('select title from products where id = $1', [p!.id]))[0]!.title).toBe('Ray-Ban Meta Wayfarer');
+    expect(await query("select 1 from jobs where kind = 'catalog.image' and payload->>'productId' = $1", [p!.id])).toHaveLength(1);
+
+    // a failure never brings it back sooner than 12 h
+    ingestDeps.extract = async () => { throw new SafeFetchError('network', 'request failed (ECONNRESET)'); };
+    await checkListing(l!.id, sig);
+    const e = await row(l!.id);
+    expect(e.status).toBe('error');
+    expect((e.next_check_at.getTime() - Date.now()) / 3600_000).toBeGreaterThanOrEqual(11.99);
+  });
+
+  it('v0.22: an Amazon robot check parks the listing blocked at once (never retried around)', async () => {
+    const [p] = await query<{ id: string }>("insert into products (title) values ('amz') returning id");
+    const [l] = await query<{ id: string }>(
+      "insert into listings (product_id, retailer, url, status, external_id) values ($1, 'amazon.com', 'https://www.amazon.com/dp/B0AMZ00002', 'ok', 'B0AMZ00002') returning id",
+      [p!.id],
+    );
+    ingestDeps.extract = async () => { throw new RobotCheckError(); };
+    await checkListing(l!.id, sig);
+    expect([(await row(l!.id)).status, (await row(l!.id)).fail_count, await never(l!.id), await reasonOf(l!.id)]).toEqual(['blocked', 1, true, 'blocked']);
   });
 
   it('a product page body over MAX_HTML_BYTES goes unsupported after UNSUPPORTED_AFTER checks, not endless retries', async () => {
@@ -314,7 +355,7 @@ describe('v0.18 unsupported', () => {
     expect(h).toBeLessThan(29); // 24 h cap ±20 % jitter
   });
 
-  it('Check again: trackers or admins only (404 otherwise), one shot, never for Amazon', async () => {
+  it('Check again: trackers or admins only (404 otherwise), one shot, never for an Amazon page we don\'t read', async () => {
     const mk = async (role: 'admin' | 'member') => (await query<{ id: string }>(
       "insert into users (email, display_name, password_hash, status, role) values ($1, 'T', 'x', 'active', $2) returning id", [`rc${++n}-${Date.now()}@test`, role],
     ))[0]!.id;
@@ -344,8 +385,8 @@ describe('v0.18 unsupported', () => {
 
     const [p] = await query<{ id: string }>("insert into products (title) values ('amz') returning id");
     const [a] = await query<{ id: string }>(
-      "insert into listings (product_id, retailer, url, status, next_check_at) values ($1, 'amazon.com', $2, 'unsupported', 'infinity') returning id",
-      [p!.id, `https://www.amazon.com/dp/B0RC${String(n).padStart(6, '0')}`],
+      "insert into listings (product_id, retailer, url, status, next_check_at) values ($1, 'amazon.co.jp', $2, 'unsupported', 'infinity') returning id",
+      [p!.id, `https://www.amazon.co.jp/dp/B0RC${String(n).padStart(6, '0')}`],
     );
     await expect(recheckListing(a!.id, { userId: admin, role: 'admin' })).rejects.toMatchObject({ code: 'conflict' });
   });
