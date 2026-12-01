@@ -116,12 +116,13 @@ export function startConversation(p: AiProvider, system: string, user: string, t
 /**
  * One model turn with our function tools plus the provider's built-in web search (≤3 searches per turn).
  * Appends the model's output to `conv` verbatim (Anthropic content blocks / OpenAI output items, incl. encrypted reasoning).
+ * `urls` = the web-search results and citations of this turn (the agent's page-check allow-list).
  * `paused` = Anthropic `pause_turn` (a long server-tool turn; call again without adding anything).
  * @throws HttpError 503 `ai_unavailable` on any provider failure.
  */
 export async function agentTurn(
   key: string, model: string, conv: Conversation, maxTokens: number, signal?: AbortSignal,
-): Promise<{ calls: ToolCall[]; text: string; paused: boolean }> {
+): Promise<{ calls: ToolCall[]; text: string; urls: string[]; paused: boolean }> {
   const { p, system, tools } = conv;
   const payload =
     p === 'anthropic'
@@ -130,7 +131,7 @@ export async function agentTurn(
           tools: [...tools.map((t) => ({ name: t.name, description: t.description, input_schema: t.schema })), { type: 'web_search_20250305', name: 'web_search', max_uses: 3 }],
         }
       : {
-          model, instructions: system, input: conv.items, max_output_tokens: maxTokens, store: false, include: ['reasoning.encrypted_content'],
+          model, instructions: system, input: conv.items, max_output_tokens: maxTokens, store: false, include: ['reasoning.encrypted_content', 'web_search_call.action.sources'],
           tools: [...tools.map((t) => ({ type: 'function', name: t.name, description: t.description, parameters: t.schema, strict: true })), { type: 'web_search' }],
           max_tool_calls: 3,
         };
@@ -140,7 +141,7 @@ export async function agentTurn(
     const content = list(j.content);
     conv.items.push({ role: 'assistant', content });
     for (const b of content) if (b.type === 'tool_use' && typeof b.id === 'string' && typeof b.name === 'string') calls.push({ id: b.id, name: b.name, input: b.input });
-    return { calls, text: parse(p, j).text, paused: j.stop_reason === 'pause_turn' };
+    return { calls, ...parse(p, j), paused: j.stop_reason === 'pause_turn' };
   }
   const output = list(j.output);
   conv.items.push(...output);
@@ -154,7 +155,7 @@ export async function agentTurn(
     }
     calls.push({ id: it.call_id, name: it.name, input });
   }
-  return { calls, text: parse(p, j).text, paused: false };
+  return { calls, ...parse(p, j), paused: false };
 }
 
 /** Appends our tool results (already wrapped as untrusted data) for the calls of the last turn. */

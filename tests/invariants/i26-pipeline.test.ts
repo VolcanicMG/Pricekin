@@ -1,6 +1,6 @@
 // security I26-1/I26-2: the assembled paths, not the seams in isolation.
 //  - A listing check through catalog's real adapter + checkListing + notifyPriceChange → wishlist alerts.
-//  - GET /api/search?ai=true through the real AI agent (v0.17); provider stubbed at safeFetch.
+//  - POST /api/search through the real AI agent (v0.17); provider stubbed at safeFetch.
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -93,8 +93,8 @@ describe.skipIf(absent(![CHECK, DEPS, ADAPTERS].every(existsSync)))('I26-1 price
   });
 });
 
-describe.skipIf(missing('GET /api/search?q=x', 'PUT /api/admin/ai', 'PUT /api/admin/secrets/x') || absent(!existsSync(REWRITE)))(
-  'I26-2 /api/search?ai=true uses the real AI agent',
+describe.skipIf(missing('POST /api/search', 'PUT /api/admin/ai', 'PUT /api/admin/secrets/x') || absent(!existsSync(REWRITE)))(
+  'I26-2 POST /api/search uses the real AI agent',
   () => {
     let configured = false;
     async function configureAi() {
@@ -105,7 +105,8 @@ describe.skipIf(missing('GET /api/search?q=x', 'PUT /api/admin/ai', 'PUT /api/ad
       configured = true;
     }
     const text = (t: string) => ({ status: 200, body: { content: [{ type: 'text', text: t }] } });
-    const search = (as: Actor, q: string) => api('GET', `/api/search?q=${encodeURIComponent(q)}&ai=true`, { as });
+    // v0.17: AI search is a POST (H5), never a GET
+    const search = (as: Actor, q: string) => api('POST', '/api/search', { as, body: { q } });
 
     // v0.17: ai=true runs the tool-using agent (src/lib/ai/agent.ts) instead of the rewriter.
     it('the agent sends only q + the fixed prompt, then catalog data as delimited untrusted tool results', async () => {

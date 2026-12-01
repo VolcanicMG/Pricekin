@@ -26,6 +26,7 @@ export function AiCardView({ card, actions }: { card: AiCard; actions?: ReactNod
           {card.inStock !== null && <span className={`badge ${card.inStock ? 'badge-buy' : 'badge-wait'}`}>{card.inStock ? 'In stock' : 'Out of stock'}</span>}
           {card.verdict && <VerdictBadge verdict={card.verdict} />}
           {!card.productId && <span className="badge">Not tracked yet</span>}
+          {card.newStore && <span className="badge badge-fair" title="No one here tracks this store yet, and it isn't on the admin's trusted list">New store</span>}
         </div>
         {card.ranges.length > 0 && (
           <span className="small muted mono">

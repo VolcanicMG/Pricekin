@@ -199,19 +199,17 @@ describe('GET /api/search', () => {
   }
   const req = (qs: string, ck?: string) => new Request(`http://x/api/search?${qs}`, { headers: ck ? { cookie: ck } : {} });
 
-  it('auth, validation and the expensive bucket for ai', async () => {
+  it('auth, validation; GET never takes the expensive bucket, even with ai (v0.17: AI search is a POST)', async () => {
     expect((await GET(req('q=tv'))).status).toBe(401);
     const ck = await cookie();
     expect((await GET(req('', ck))).status).toBe(400);
     expect((await GET(req(`q=${'x'.repeat(201)}`, ck))).status).toBe(400);
     expect((await GET(req('q=tv&extra=1', ck))).status).toBe(400);
-    expect((await GET(req('q=tv&ai=maybe', ck))).status).toBe(400);
     const spy = vi.spyOn(rateLimit, 'take');
     expect((await GET(req('q=tv', ck))).status).toBe(200);
-    expect(spy).not.toHaveBeenCalledWith('expensive', expect.anything());
     const res = await GET(req('q=tv&ai=true', ck));
     expect(res.status).toBe(200);
-    expect(spy).toHaveBeenCalledWith('expensive', expect.any(String));
+    expect(spy).not.toHaveBeenCalledWith('expensive', expect.anything());
     expect((await res.json()).usedAi).toBe(false);
   });
 });

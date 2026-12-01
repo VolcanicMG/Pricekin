@@ -59,6 +59,10 @@ export const shopify: Adapter = {
     if (price === null || !title) throw new Error('Shopify product missing title/price');
     const compare = cents(v.compare_at_price);
     const avail = typeof v.available === 'boolean' ? v.available : typeof v.inventory_quantity === 'number' ? v.inventory_quantity > 0 : true;
+    // the product page, not the `.js` endpoint: same final host/path minus `.js`, its query kept (R1 check), plus our variant
+    const page = new URL(res.url || js.href);
+    page.pathname = page.pathname.replace(/\.js$/i, '');
+    if (want) page.searchParams.set('variant', want);
     const first = Array.isArray(p.images) ? p.images[0] : null;
     const img = p.featured_image ?? (isObj(first) ? first.src : first);
     return {
@@ -74,7 +78,7 @@ export const shopify: Adapter = {
       imageUrl: imageUrl(img, u),
       unitQty: null,
       unitKind: null,
-      finalUrl: res.url || js.href,
+      finalUrl: page.href,
     };
   },
 };

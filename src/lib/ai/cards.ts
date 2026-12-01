@@ -22,6 +22,8 @@ export type AiCard = {
   ranges: { days: 30 | 90; lowCents: number; highCents: number }[];
   reason: string | null;
   checkedAt: string | null;
+  /** Page cards only: the retailer has no listing this viewer can see and isn't admin-trusted ("New store" badge). */
+  newStore: boolean;
 };
 
 /** `GET /api/search?ai=true`: rule-parser fields plus the agent's cards; `cards` null + `aiNote` when it fell back. */

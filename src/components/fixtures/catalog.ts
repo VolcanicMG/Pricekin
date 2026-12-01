@@ -155,7 +155,7 @@ function productCard(id: string, reason: string): AiCard {
     inStock: p.deal.current?.inStock ?? null, retailer: p.deal.current?.retailer ?? null, storeUrl: p.listings[0]?.url ?? null,
     camelUrl: p.externalHistory?.url ?? null, verdict: p.deal.verdict,
     ranges: ([30, 90] as const).flatMap((d) => (w(d) ? [{ days: d, lowCents: w(d)!.lowCents, highCents: w(d)!.highCents }] : [])),
-    reason, checkedAt: null,
+    reason, checkedAt: null, newStore: false,
   };
 }
 const PAGE_CARDS: AiCard[] = [
@@ -164,12 +164,12 @@ const PAGE_CARDS: AiCard[] = [
     imageId: null, priceCents: 179_999, currency: 'USD', inStock: true, retailer: 'refurbished-electronics-outlet-store.example.co.uk',
     storeUrl: 'https://refurbished-electronics-outlet-store.example.co.uk/products/bravia-8-ii-65', camelUrl: null, verdict: null, ranges: [],
     reason: 'Same panel class as the LG for less; open-box with full warranty, in stock now at a store that ships nationwide, checked minutes ago.',
-    checkedAt: iso(4 * 60_000),
+    checkedAt: iso(4 * 60_000), newStore: true,
   },
   {
     kind: 'page', productId: null, title: 'Samsung 65" S90F OLED 4K Smart TV', imageId: null, priceCents: 149_999, currency: 'USD', inStock: false,
     retailer: 'amazon.com', storeUrl: 'https://www.amazon.com/dp/B0DS90F650', camelUrl: 'https://camelcamelcamel.com/product/B0DS90F650', verdict: null, ranges: [],
-    reason: 'Cheapest 65" OLED found, but out of stock right now.', checkedAt: iso(3 * 60_000),
+    reason: 'Cheapest 65" OLED found, but out of stock right now.', checkedAt: iso(3 * 60_000), newStore: false,
   },
 ];
 function agentSearch(q: string, ai: boolean): AgentSearchResult {
@@ -183,7 +183,8 @@ function agentSearch(q: string, ai: boolean): AgentSearchResult {
 let suggestions: SuggestionCard[] = PAGE_CARDS.map((c, i) => ({ ...c, reason: null, suggestionId: `sg${i}`, searchId: 's1', q: i ? '65 inch oled tv under $1500' : 'oled tv for the cabin, wall-mounted, with the low-latency game mode and Dolby Vision' }));
 
 export const routes: FixtureRoute[] = [
-  { method: 'GET', path: /^\/api\/search$/, handle: ({ query }) => agentSearch(query.get('q') ?? '', query.get('ai') === 'true') },
+  { method: 'GET', path: /^\/api\/search$/, handle: ({ query }) => agentSearch(query.get('q') ?? '', false) },
+  { method: 'POST', path: /^\/api\/search$/, handle: ({ body }) => agentSearch(String((body as { q?: unknown })?.q ?? ''), true) },
   { method: 'GET', path: /^\/api\/saved-searches\/suggestions$/, handle: () => suggestions },
   { method: 'POST', path: /^\/api\/saved-searches\/suggestions\/(?<id>[^/]+)\/track$/, handle: ({ params }) => { suggestions = suggestions.filter((s) => s.suggestionId !== params.id); return { productId: 'p2' }; } },
   { method: 'DELETE', path: /^\/api\/saved-searches\/suggestions\/(?<id>[^/]+)$/, handle: ({ params }) => void (suggestions = suggestions.filter((s) => s.suggestionId !== params.id)) },

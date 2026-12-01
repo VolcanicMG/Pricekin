@@ -3,6 +3,7 @@ import type { SuggestionCard } from '@/lib/ai/cards';
 import { query } from '@/lib/db';
 import { externalHistoryFor } from '@/lib/deals/product';
 import { HttpError } from '@/lib/http/errors';
+import { knownStores } from '@/lib/ingest/checkUrl';
 import { instanceCurrency } from '@/lib/ingest/currency';
 import { trackUrl } from '@/lib/ingest/track';
 
@@ -17,11 +18,12 @@ export async function listSuggestions(userId: string): Promise<SuggestionCard[]>
     [userId],
   );
   const currency = await instanceCurrency();
+  const known = await knownStores(rows.map((r) => r.retailer), userId);
   return rows.map((r) => ({
     suggestionId: r.id, searchId: r.saved_search_id, q: r.q,
     kind: 'page', productId: null, title: r.title, imageId: r.image_id, priceCents: r.price_cents, currency, inStock: r.in_stock,
     retailer: r.retailer, storeUrl: r.url, camelUrl: externalHistoryFor([{ retailer: r.retailer, url: r.url, external_id: r.external_id }])?.url ?? null,
-    verdict: null, ranges: [], reason: null, checkedAt: r.checked_at.toISOString(),
+    verdict: null, ranges: [], reason: null, checkedAt: r.checked_at.toISOString(), newStore: !known.has(r.retailer),
   }));
 }
 

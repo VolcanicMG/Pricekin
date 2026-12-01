@@ -1,4 +1,6 @@
 import 'server-only';
+import { query } from '@/lib/db';
+import { visibleListing } from '@/lib/deals/visibility';
 import { downloadImage, storeImage } from '@/lib/images/store';
 import { EXTRACT_TIMEOUT_MS } from './caps';
 import { cleanText } from './clean';
@@ -81,6 +83,21 @@ export async function checkProductUrl(raw: string, signal: AbortSignal): Promise
   cache.set(url, { at: Date.now(), page });
   if (final !== url) cache.set(final, { at: Date.now(), page });
   return page;
+}
+
+/**
+ * Retailers this viewer already knows: a listing visible to them (A7) or an admin-trusted retailer.
+ * Page cards from any other store get a "New store" badge.
+ */
+export async function knownStores(retailers: string[], viewerId: string): Promise<Set<string>> {
+  if (!retailers.length) return new Set();
+  const rows = await query<{ r: string }>(
+    `select r from unnest($1::text[]) r
+      where exists (select 1 from listings l where l.retailer = r and ${visibleListing('$2')})
+         or exists (select 1 from app_settings where key = 'trusted_retailers' and jsonb_typeof(value) = 'array' and value ? r)`,
+    [[...new Set(retailers)], viewerId],
+  );
+  return new Set(rows.map((x) => x.r));
 }
 
 /**
