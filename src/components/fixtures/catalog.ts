@@ -1,6 +1,7 @@
 import { ApiFailure } from '../api';
 import type { MyListingRow, PriceHistory, SearchResult } from '@/lib/types';
 import { LONG, type FixtureRoute } from './types';
+import { parseQuery } from '@/lib/search/parse';
 import type { ProductPage, SavedSearch, Watch } from '@/lib/types';
 
 const DAY = 86_400_000;
@@ -134,14 +135,9 @@ function product(id: string): ProductPage {
 }
 
 function search(q: string, ai: boolean): SearchResult {
-  const max = /under \$?(\d+)/i.exec(q);
   const usedAi = ai && !/offline/i.test(q);
   return {
-    parsed: {
-      terms: q.replace(/under \$?\d+/i, '').split(/\s+/).filter(Boolean),
-      ...(usedAi ? { category: 'tv', specs: { resolution: '4K', 'panel type': 'OLED' } } : { specs: {} }),
-      ...(max ? { maxCents: Number(max[1]) * 100 } : {}),
-    },
+    parsed: usedAi ? { terms: [], category: 'tv', specs: { resolution: '4K', panel: 'OLED' } } : parseQuery(q),
     usedAi,
     results: /nothing/i.test(q)
       ? []

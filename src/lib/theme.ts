@@ -8,7 +8,7 @@ export type ThemePref = 'system' | 'light' | 'dark';
 export const THEME_PREFS: readonly ThemePref[] = ['system', 'light', 'dark'];
 
 /** Browser chrome colour per mode (matches `--bg`). */
-export const THEME_COLOR = { light: '#f7f2e7', dark: '#12201b' } as const;
+export const THEME_COLOR = { light: '#f7f2e7', dark: '#1a1817' } as const;
 
 /** Validates a raw cookie value; anything unknown means `system`. */
 export const parseThemePref = (v: string | null | undefined): ThemePref => (v === 'light' || v === 'dark' ? v : 'system');

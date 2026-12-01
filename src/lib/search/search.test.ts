@@ -5,7 +5,7 @@ import { GET } from '@/app/api/search/route';
 import * as rateLimit from '@/lib/http/rateLimit';
 import type { ParsedQuery } from '@/lib/types';
 import { getDealStats } from '@/lib/deals/stats';
-import { search } from './search';
+import { hasSearchableProducts, search } from './search';
 
 const aiMock = vi.hoisted(() => ({ fn: vi.fn<() => Promise<ParsedQuery | null>>(async () => null) }));
 vi.mock('./ai', () => ({ rewriteQuery: aiMock.fn }));
@@ -36,10 +36,15 @@ describe('search', () => {
     expect(ft.results[0]!.matchReason).toContain('fulltext');
 
     const syn = await search({ q: 'zyxel tv' }, U);
-    expect(syn.results.map((r) => r.productId)).toContain(tv);
-    expect(syn.results.find((r) => r.productId === tv)!.matchReason).toContain('synonym tv→television');
+    expect(syn.parsed).toMatchObject({ category: 'tv', terms: ['zyxel'] });
+    expect(syn.results.map((r) => r.productId).sort()).toEqual([tv, cheapTv].sort());
 
-    const typo = await search({ q: 'quuxwear bananna slicer' }, U);
+    const cover = await prod('Zyxel Phone Cover', { price: 900 });
+    const viaSyn = await search({ q: 'zyxel cases' }, U);
+    expect(viaSyn.results[0]!.productId).toBe(cover);
+    expect(viaSyn.results[0]!.matchReason).toContain('synonym cases→cover');
+
+    const typo = await search({ q: 'quuxwear bananna slicr' }, U);
     expect(typo.results).toHaveLength(1);
     expect(typo.results[0]!.matchReason).toBe('fuzzy');
 
@@ -53,12 +58,11 @@ describe('search', () => {
     expect(range.results[0]!.matchReason).toContain('category tv');
   });
 
-  it('spec boosts the matching size to the top', async () => {
-    const a = await prod('Gadgetron 55 inch Monitorz');
-    const b = await prod('Gadgetron 27 inch Monitorz');
+  it('size is a filter', async () => {
+    await prod('Gadgetron 55 inch Monitorz');
+    const b = await prod('Gadgetron 27" Monitorz');
     const r = await search({ q: 'gadgetron monitorz 27 inch' }, U);
-    expect(r.results[0]!.productId).toBe(b);
-    expect(r.results.map((x) => x.productId)).toContain(a);
+    expect(r.results.map((x) => x.productId)).toEqual([b]);
   });
 
   it('empty query returns nothing; limit is clamped; hostile input is inert', async () => {
@@ -81,6 +85,56 @@ describe('search', () => {
     expect(fallback.results.map((r) => r.productId)).toContain(p);
     const noAi = await search({ q: 'rewritium' }, U);
     expect(noAi.usedAi).toBe(false);
+  });
+});
+
+describe('search understands queries (ranking)', () => {
+  // Seeded catalog with a unique marker brand-ish word per test keeps cases independent of other fixtures.
+  it('"4K tv under $500": filters by category, resolution and price; no word is required', async () => {
+    const hit = await prod('Vexora 55" 4K UHD Smart TV', { category: 'tv', price: 42900 });
+    const uhdTitle = await prod('Vexora 50 inch Ultra HD 2160p Television', { price: 29900 });
+    await prod('Vexora 55" 4K UHD Smart TV Pro', { category: 'tv', price: 79900 });
+    await prod('Vexora 43" 1080p Smart TV', { category: 'tv', price: 19900 });
+    await prod('Vexora 4K Webcam', { category: 'computers', price: 9900 });
+    const r = await search({ q: 'vexora 4K tv under $500' }, U);
+    expect(r.parsed).toMatchObject({ category: 'tv', maxCents: 50000, specs: { resolution: '4K' }, terms: ['vexora'] });
+    expect(r.results.map((x) => x.productId).sort()).toEqual([hit, uhdTitle].sort());
+  });
+
+  it('brand + connectivity + plural category: brand filters, wireless ranks first', async () => {
+    const wireless = await prod('Sennheiser Q900 Wireless Noise Cancelling Earbuds Qorvex', { price: 18000 });
+    const wired = await prod('Sennheiser Q7 Wired Earbuds Qorvex', { price: 5000 });
+    await prod('Bose QC Qorvex Wireless Earbuds', { price: 15000 });
+    const r = await search({ q: 'sennheiser wireless earbuds qorvex under 200 bucks' }, U);
+    expect(r.parsed.specs).toMatchObject({ brand: 'Sennheiser', connectivity: 'wireless' });
+    expect(r.results.map((x) => x.productId)).toEqual([wireless, wired]);
+  });
+
+  it('extra words rank instead of excluding', async () => {
+    const both = await prod('Plumtree iPhone 15 Clear Case', { price: 1500 });
+    const one = await prod('Plumtree iPhone 15 Screen Protector', { price: 900 });
+    const r = await search({ q: 'plumtree iphone 15 case' }, U);
+    expect(r.results.map((x) => x.productId).slice(0, 2)).toEqual([both, one]);
+  });
+
+  it('"cheapest" orders by price; storage spec filters', async () => {
+    const a = await prod('Kestrite 1TB NVMe SSD', { price: 8900 });
+    const b = await prod('Kestrite 1 TB SATA SSD', { price: 5900 });
+    await prod('Kestrite 2TB NVMe SSD', { price: 12900 });
+    const r = await search({ q: 'cheap kestrite 1tb ssd' }, U);
+    expect(r.results.map((x) => x.productId)).toEqual([b, a]);
+  });
+
+  it('"around $300" is a ±15% window; plural category words match', async () => {
+    const in1 = await prod('Ondrel 27 inch Monitor', { price: 31000 });
+    await prod('Ondrel 32 inch Monitor', { price: 40000 });
+    const r = await search({ q: 'ondrel monitors around $300' }, U);
+    expect(r.parsed).toMatchObject({ minCents: 25500, maxCents: 34500 });
+    expect(r.results.map((x) => x.productId)).toEqual([in1]);
+  });
+
+  it('hasSearchableProducts reflects A7 visibility', async () => {
+    expect(await hasSearchableProducts(U)).toBe(true);
   });
 });
 

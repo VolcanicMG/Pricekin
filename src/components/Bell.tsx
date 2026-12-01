@@ -4,8 +4,8 @@ import { useEffect, useState } from 'react';
 import type { Notification } from '@/lib/types';
 import { api } from './api';
 
-/** Unread-count bell linking to /notifications. Polls every 60 s while the tab is visible. */
-export function Bell() {
+/** Unread notification count. Polls every 60 s while the tab is visible; call once per page and pass the count down. */
+export function useUnread(): number {
   const [unread, setUnread] = useState(0);
   useEffect(() => {
     let live = true;
@@ -19,10 +19,15 @@ export function Bell() {
     const t = setInterval(load, 60_000);
     return () => { live = false; clearInterval(t); };
   }, []);
+  return unread;
+}
+
+/** Bell linking to /notifications with the unread count (from `useUnread`). */
+export function Bell({ unread }: { unread: number }) {
   const label = unread ? `Notifications, ${unread} unread` : 'Notifications';
   return (
     <Link prefetch={false} href="/notifications" className="btn btn-icon bell" aria-label={label} title={label}>
-      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden>
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
         <path d="M6 8a6 6 0 1 1 12 0c0 7 3 9 3 9H3s3-2 3-9" />
         <path d="M10.3 21a1.94 1.94 0 0 0 3.4 0" />
       </svg>

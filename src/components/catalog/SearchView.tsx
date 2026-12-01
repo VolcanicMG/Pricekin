@@ -6,9 +6,13 @@ import type { ParsedQuery, SearchResult } from '@/lib/types';
 import { api, ApiFailure, money, useApi } from '../api';
 import { Note, useAction } from '../forms';
 import { Empty, ProductImage, VerdictBadge } from '../ui';
+import { describeParsed, lookingFor } from '@/lib/search/describe';
 
-/** Search front page. The query lives in `?q=&ai=1` so reload/back work. */
-export function SearchView({ initialQ, initialAi }: { initialQ: string; initialAi: boolean }) {
+/**
+ * Search front page. The query lives in `?q=&ai=1` so reload/back work.
+ * `hasProducts` (any product searchable for this viewer) and `aiReady` (an admin connected AI) shape the empty states.
+ */
+export function SearchView({ initialQ, initialAi, hasProducts, aiReady }: { initialQ: string; initialAi: boolean; hasProducts: boolean; aiReady: boolean }) {
   const router = useRouter();
   const [text, setText] = useState(initialQ);
   const [ai, setAi] = useState(initialAi);
@@ -40,6 +44,8 @@ export function SearchView({ initialQ, initialAi }: { initialQ: string; initialA
         </label>
       </form>
 
+      {!hasProducts && !q && <EmptyCatalog aiReady={aiReady} />}
+
       {q && (loading ? (
         <p className="dim label" role="status">Searching…</p>
       ) : error && !(useAi && error instanceof ApiFailure && error.code === 'ai_unavailable') ? (
@@ -52,7 +58,14 @@ export function SearchView({ initialQ, initialAi }: { initialQ: string; initialA
           </div>
           {ai && !data.usedAi && <p className="note small" role="status">AI unavailable — fell back to the rule parser.</p>}
           {data.results.length === 0 ? (
-            <Empty>No matches for “{q}”. Try fewer words, or track a product link directly.</Empty>
+            !hasProducts ? <EmptyCatalog aiReady={aiReady} /> : (
+              <Empty>
+                <span className="stack-sm" style={{ gap: 4 }}>
+                  <span>No {lookingFor(data.parsed)} yet.</span>
+                  <span className="small">Try a higher price cap, fewer specs or fewer words, or <Link prefetch={false} href="/tracking">track a product link</Link>.</span>
+                </span>
+              </Empty>
+            )
           ) : (
             <ul className="list panel" style={{ padding: '4px 8px' }}>
               {data.results.map((r) => (
@@ -80,18 +93,25 @@ export function SearchView({ initialQ, initialAi }: { initialQ: string; initialA
 }
 
 function Parsed({ parsed, usedAi }: { parsed: ParsedQuery; usedAi: boolean }) {
-  const chips = [
-    ...parsed.terms,
-    ...(parsed.category ? [`category: ${parsed.category}`] : []),
-    ...(parsed.minCents !== undefined ? [`min: ${money(parsed.minCents)}`] : []),
-    ...(parsed.maxCents !== undefined ? [`max: ${money(parsed.maxCents)}`] : []),
-    ...Object.entries(parsed.specs).map(([k, v]) => `${k}: ${v}`),
-  ];
+  const chips = describeParsed(parsed);
   return (
-    <div className="row" style={{ gap: 6 }}>
+    <div className="row" style={{ gap: 6, minWidth: 0 }}>
       <span className="label">Understood as</span>
-      {usedAi ? <span className="badge badge-accent">AI</span> : <span className="badge">rule parser</span>}
-      {chips.map((c, i) => <span key={i} className="badge chip" title={c}>{c}</span>)}
+      {chips.length ? chips.map((c, i) => <span key={i} className="badge chip trunc" title={c}>{c}</span>) : <span className="dim small">anything</span>}
+      {usedAi && <span className="badge badge-accent">AI</span>}
+    </div>
+  );
+}
+
+/** Honest scope: search only covers products tracked on this server. */
+function EmptyCatalog({ aiReady }: { aiReady: boolean }) {
+  return (
+    <div className="note stack-sm" role="status" style={{ gap: 4 }}>
+      <span>Search looks through products tracked on this server, and there are none yet.</span>
+      <span className="small">
+        Paste a product link on <Link prefetch={false} href="/tracking">Tracking</Link> to start
+        {aiReady ? <>, or <Link prefetch={false} href="/saved-searches">save a search</Link> with AI lookup on to find new ones.</> : '. An admin can connect AI so saved searches can find new products too.'}
+      </span>
     </div>
   );
 }

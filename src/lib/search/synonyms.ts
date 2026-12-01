@@ -1,25 +1,47 @@
-/** Hand-curated synonym groups; the first member is the canonical form. Lowercase. */
+import { singular } from './parse';
+
+/** Hand-curated synonym groups; the first member is the canonical form. Lowercase, singular. */
 const GROUPS: string[][] = [
   ['television', 'tv'],
   ['laptop', 'notebook'],
-  ['phone', 'smartphone', 'cellphone'],
-  ['earbuds', 'in-ear headphones', 'earphones'],
-  ['headphones', 'headset'],
+  ['phone', 'smartphone', 'cellphone', 'mobile'],
+  ['earbud', 'in-ear headphones', 'earphone'],
+  ['headphone', 'headset'],
   ['refrigerator', 'fridge'],
   ['sofa', 'couch'],
-  ['sneakers', 'trainers'],
+  ['sneaker', 'trainer', 'running shoe'],
   ['monitor', 'display'],
   ['vacuum', 'hoover'],
-  ['stroller', 'pushchair'],
-  ['cellphone', 'mobile'],
+  ['stroller', 'pushchair', 'pram'],
+  ['case', 'cover'],
+  ['charger', 'power adapter'],
+  ['cable', 'cord'],
+  ['backpack', 'rucksack'],
+  ['ssd', 'solid state drive'],
+  ['hdd', 'hard drive'],
+  ['smartwatch', 'smart watch'],
+  ['coffee maker', 'coffee machine'],
+  ['speaker', 'loudspeaker'],
+  ['hoodie', 'sweatshirt'],
+  ['mouse', 'mice'],
 ];
 
-const BY_WORD = new Map<string, string>();
-for (const g of GROUPS) for (const w of g) if (!BY_WORD.has(w)) BY_WORD.set(w, g.find((x) => x !== w)!);
+const GROUP_OF = new Map<string, string[]>();
+for (const g of GROUPS) for (const w of g) if (!GROUP_OF.has(w)) GROUP_OF.set(w, g);
+const groupOf = (term: string): string[] | undefined => GROUP_OF.get(term.toLowerCase()) ?? GROUP_OF.get(singular(term.toLowerCase()));
 
-/** The synonym to try for `term` (another member of its group), or undefined. */
+/** The synonym to try for `term` (another member of its group, plural-aware), or undefined. */
 export function synonymOf(term: string): string | undefined {
-  return BY_WORD.get(term.toLowerCase());
+  const g = groupOf(term);
+  const self = GROUP_OF.has(term.toLowerCase()) ? term.toLowerCase() : singular(term.toLowerCase());
+  return g?.find((x) => x !== self);
+}
+
+/** Every other member of `term`'s synonym group (empty when it has none). */
+export function synonymsOf(term: string): string[] {
+  const g = groupOf(term);
+  const self = GROUP_OF.has(term.toLowerCase()) ? term.toLowerCase() : singular(term.toLowerCase());
+  return g ? g.filter((x) => x !== self) : [];
 }
 
 /**
