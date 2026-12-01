@@ -111,7 +111,7 @@ test('a new person signs up from the invite and is pending', async ({ browser })
   expect((await apiFromPage(famPage, 'GET', '/api/me')).status).toBe(401);
 });
 
-test('admin approves (step-up), seeing the invite provenance', async () => {
+test('admin approves without step-up (v0.17), seeing the invite provenance', async () => {
   await adminPage.goto('/admin/users');
   await stepUp(adminPage);
   const user = adminPage.getByRole('article', { name: `User: ${fam.name}` });
@@ -120,12 +120,11 @@ test('admin approves (step-up), seeing the invite provenance', async () => {
   await expect(user).toContainText('pending');
   await expect(user).toContainText(`via group invite · The Family · minted by ${admin.name}`);
   await axe(adminPage);
+  // Expire the admin's step-up: approving a pending sign-up must not ask for one.
+  sql(`update sessions set step_up_at = null where user_id = (select id from users where email = '${admin.email}')`);
   await user.getByRole('button', { name: 'Approve' }).click();
-  // Step-up may still be fresh from the enrolment test; else the dialog opens once the PATCH returns 403.
-  const dialog = adminPage.getByRole('dialog', { name: "Confirm it's you" });
-  await expect(dialog.or(user.getByText('active', { exact: true })).first()).toBeVisible();
-  await stepUp(adminPage);
-  await expect(user).toContainText('active');
+  await expect(user.getByText('active', { exact: true })).toBeVisible();
+  await expect(adminPage.getByRole('dialog', { name: "Confirm it's you" })).toHaveCount(0);
 });
 
 test('the member logs in and is in the group', async () => {

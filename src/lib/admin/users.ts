@@ -51,13 +51,21 @@ export async function getUser(id: string): Promise<AdminUserRow> {
 }
 
 /**
- * PATCH /api/admin/users/:id (step-up on the route): exactly one of `status` / `role`, in one transaction
+ * PATCH /api/admin/users/:id: exactly one of `status` / `role`, in one transaction
  * with its audit row. Approve (pending → active) joins the invite's group via wishlist's `joinGroup`;
  * pendings older than 7 days can't be approved. Suspend kills sessions and revokes the user's invites.
  * Role changes revoke the user's sessions (they sign in again; new admins must enroll TOTP).
  * Admins can't change their own status or role, and the last active admin can't be removed.
+ * @param steppedUp Whether the session has a fresh step-up (H4d). Without one, only approving a pending user goes
+ *   through; anything else is 403 `step_up_required`.
  */
-export async function updateUser(actorId: string, id: string, p: { status?: 'active' | 'suspended'; role?: Role }, ipPrefix: string): Promise<AdminUserRow> {
+export async function updateUser(
+  actorId: string,
+  id: string,
+  p: { status?: 'active' | 'suspended'; role?: Role },
+  ipPrefix: string,
+  steppedUp = true,
+): Promise<AdminUserRow> {
   if ((p.status === undefined) === (p.role === undefined)) throw new HttpError('bad_request', 400, 'send exactly one of status or role');
   if (id === actorId) throw new HttpError('conflict', 409, 'you cannot change your own account here');
   await tx(async (c) => {
@@ -69,6 +77,8 @@ export async function updateUser(actorId: string, id: string, p: { status?: 'act
       c,
     );
     notFoundUnless(u);
+    // H4d (v0.17): approving a pending sign-up needs no step-up; checked under the row lock so the status can't change under it.
+    if (!steppedUp && !(p.status === 'active' && u.status === 'pending')) throw new HttpError('step_up_required');
     const lastAdmin = u.role === 'admin' && u.status === 'active' && admins.length <= 1;
     const log = (action: string, meta: Record<string, unknown> = {}) => audit({ action: `admin.${action}`, actorId, ipPrefix, target: id, meta }, c);
     if (p.status === 'active') {

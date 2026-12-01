@@ -1,6 +1,6 @@
 import { getUser, updateUser } from '@/lib/admin/users';
 import { notFoundUnless } from '@/lib/http/notFound';
-import { route } from '@/lib/http/route';
+import { route, stepUpFresh } from '@/lib/http/route';
 import { body, obj, oneOf, opt } from '@/lib/http/validate';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -11,7 +11,8 @@ export const GET = route({ auth: 'admin', rate: 'read' }, async (_req, ctx) => {
   return getUser(ctx.params.id!);
 });
 
-export const PATCH = route({ auth: 'admin', rate: 'write', stepUp: true }, async (req, ctx) => {
+// Step-up is checked in updateUser: approving a pending sign-up skips it (v0.17), every other change needs it.
+export const PATCH = route({ auth: 'admin', rate: 'write' }, async (req, ctx) => {
   notFoundUnless(UUID.test(ctx.params.id ?? ''));
-  return updateUser(ctx.session.userId, ctx.params.id!, await body(req, Patch), ctx.ipPrefix);
+  return updateUser(ctx.session.userId, ctx.params.id!, await body(req, Patch), ctx.ipPrefix, stepUpFresh(ctx.session));
 });

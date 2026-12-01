@@ -190,6 +190,23 @@ describe('users', () => {
     expect(log!.meta).toEqual({ viaGroupInvite: true, joinedGroup: true });
   });
 
+  it('v0.17: approving a pending user needs no step-up (still audited); every other change does', async () => {
+    const a = await admin();
+    const bare = await cookieFor(a.id, false);
+    const patch = (id: string, body: Record<string, string>) => call(userPATCH, bare, { method: 'PATCH', params: { id }, body });
+    const p = await mkUser({ status: 'pending' });
+    expect(await json(await patch(p, { status: 'active' }))).toMatchObject({ status: 'active' });
+    expect(await query("select 1 from audit_log where action = 'admin.user_approve' and target = $1", [p])).toHaveLength(1);
+    const rejectMe = await mkUser({ status: 'pending' });
+    const active = await mkUser();
+    const suspended = await mkUser({ status: 'suspended' });
+    for (const [id, body] of [[rejectMe, { status: 'suspended' }], [active, { status: 'suspended' }], [suspended, { status: 'active' }], [active, { role: 'admin' }]] as const) {
+      expect((await json(await patch(id, body))).error).toMatchObject({ code: 'step_up_required' });
+    }
+    expect((await query<{ status: string }>('select status from users where id = $1', [rejectMe]))[0]!.status).toBe('pending');
+    expect((await query<{ status: string }>('select status from users where id = $1', [suspended]))[0]!.status).toBe('suspended');
+  });
+
   it('suspend kills sessions and revokes the user invites in one tx with its audit row', async () => {
     const a = await admin();
     const u = await mkUser();

@@ -16,6 +16,11 @@ function checkCsrf(req: Request): void {
   }
 }
 
+/** H4d: a step-up within the last 5 minutes. For handlers that need step-up only on some inputs. */
+export function stepUpFresh(session: Session): boolean {
+  return !!session.stepUpAt && Date.now() - session.stepUpAt.getTime() < STEP_UP_MS;
+}
+
 /**
  * Auth gate per H1/H4d, v0.3 (admin 404 for non-admins, checked first so the surface stays hidden) and
  * v0.13 (`totp_enroll_required` while the TOTP policy covers an unenrolled user).
@@ -25,7 +30,7 @@ function authorize(opts: RouteOpts, session: Session | null): Session | null {
   if (!session) throw new HttpError('unauthenticated');
   if (opts.auth === 'admin' && session.role !== 'admin') throw new HttpError('not_found');
   if (session.totpPending && !opts.allowTotpPending) throw new HttpError('totp_enroll_required');
-  if (opts.stepUp && !(session.stepUpAt && Date.now() - session.stepUpAt.getTime() < STEP_UP_MS)) {
+  if (opts.stepUp && !stepUpFresh(session)) {
     throw new HttpError('step_up_required');
   }
   return session;
