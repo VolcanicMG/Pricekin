@@ -1,5 +1,5 @@
 // v0.8 saved searches (catalog): owner-only, bounded input, matches become watches + one
-// search_match notification each, A7 applies, and AI discovery output can't smuggle in unsafe tracks.
+// search_match notification each, A7 applies, and AI discovery output can't smuggle in unsafe suggestions (v0.17: never tracks).
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { pool, query } from '@/lib/db';
 import { type Actor, type Json, api, has, missing, product, user } from '../helpers/api';
@@ -7,6 +7,11 @@ import { type Actor, type Json, api, has, missing, product, user } from '../help
 // Platform's discoverProducts is stubbed: these tests check what catalog does with its output.
 const discover = vi.hoisted(() => ({ urls: null as string[] | null }));
 vi.mock('@/lib/ai/discover', () => ({ discoverProducts: vi.fn(async () => (discover.urls ? { urls: discover.urls } : null)) }));
+// v0.17: discovery checks each URL with the real checkProductUrl rules; only the network extraction is stubbed.
+vi.mock('@/lib/ingest/deps', () => ({
+  ingestDeps: { extract: async (u: URL) => ({ title: `Page ${u.pathname}`, brand: null, category: null, gtin: null, model: null, externalId: null, priceCents: 1000, listPriceCents: null, inStock: true, imageUrl: null, unitQty: null, unitKind: null, finalUrl: u.href }) },
+  politeImageFetch: async () => { throw new Error('no network in tests'); },
+}));
 
 afterAll(() => pool.end());
 beforeEach(() => {
@@ -142,12 +147,12 @@ describe.skipIf(missing(...CRUD, RUN))('saved searches: AI discovery output is u
     expect(await query('select 1 from listings where created_by = $1', [u.id])).toEqual([]);
   });
 
-  it('only safe, cleaned, de-duplicated URLs are tracked, at most 5 per search per day', async () => {
+  it('v0.17: only safe, cleaned, de-duplicated URLs become suggestions, at most 5 per search per day, and nothing is tracked', async () => {
     const u = await user();
     discover.urls = HOSTILE;
     const { id } = await create(u, { q: `${word()} discovery on`, aiDiscovery: true });
     await run(u, id);
-    const rows = await query<{ url: string; had_affiliate_tag: boolean }>('select url, had_affiliate_tag from listings where created_by = $1', [u.id]);
+    const rows = await query<{ url: string }>('select url from saved_search_suggestions where saved_search_id = $1', [id]);
     expect(rows.length).toBeGreaterThan(0);
     expect(rows.length).toBeLessThanOrEqual(5);
     for (const { url } of rows) {
@@ -159,10 +164,12 @@ describe.skipIf(missing(...CRUD, RUN))('saved searches: AI discovery output is u
       expect(parsed.search).not.toMatch(/utm_|gclid|fbclid/);
     }
     expect(new Set(rows.map((r) => r.url)).size).toBe(rows.length);
+    expect(await query('select 1 from listings where created_by = $1', [u.id])).toEqual([]);
+    expect(await query('select 1 from listing_trackers where user_id = $1', [u.id])).toEqual([]);
 
     // Same day, second run: the per-search daily cap is already spent.
     await query('update saved_searches set next_run_at = now() - interval \'1 minute\' where id = $1', [id]);
     await run(u, id);
-    expect((await query('select 1 from listings where created_by = $1', [u.id])).length).toBe(rows.length);
+    expect((await query('select 1 from saved_search_suggestions where saved_search_id = $1', [id])).length).toBe(rows.length);
   });
 });

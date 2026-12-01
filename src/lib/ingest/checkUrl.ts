@@ -1,0 +1,114 @@
+import 'server-only';
+import { query } from '@/lib/db';
+import { visibleListing } from '@/lib/deals/visibility';
+import { downloadImage, storeImage } from '@/lib/images/store';
+import { EXTRACT_TIMEOUT_MS } from './caps';
+import { cleanText } from './clean';
+import { cleanUrl, hasAffiliateParams, isRedirectLink, retailerOf } from './cleanUrl';
+import { ingestDeps, politeImageFetch } from './deps';
+import { instanceCurrency } from './currency';
+import { BlockedError, GoneError } from './errors';
+import { assertPublicTarget } from './track';
+
+/** A store page we fetched and extracted ourselves (never model text). `url` is the cleaned final URL. */
+export type CheckedPage = {
+  url: string; title: string; priceCents: number; currency: string; inStock: boolean;
+  imageUrl: string | null; retailer: string; externalId: string | null; checkedAt: string;
+};
+
+/** Why a check was refused, as a short code the agent sees. */
+export class CheckRefused extends Error {
+  constructor(readonly code: 'bad_url' | 'redirect_link' | 'blocked' | 'gone' | 'failed') {
+    super(code);
+    this.name = 'CheckRefused';
+  }
+}
+
+const TTL_MS = 10 * 60_000;
+const CACHE_MAX = 500;
+const cache = new Map<string, { at: number; page: CheckedPage }>();
+
+/** Test hook: forget cached checks. */
+export function __clearCheckCache(): void {
+  cache.clear();
+}
+
+/**
+ * Read-only product-page check for the AI agent and saved-search suggestions: `cleanUrl` (R1), the trackUrl target
+ * rules (no IP literals, odd ports, private hosts, shorteners/redirectors), then our extractor over politeFetch
+ * (robots.txt, host spacing, SSRF-safe hops; no bot evasion). Writes nothing; successes are cached ~10 min in-process.
+ * @throws CheckRefused with a short code.
+ */
+export async function checkProductUrl(raw: string, signal: AbortSignal): Promise<CheckedPage> {
+  let url: string;
+  try {
+    if (typeof raw !== 'string' || raw.length > 2048) throw new Error();
+    const u = new URL(raw);
+    if ((u.protocol !== 'http:' && u.protocol !== 'https:') || u.username || u.password) throw new Error();
+    url = cleanUrl(u.href).url;
+  } catch {
+    throw new CheckRefused('bad_url');
+  }
+  try {
+    assertPublicTarget(url);
+  } catch {
+    throw new CheckRefused(isRedirectLink(url) ? 'redirect_link' : 'bad_url');
+  }
+  const hit = cache.get(url);
+  if (hit && Date.now() - hit.at < TTL_MS) return hit.page;
+
+  let ex;
+  try {
+    ex = await ingestDeps.extract(new URL(url), AbortSignal.any([signal, AbortSignal.timeout(EXTRACT_TIMEOUT_MS)]));
+  } catch (err) {
+    if (signal.aborted) throw err;
+    throw new CheckRefused(err instanceof BlockedError ? 'blocked' : err instanceof GoneError ? 'gone' : 'failed');
+  }
+  // R1 (as check.ts): a page that lands on a redirector or a commission-tagged URL is never shown
+  const landed = ex.finalUrl ?? url;
+  if (isRedirectLink(landed) || hasAffiliateParams(landed)) throw new CheckRefused('redirect_link');
+  const final = cleanUrl(landed).url;
+  const page: CheckedPage = {
+    url: final,
+    title: cleanText(ex.title, 300) ?? retailerOf(final),
+    priceCents: ex.priceCents,
+    currency: await instanceCurrency(),
+    inStock: ex.inStock,
+    imageUrl: ex.imageUrl && /^https?:\/\//i.test(ex.imageUrl) && ex.imageUrl.length <= 2048 ? ex.imageUrl : null,
+    retailer: retailerOf(final),
+    externalId: cleanText(ex.externalId, 64),
+    checkedAt: new Date().toISOString(),
+  };
+  if (cache.size >= CACHE_MAX) cache.delete(cache.keys().next().value!);
+  cache.set(url, { at: Date.now(), page });
+  if (final !== url) cache.set(final, { at: Date.now(), page });
+  return page;
+}
+
+/**
+ * Retailers this viewer already knows: a listing visible to them (A7) or an admin-trusted retailer.
+ * Page cards from any other store get a "New store" badge.
+ */
+export async function knownStores(retailers: string[], viewerId: string): Promise<Set<string>> {
+  if (!retailers.length) return new Set();
+  const rows = await query<{ r: string }>(
+    `select r from unnest($1::text[]) r
+      where exists (select 1 from listings l where l.retailer = r and ${visibleListing('$2')})
+         or exists (select 1 from app_settings where key = 'trusted_retailers' and jsonb_typeof(value) = 'array' and value ? r)`,
+    [[...new Set(retailers)], viewerId],
+  );
+  return new Set(rows.map((x) => x.r));
+}
+
+/**
+ * Stores a checked page's image through the S2 path (politeFetch, magic-byte sniff, 2 MB / 4096 px caps, sha256 dedupe)
+ * so the browser only ever sees `/api/images/:id`. Any failure → null (the card shows a placeholder).
+ */
+export async function storePageImage(imageUrl: string | null, signal: AbortSignal): Promise<string | null> {
+  if (!imageUrl) return null;
+  try {
+    return await storeImage(await downloadImage(imageUrl, politeImageFetch, signal));
+  } catch {
+    return null;
+  }
+}

@@ -1,15 +1,16 @@
+import { readFile } from 'node:fs/promises';
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { GET as modelsGET } from '@/app/api/admin/ai/models/route';
 import { GET as aiGET, PUT as aiPUT } from '@/app/api/admin/ai/route';
 import { POST as testPOST } from '@/app/api/admin/ai/test/route';
 import { createSession } from '@/lib/auth/session';
 import { getSecret, secretStatus, setSecret } from '@/lib/crypto/secrets';
-import { pool, query } from '@/lib/db';
+import { pool, query, tx } from '@/lib/db';
 import { __resetRateLimitsForTests } from '@/lib/http/rateLimit';
 import { safeFetch, SafeFetchError } from '@/lib/net/safeFetch';
-import { putAiConfig } from './config';
+import { getAiConfig, putAiConfig } from './config';
 import { discoverProducts, extractUrls } from './discover';
-import { parseRewrite, REWRITE_SYSTEM, rewriteQuery } from './rewrite';
+import { classifyItemTypes, ITEM_TYPES_SYSTEM, setAiItemTypes } from './itemTypes';
 
 vi.mock('@/lib/net/safeFetch', async (orig) => ({ ...(await orig<typeof import('@/lib/net/safeFetch')>()), safeFetch: vi.fn() }));
 const fetchMock = vi.mocked(safeFetch);
@@ -45,73 +46,47 @@ beforeEach(async () => {
 afterAll(() => pool.end());
 vi.spyOn(console, 'log').mockImplementation(() => {});
 
-describe('parseRewrite (strict ParsedQuery)', () => {
-  const good = { terms: ['oled', 'tv'], specs: { size: '65 in' }, category: 'tv', minCents: 0, maxCents: 100000 };
-  it('accepts a valid object (also fenced)', () => {
-    expect(parseRewrite(JSON.stringify(good))).toEqual(good);
-    expect(parseRewrite('```json\n' + JSON.stringify({ terms: [], specs: {} }) + '\n```')).toEqual({ terms: [], specs: {} });
-  });
-  it.each([
-    ['not JSON', 'sure! here you go'],
-    ['array', '[]'],
-    ['null', 'null'],
-    ['extra field', { ...good, rank: 1 }],
-    ['missing terms', { specs: {} }],
-    ['missing specs', { terms: [] }],
-    ['11 terms', { terms: Array(11).fill('a'), specs: {} }],
-    ['41-char term', { terms: ['x'.repeat(41)], specs: {} }],
-    ['empty term', { terms: [''], specs: {} }],
-    ['non-string term', { terms: [1], specs: {} }],
-    ['9 specs', { terms: [], specs: Object.fromEntries(Array.from({ length: 9 }, (_, i) => [`k${i}`, 'v'])) }],
-    ['41-char spec value', { terms: [], specs: { k: 'x'.repeat(41) } }],
-    ['bad spec key', { terms: [], specs: { '__proto__x<': 'v' } }],
-    ['spec array', { terms: [], specs: ['a'] }],
-    ['non-string spec value', { terms: [], specs: { k: 5 } }],
-    ['unknown category', { terms: [], specs: {}, category: 'weapons' }],
-    ['negative cents', { terms: [], specs: {}, minCents: -1 }],
-    ['cents over 1e9', { terms: [], specs: {}, maxCents: 1e9 + 1 }],
-    ['fractional cents', { terms: [], specs: {}, maxCents: 1.5 }],
-    ['string cents', { terms: [], specs: {}, maxCents: '100' }],
-    ['min > max', { terms: [], specs: {}, minCents: 5, maxCents: 4 }],
-  ])('rejects %s', (_name, v) => {
-    expect(parseRewrite(typeof v === 'string' ? v : JSON.stringify(v))).toBeNull();
-  });
-});
-
-describe('rewriteQuery', () => {
-  it('sends only q + the fixed system prompt through safeFetch S1b, max_tokens ≤256', async () => {
+// v0.17: rewriteQuery is gone (AI search is the agent). The provider plumbing, caps and key handling it used to cover are
+// exercised here through the remaining callers: classifyItemTypes (`complete`) and discoverProducts (`webSearch`).
+const URL_REPLY = 'https://shop.example.com/p/1';
+describe('provider plumbing, caps and key handling', () => {
+  it('complete() sends only the fixed prompt + input through safeFetch S1b, 256 KB, max_tokens ≤512', async () => {
     await configure();
+    await setAiItemTypes(actor, '192.0.2.1/32', true);
     const user = await mkUser();
-    fetchMock.mockResolvedValueOnce(anthropicText(JSON.stringify({ terms: ['tv'], specs: {}, maxCents: 50000 })));
-    expect(await rewriteQuery('cheap tv under $500', user)).toEqual({ terms: ['tv'], specs: {}, maxCents: 50000 });
+    fetchMock.mockResolvedValueOnce(anthropicText(JSON.stringify({ types: ['toys'] })));
+    expect(await classifyItemTypes(['Lego castle'], user)).toEqual(['toys']);
     const [url, opts] = fetchMock.mock.calls[0]!;
     expect(url).toBe('https://api.anthropic.com/v1/messages');
     expect(opts).toMatchObject({ method: 'POST', redirect: 'error', timeoutMs: 10_000, maxBytes: 256 * 1024 });
     expect(opts!.headers).toMatchObject({ 'x-api-key': KEY, 'anthropic-version': '2023-06-01' });
     expect(JSON.parse(opts!.body as string)).toEqual({
-      model: 'model-x', max_tokens: 256, system: REWRITE_SYSTEM, messages: [{ role: 'user', content: 'cheap tv under $500' }],
+      model: 'model-x', max_tokens: 512, system: ITEM_TYPES_SYSTEM, messages: [{ role: 'user', content: '["Lego castle"]' }],
     });
+    await setAiItemTypes(actor, '192.0.2.1/32', false);
   });
 
   it('openai uses the Responses API with a Bearer key', async () => {
     await configure({ provider: 'openai' });
-    fetchMock.mockResolvedValueOnce(openaiText(JSON.stringify({ terms: ['x'], specs: {} })));
-    expect(await rewriteQuery('x', await mkUser())).toEqual({ terms: ['x'], specs: {} });
+    await setAiItemTypes(actor, '192.0.2.1/32', true);
+    fetchMock.mockResolvedValueOnce(openaiText(JSON.stringify({ types: ['books'] })));
+    expect(await classifyItemTypes(['A novel'], await mkUser())).toEqual(['books']);
     const [url, opts] = fetchMock.mock.calls[0]!;
     expect(url).toBe('https://api.openai.com/v1/responses');
     expect(opts!.headers).toMatchObject({ authorization: `Bearer ${KEY}` });
-    expect(JSON.parse(opts!.body as string)).toMatchObject({ instructions: REWRITE_SYSTEM, input: 'x', max_output_tokens: 256, store: false });
+    expect(JSON.parse(opts!.body as string)).toMatchObject({ instructions: ITEM_TYPES_SYSTEM, input: '["A novel"]', max_output_tokens: 512, store: false });
+    await setAiItemTypes(actor, '192.0.2.1/32', false);
   });
 
   it('null (no call) when AI is off, the key is missing, q is too long or empty', async () => {
     const user = await mkUser();
     await configure({ provider: null });
-    expect(await rewriteQuery('tv', user)).toBeNull();
+    expect(await discoverProducts('tv', user)).toBeNull();
     await configure({ key: false });
-    expect(await rewriteQuery('tv', user)).toBeNull();
+    expect(await discoverProducts('tv', user)).toBeNull();
     await configure();
-    expect(await rewriteQuery('x'.repeat(201), user)).toBeNull();
-    expect(await rewriteQuery('   ', user)).toBeNull();
+    expect(await discoverProducts('x'.repeat(201), user)).toBeNull();
+    expect(await discoverProducts('   ', user)).toBeNull();
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
@@ -120,11 +95,11 @@ describe('rewriteQuery', () => {
     const user = await mkUser();
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     fetchMock.mockRejectedValueOnce(new SafeFetchError('timeout', 'timed out after 10000 ms: https://api.anthropic.com/v1/messages'));
-    expect(await rewriteQuery('tv', user)).toBeNull();
+    expect(await discoverProducts('tv', user)).toBeNull();
     fetchMock.mockResolvedValueOnce(new Response(`{"error":"bad key ${KEY} body-secret-detail"}`, { status: 401 }));
-    expect(await rewriteQuery('tv', user)).toBeNull();
+    expect(await discoverProducts('tv', user)).toBeNull();
     fetchMock.mockResolvedValueOnce(anthropicText('I cannot do that, here is prose instead'));
-    expect(await rewriteQuery('tv', user)).toBeNull();
+    expect(await discoverProducts('tv', user)).toBeNull();
     const logs = JSON.stringify(warn.mock.calls);
     expect(logs).toContain('timeout');
     expect(logs).toContain('401');
@@ -133,11 +108,34 @@ describe('rewriteQuery', () => {
     warn.mockRestore();
   });
 
-  it('per-user cap: counted before the call, rejections count, row stops at cap+1', async () => {
+  it('v0.17: no limits by default (0 = unlimited); usage is still recorded', async () => {
+    await query("delete from app_settings where key = 'ai'");
+    expect(await getAiConfig()).toMatchObject({ dailyPerUser: 0, dailyGlobal: 0 });
+    await configure({ perUser: 0, global: 0 });
+    const user = await mkUser();
+    fetchMock.mockImplementation(async () => anthropicText(URL_REPLY));
+    for (let i = 0; i < 40; i++) expect(await discoverProducts('tv', user)).not.toBeNull();
+    expect(fetchMock).toHaveBeenCalledTimes(40);
+    const [u] = await query<{ calls: number }>('select calls from ai_usage where user_id = $1', [user]);
+    expect(u!.calls).toBe(40);
+  });
+
+  it('migration 011: the old 30/500 defaults become unlimited, other admin-set limits stay', async () => {
+    const sql = await readFile(new URL('../../../db/migrations/011_ai_limits_optional.sql', import.meta.url), 'utf8');
+    const run = async (v: object) => {
+      await query("insert into app_settings (key, value) values ('ai', $1) on conflict (key) do update set value = excluded.value", [JSON.stringify(v)]);
+      await tx(async (c) => void (await c.query(sql)));
+      return (await query<{ value: Record<string, unknown> }>("select value from app_settings where key = 'ai'"))[0]!.value;
+    };
+    expect(await run({ provider: 'anthropic', model: 'm', dailyPerUser: 30, dailyGlobal: 500 })).toMatchObject({ dailyPerUser: 0, dailyGlobal: 0, model: 'm' });
+    expect(await run({ provider: 'anthropic', model: 'm', dailyPerUser: 12, dailyGlobal: 900 })).toMatchObject({ dailyPerUser: 12, dailyGlobal: 900 });
+  });
+
+  it('an admin-set per-user cap: counted before the call, rejections count, row stops at cap+1', async () => {
     await configure({ perUser: 3 });
     const user = await mkUser();
-    fetchMock.mockImplementation(async () => anthropicText('{"terms":[],"specs":{}}'));
-    for (let i = 0; i < 5; i++) await rewriteQuery('tv', user);
+    fetchMock.mockImplementation(async () => anthropicText(URL_REPLY));
+    for (let i = 0; i < 5; i++) await discoverProducts('tv', user);
     expect(fetchMock).toHaveBeenCalledTimes(3);
     const [u] = await query<{ calls: number }>('select calls from ai_usage where user_id = $1', [user]);
     expect(u!.calls).toBe(4);
@@ -146,23 +144,25 @@ describe('rewriteQuery', () => {
   it('race: 12 concurrent calls with a per-user cap of 3 make exactly 3 provider calls', async () => {
     await configure({ perUser: 3 });
     const user = await mkUser();
-    fetchMock.mockImplementation(async () => anthropicText('{"terms":[],"specs":{}}'));
-    const r = await Promise.all(Array.from({ length: 12 }, () => rewriteQuery('tv', user)));
+    fetchMock.mockImplementation(async () => anthropicText(URL_REPLY));
+    const r = await Promise.all(Array.from({ length: 12 }, () => discoverProducts('tv', user)));
     expect(fetchMock).toHaveBeenCalledTimes(3);
     expect(r.filter(Boolean)).toHaveLength(3);
   });
 
-  it('global cap across users (discovery counts too)', async () => {
+  it('global cap across users and callers', async () => {
     await configure({ perUser: 10, global: 3 });
-    fetchMock.mockImplementation(async () => anthropicText('{"terms":[],"specs":{}}'));
+    await setAiItemTypes(actor, '192.0.2.1/32', true);
+    fetchMock.mockImplementation(async () => anthropicText(URL_REPLY));
     const [a, b] = [await mkUser(), await mkUser()];
-    await rewriteQuery('tv', a);
     await discoverProducts('tv', a);
-    await rewriteQuery('tv', b);
+    await classifyItemTypes(['x'], a);
+    await discoverProducts('tv', b);
     expect(fetchMock).toHaveBeenCalledTimes(3);
-    expect(await rewriteQuery('tv', b)).toBeNull();
     expect(await discoverProducts('tv', b)).toBeNull();
+    expect(await classifyItemTypes(['x'], b)).toEqual(['other']);
     expect(fetchMock).toHaveBeenCalledTimes(3);
+    await setAiItemTypes(actor, '192.0.2.1/32', false);
   });
 
   it('AAD binding: switching provider leaves the stored key unopenable → AI is off until re-entered', async () => {
@@ -171,7 +171,7 @@ describe('rewriteQuery', () => {
     await putAiConfig(actor, '192.0.2.1/32', { provider: 'openai', model: 'model-x', dailyPerUser: 30, dailyGlobal: 500 });
     expect(await getSecret('ai_key')).toBeNull();
     expect((await secretStatus()).find((s) => s.name === 'ai_key')).toMatchObject({ configured: false });
-    expect(await rewriteQuery('tv', user)).toBeNull();
+    expect(await discoverProducts('tv', user)).toBeNull();
     expect(fetchMock).not.toHaveBeenCalled();
     const [a] = await query<{ meta: { providerChanged: boolean } }>("select meta from audit_log where action = 'ai.config' order by id desc limit 1");
     expect(a!.meta.providerChanged).toBe(true);
@@ -208,7 +208,7 @@ describe('discoverProducts (v0.8)', () => {
     const body = JSON.parse(fetchMock.mock.calls[0]![1]!.body as string);
     expect(body.tools).toEqual([{ type: 'web_search_20250305', name: 'web_search', max_uses: 3 }]);
     expect(body.messages).toEqual([{ role: 'user', content: 'oled tv 65' }]);
-    // F4: web search alone gets 1 MB; rewriteQuery keeps 256 KB (asserted above).
+    // F4: web search alone gets 1 MB; complete() keeps 256 KB (asserted above).
     expect(fetchMock.mock.calls[0]![1]).toMatchObject({ redirect: 'error', timeoutMs: 10_000, maxBytes: 1024 * 1024 });
   });
 

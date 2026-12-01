@@ -10,7 +10,7 @@ import { createPlaceholderProduct } from './match';
 const bad = (m: string) => new HttpError('bad_request', 400, m);
 
 /** C1-4: refuse targets safeFetch would refuse anyway, before any row is written. */
-function assertPublicTarget(clean: string): void {
+export function assertPublicTarget(clean: string): void {
   const u = new URL(clean);
   const host = u.hostname.toLowerCase().replace(/\.$/, '');
   if (isIP(host.replace(/^\[|\]$/g, '')) !== 0) throw bad('IP addresses are not allowed');

@@ -6,12 +6,27 @@ import { DELETE as del, PATCH as patch } from '@/app/api/saved-searches/[id]/rou
 import { POST as runNow } from '@/app/api/saved-searches/[id]/run/route';
 import { jobs as ingestJobs } from '@/lib/ingest/jobs';
 import { trackUrl } from '@/lib/ingest/track';
+import { GET as listSugg } from '@/app/api/saved-searches/suggestions/route';
+import { DELETE as dismissSugg } from '@/app/api/saved-searches/suggestions/[sid]/route';
+import { POST as trackSugg } from '@/app/api/saved-searches/suggestions/[sid]/track/route';
+import { CheckRefused, type CheckedPage } from '@/lib/ingest/checkUrl';
 import { runSavedSearch, type DueSearch } from './run';
 import { deleteSavedSearchesForUser } from './searches';
 import { seams } from './seams';
 
 afterAll(() => pool.end());
 afterEach(() => vi.restoreAllMocks());
+
+/** v0.17: discovery checks pages through this seam; tests answer with a verified page per URL (bad URLs refused). */
+function fakeChecks() {
+  vi.spyOn(seams, 'storePageImage').mockResolvedValue(null);
+  return vi.spyOn(seams, 'checkProductUrl').mockImplementation(async (url): Promise<CheckedPage> => {
+    if (!/^https:\/\//.test(url)) throw new CheckRefused('bad_url');
+    const u = new URL(url);
+    return { url: u.href, title: `Page ${u.pathname}`, priceCents: 1234, currency: 'USD', inStock: true, imageUrl: null, retailer: u.hostname, externalId: null, checkedAt: new Date().toISOString() };
+  });
+}
+const sctx = (sid: string) => ({ params: Promise.resolve({ sid }) });
 
 const ORIGIN = process.env.APP_ORIGIN!;
 let n = 0;
@@ -133,18 +148,62 @@ describe('AI discovery', () => {
     expect(disc).toHaveBeenCalledWith('discoverium', o.id);
   });
 
-  it('creates at most 5 new tracks per search per day (DB-counted), ignoring bad URLs', async () => {
+  it('v0.17: stores at most 5 suggestions per search per day (DB-counted), ignoring bad URLs, and never tracks', async () => {
     const o = await user();
     const urls = ['not a url', ...Array.from({ length: 8 }, (_, i) => `https://disc${i}.example/product/${i}`)];
     vi.spyOn(seams, 'discoverProducts').mockResolvedValue({ urls });
+    fakeChecks();
     const s = await saved(o.id, 'nomatchiumzzz', { ai: true });
+    const listingsBefore = (await query('select id from listings')).length;
     await runSavedSearch(s);
-    const count = async () => Number((await query<{ c: string }>('select count(*) as c from listing_trackers where user_id = $1', [o.id]))[0]!.c);
+    const count = async () => Number((await query<{ c: string }>('select count(*) as c from saved_search_suggestions where saved_search_id = $1', [s.id]))[0]!.c);
     expect(await count()).toBe(5);
     const [row] = await query<{ discovered_count: number }>('select discovered_count from saved_searches where id = $1', [s.id]);
     expect(row!.discovered_count).toBe(5);
     await runSavedSearch(s);
     expect(await count()).toBe(5);
+    // no auto-tracking: no trackers, no listings, no products
+    expect(await query('select 1 from listing_trackers where user_id = $1', [o.id])).toHaveLength(0);
+    expect((await query('select id from listings')).length).toBe(listingsBefore);
+  });
+});
+
+describe('v0.17 suggestions', () => {
+  async function withSuggestion() {
+    const o = await user();
+    vi.spyOn(seams, 'discoverProducts').mockResolvedValue({ urls: [`https://sugg${++n}.example/product/1`] });
+    fakeChecks();
+    const s = await saved(o.id, 'nomatchsuggzzz', { ai: true });
+    await runSavedSearch(s);
+    const cards = await (await listSugg(req('GET', '/x', o.ck))).json();
+    return { o, s, cards };
+  }
+  it('are listed only to the owner, as verified cards', async () => {
+    const { o, s, cards } = await withSuggestion();
+    expect(cards).toHaveLength(1);
+    expect(cards[0]).toMatchObject({ searchId: s.id, q: 'nomatchsuggzzz', kind: 'page', productId: null, priceCents: 1234, inStock: true, storeUrl: expect.stringMatching(/^https:\/\/sugg\d+\.example\/product\/1$/) });
+    const other = await user();
+    expect(await (await listSugg(req('GET', '/x', other.ck))).json()).toEqual([]);
+    expect((await trackSugg(req('POST', '/x', other.ck), sctx(cards[0].suggestionId))).status).toBe(404);
+    expect((await dismissSugg(req('DELETE', '/x', other.ck), sctx(cards[0].suggestionId))).status).toBe(404);
+    expect(await query('select 1 from listing_trackers where user_id = $1', [o.id])).toHaveLength(0);
+  });
+  it('Track creates the tracker (owner choice) and closes the suggestion', async () => {
+    const { o, cards } = await withSuggestion();
+    const res = await trackSugg(req('POST', '/x', o.ck), sctx(cards[0].suggestionId));
+    expect(res.status).toBe(200);
+    expect(await query('select 1 from listing_trackers t join listings l on l.id = t.listing_id where t.user_id = $1 and l.url = $2', [o.id, cards[0].storeUrl])).toHaveLength(1);
+    expect(await (await listSugg(req('GET', '/x', o.ck))).json()).toEqual([]);
+    expect((await trackSugg(req('POST', '/x', o.ck), sctx(cards[0].suggestionId))).status).toBe(404);
+  });
+  it('Dismiss hides it and the same URL is never suggested again for that search', async () => {
+    const { o, s, cards } = await withSuggestion();
+    expect((await dismissSugg(req('DELETE', '/x', o.ck), sctx(cards[0].suggestionId))).status).toBe(204);
+    vi.spyOn(seams, 'discoverProducts').mockResolvedValue({ urls: [cards[0].storeUrl] });
+    await query('update saved_searches set discovered_on = null, discovered_count = 0 where id = $1', [s.id]);
+    await runSavedSearch(s);
+    expect(await (await listSugg(req('GET', '/x', o.ck))).json()).toEqual([]);
+    expect(await query('select 1 from listing_trackers where user_id = $1', [o.id])).toHaveLength(0);
   });
 });
 
@@ -183,18 +242,19 @@ describe('C10 inactive users and discovery slots', () => {
     expect(w!.source_search_id).toBeNull();
   });
 
-  it('C10-2: concurrent runs cannot exceed 5 new tracks; slots of joined/failed tracks are released', async () => {
+  it('C10-2: concurrent runs cannot exceed 5 new suggestions; slots of duplicate/failed ones are released', async () => {
     const o = await user();
     const urls = Array.from({ length: 10 }, (_, i) => `https://conc${i}.example/product/${i}`);
     vi.spyOn(seams, 'discoverProducts').mockResolvedValue({ urls });
+    fakeChecks();
     const s = await saved(o.id, 'nomatchconcurrentzzz', { ai: true });
     await Promise.all([runSavedSearch(s), runSavedSearch(s)]);
-    const [t] = await query<{ c: string }>('select count(*) as c from listing_trackers where user_id = $1', [o.id]);
+    const [t] = await query<{ c: string }>('select count(*) as c from saved_search_suggestions where saved_search_id = $1', [s.id]);
     const [row] = await query<{ discovered_count: number }>('select discovered_count from saved_searches where id = $1', [s.id]);
     expect(Number(t!.c)).toBeLessThanOrEqual(5);
     expect(row!.discovered_count).toBeLessThanOrEqual(5);
-    // Both runs share one URL list: a run that only joins the other's tracker releases its slot, so count tracks reality.
-    expect(row!.discovered_count).toBe(Number(t!.c)); // L2-3: `created` is DB-decided, so the count is exact
+    // Both runs share one URL list: a run whose insert lost the race releases its slot, so the count is exact.
+    expect(row!.discovered_count).toBe(Number(t!.c));
   });
 });
 
@@ -265,6 +325,7 @@ describe('round 2 (L2)', () => {
     const url = `https://l2known${++n}.example/product/1`;
     await trackUrl(url, o.id);
     vi.spyOn(seams, 'discoverProducts').mockResolvedValue({ urls: [url] });
+    fakeChecks();
     const s = await saved(o.id, 'nomatchl2knownzzz', { ai: true });
     await runSavedSearch(s);
     const [row] = await query<{ discovered_count: number }>('select discovered_count from saved_searches where id = $1', [s.id]);

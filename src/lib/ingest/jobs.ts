@@ -1,5 +1,6 @@
 import { query } from '@/lib/db';
 import { downloadImage, ImageRejected, storeImage, type ImageFetch } from '@/lib/images/store';
+import { sweepOrphanImages } from '@/lib/images/sweep';
 import type { JobHandler, JobHandlers } from '@/lib/types';
 import { jobs as savedSearchJobs } from '@/lib/savedSearch/jobs';
 import { BlockedError, GoneError } from './errors';
@@ -32,6 +33,7 @@ export function imageJob(fetch: ImageFetch): JobHandler {
 /** catalog job handlers, keyed by `jobs.kind`. The fetch is bound lazily so importing this stays cheap. */
 export const jobs: JobHandlers = {
   ...savedSearchJobs,
+  'catalog.image_sweep': async (_payload, signal) => void (await sweepOrphanImages({ signal })),
   'catalog.image': async (payload, signal) => {
     const { politeImageFetch } = await import('./deps');
     return imageJob(politeImageFetch)(payload, signal);

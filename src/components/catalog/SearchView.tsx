@@ -2,14 +2,17 @@
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
-import type { ParsedQuery, SearchResult } from '@/lib/types';
-import { api, ApiFailure, money, useApi } from '../api';
+import type { AgentSearchResult } from '@/lib/ai/cards';
+import type { ParsedQuery } from '@/lib/types';
+import { api, money, useApi } from '../api';
 import { Note, useAction } from '../forms';
 import { Empty, ProductImage, VerdictBadge } from '../ui';
 import { describeParsed, lookingFor } from '@/lib/search/describe';
+import { AiCardView } from './AiCards';
 
 /**
- * Search front page. The query lives in `?q=&ai=1` so reload/back work.
+ * Search front page. The query lives in `?q=&ai=1` so reload/back work, but the AI agent only runs on an explicit
+ * Search/toggle (a POST, v0.17): a link to `?ai=1` alone never spends the viewer's AI calls.
  * `hasProducts` (any product searchable for this viewer) and `aiReady` (an admin connected AI) shape the empty states.
  */
 export function SearchView({ initialQ, initialAi, hasProducts, aiReady }: { initialQ: string; initialAi: boolean; hasProducts: boolean; aiReady: boolean }) {
@@ -17,16 +20,28 @@ export function SearchView({ initialQ, initialAi, hasProducts, aiReady }: { init
   const [text, setText] = useState(initialQ);
   const [ai, setAi] = useState(initialAi);
   const [q, setQ] = useState(initialQ);
-  const [aiDown, setAiDown] = useState(false);
-  const useAi = ai && !aiDown;
-  const { data, error, loading } = useApi<SearchResult>(q ? `/api/search?q=${encodeURIComponent(q)}${useAi ? '&ai=true' : ''}` : null);
-  // AI hard-failed: retry with the rule parser and say so.
-  if (useAi && error instanceof ApiFailure && error.code === 'ai_unavailable') setAiDown(true);
+  const [aiRun, setAiRun] = useState<{ q: string; data?: AgentSearchResult; error?: unknown } | null>(null);
+  const aiActive = !!q && aiRun?.q === q;
+  const plain = useApi<AgentSearchResult>(q && !aiActive ? `/api/search?q=${encodeURIComponent(q)}` : null);
+  const data = aiActive ? aiRun.data : plain.data;
+  const error = aiActive ? aiRun.error : plain.error;
+  const loading = aiActive ? !aiRun.data && !aiRun.error : plain.loading;
+
+  async function runAi(t: string) {
+    setAiRun({ q: t });
+    try {
+      const d = await api<AgentSearchResult>('/api/search', { method: 'POST', body: { q: t } });
+      setAiRun((s) => (s?.q === t ? { q: t, data: d } : s));
+    } catch (e) {
+      setAiRun((s) => (s?.q === t ? { q: t, error: e } : s));
+    }
+  }
 
   function go(next: string, nextAi: boolean) {
     const t = next.trim();
     setQ(t);
-    setAiDown(false);
+    if (t && nextAi) void runAi(t);
+    else setAiRun(null);
     router.replace(t ? `/search?q=${encodeURIComponent(t)}${nextAi ? '&ai=1' : ''}` : '/search', { scroll: false });
   }
 
@@ -40,7 +55,7 @@ export function SearchView({ initialQ, initialAi, hasProducts, aiReady }: { init
         </div>
         <label className="check small muted">
           <input type="checkbox" role="switch" checked={ai} onChange={(e) => { setAi(e.target.checked); if (q) go(q, e.target.checked); }} />
-          <span>AI assisted <span className="dim">— rewrites your query only; never ranks results</span></span>
+          <span>AI assisted <span className="dim">— an AI agent searches tracked products and checks store pages. Sends your search text to the AI provider.</span></span>
         </label>
       </form>
 
@@ -48,7 +63,7 @@ export function SearchView({ initialQ, initialAi, hasProducts, aiReady }: { init
 
       {q && (loading ? (
         <p className="dim label" role="status">Searching…</p>
-      ) : error && !(useAi && error instanceof ApiFailure && error.code === 'ai_unavailable') ? (
+      ) : error ? (
         <Note error={error} />
       ) : data ? (
         <section className="stack-sm" aria-label="Results">
@@ -56,8 +71,13 @@ export function SearchView({ initialQ, initialAi, hasProducts, aiReady }: { init
             <Parsed parsed={data.parsed} usedAi={data.usedAi} />
             <SaveSearch q={q} maxCents={data.parsed.maxCents ?? null} />
           </div>
-          {ai && !data.usedAi && <p className="note small" role="status">AI unavailable — fell back to the rule parser.</p>}
-          {data.results.length === 0 ? (
+          {data.aiNote ? <p className="note small" role="status">{data.aiNote}</p>
+            : ai && !aiActive && <p className="note small" role="status">These are regular results. Press Search to run the AI agent.</p>}
+          {data.cards ? (
+            <ul className="list panel" style={{ padding: '4px 8px' }} aria-label="AI picks">
+              {data.cards.map((c) => <li key={c.productId ?? c.storeUrl ?? c.title} style={{ padding: 0 }}><AiCardView card={c} /></li>)}
+            </ul>
+          ) : data.results.length === 0 ? (
             !hasProducts ? <EmptyCatalog aiReady={aiReady} /> : (
               <Empty>
                 <span className="stack-sm" style={{ gap: 4 }}>

@@ -3,12 +3,9 @@ import { pool, query } from '@/lib/db';
 import { createSession } from '@/lib/auth/session';
 import { GET } from '@/app/api/search/route';
 import * as rateLimit from '@/lib/http/rateLimit';
-import type { ParsedQuery } from '@/lib/types';
 import { getDealStats } from '@/lib/deals/stats';
 import { hasSearchableProducts, search } from './search';
 
-const aiMock = vi.hoisted(() => ({ fn: vi.fn<() => Promise<ParsedQuery | null>>(async () => null) }));
-vi.mock('./ai', () => ({ rewriteQuery: aiMock.fn }));
 
 afterAll(() => pool.end());
 
@@ -74,17 +71,11 @@ describe('search', () => {
     expect((await query('select 1 from products limit 1')).length).toBe(1);
   });
 
-  it('ai=true uses the rewriter, null falls back to rules', async () => {
+  it('v0.17: ai is ignored; search() is the rule parser only', async () => {
     const p = await prod('Rewritium gizmo');
-    aiMock.fn.mockResolvedValueOnce({ terms: ['rewritium'], specs: {} });
-    const viaAi = await search({ q: 'something unparseable', ai: true }, U);
-    expect(viaAi.usedAi).toBe(true);
-    expect(viaAi.results.map((r) => r.productId)).toContain(p);
-    const fallback = await search({ q: 'rewritium', ai: true }, U);
-    expect(fallback.usedAi).toBe(false);
-    expect(fallback.results.map((r) => r.productId)).toContain(p);
-    const noAi = await search({ q: 'rewritium' }, U);
-    expect(noAi.usedAi).toBe(false);
+    const r = await search({ q: 'rewritium', ai: true }, U);
+    expect(r.usedAi).toBe(false);
+    expect(r.results.map((x) => x.productId)).toContain(p);
   });
 });
 
@@ -199,19 +190,17 @@ describe('GET /api/search', () => {
   }
   const req = (qs: string, ck?: string) => new Request(`http://x/api/search?${qs}`, { headers: ck ? { cookie: ck } : {} });
 
-  it('auth, validation and the expensive bucket for ai', async () => {
+  it('auth, validation; GET never takes the expensive bucket, even with ai (v0.17: AI search is a POST)', async () => {
     expect((await GET(req('q=tv'))).status).toBe(401);
     const ck = await cookie();
     expect((await GET(req('', ck))).status).toBe(400);
     expect((await GET(req(`q=${'x'.repeat(201)}`, ck))).status).toBe(400);
     expect((await GET(req('q=tv&extra=1', ck))).status).toBe(400);
-    expect((await GET(req('q=tv&ai=maybe', ck))).status).toBe(400);
     const spy = vi.spyOn(rateLimit, 'take');
     expect((await GET(req('q=tv', ck))).status).toBe(200);
-    expect(spy).not.toHaveBeenCalledWith('expensive', expect.anything());
     const res = await GET(req('q=tv&ai=true', ck));
     expect(res.status).toBe(200);
-    expect(spy).toHaveBeenCalledWith('expensive', expect.any(String));
+    expect(spy).not.toHaveBeenCalledWith('expensive', expect.anything());
     expect((await res.json()).usedAi).toBe(false);
   });
 });

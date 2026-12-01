@@ -1,24 +1,27 @@
 import 'server-only';
 import { query, tx } from '@/lib/db';
-import { trackUrl } from '@/lib/ingest/track';
 import { searchWith } from '@/lib/search/search';
 import { seams } from './seams';
 
-/** Max new tracks AI discovery may create per search per day (counted in the DB). */
+/** Max new AI suggestions per search per day (counted in the DB, `discovered_count`). */
 export const MAX_DISCOVERED_PER_DAY = 5;
 /** Max new matches (hits + watches + notifications) per run, so a broad query can't spam. */
 export const MAX_NEW_MATCHES_PER_RUN = 20;
 
 export type DueSearch = { id: string; user_id: string; q: string; max_cents: number | null; ai_discovery: boolean };
 
-/** Discovery step: track AI-suggested URLs as the owner; returns how many new trackers were created. */
+/**
+ * Discovery step (v0.17): checks AI-suggested URLs with our own extractor and stores them as suggestions the owner can
+ * Track or dismiss. Never creates a listing or tracker. Returns how many new suggestions were stored.
+ */
 async function discover(s: DueSearch, signal?: AbortSignal): Promise<number> {
   const found = await seams.discoverProducts(s.q, s.user_id);
   if (!found) return 0; // AI off or capped: skip quietly, matching still runs
+  const sig = signal ?? new AbortController().signal;
   let created = 0;
   for (const url of found.urls) {
-    if (signal?.aborted) break;
-    // C10-2: reserve a slot atomically before tracking, release it if no fresh tracker results.
+    if (sig.aborted) break;
+    // C10-2: reserve a slot atomically before checking, release it if nothing new was stored.
     const slot = await query(
       `update saved_searches set discovered_count = case when discovered_on = current_date then discovered_count + 1 else 1 end, discovered_on = current_date
         where id = $1 and (discovered_on is distinct from current_date or discovered_count < $2) returning discovered_count`,
@@ -27,9 +30,23 @@ async function discover(s: DueSearch, signal?: AbortSignal): Promise<number> {
     if (!slot.length) break;
     let fresh = false;
     try {
-      fresh = (await trackUrl(url, s.user_id)).created;
+      const page = await seams.checkProductUrl(url, sig);
+      // already suggested (open or decided) for this search, or already tracked by the owner
+      const known = await query(
+        `select 1 from saved_search_suggestions where saved_search_id = $1 and url = $2
+         union all select 1 from listings l join listing_trackers t on t.listing_id = l.id where l.retailer = $4 and l.url = $2 and t.user_id = $3`,
+        [s.id, page.url, s.user_id, page.retailer],
+      );
+      if (!known.length) {
+        const imageId = await seams.storePageImage(page.imageUrl, sig);
+        fresh = (await query(
+          `insert into saved_search_suggestions (saved_search_id, url, title, retailer, price_cents, in_stock, external_id, image_id)
+           values ($1, $2, $3, $4, $5, $6, $7, $8) on conflict (saved_search_id, url) do nothing returning id`,
+          [s.id, page.url, page.title, page.retailer, page.priceCents, page.inStock, page.externalId, imageId],
+        )).length > 0;
+      }
     } catch {
-      // bad URL, user cap, global cap: release and try the next one
+      // refused (redirect, robots, private target) or failed: release and try the next one
     }
     if (fresh) created++;
     else await query('update saved_searches set discovered_count = greatest(discovered_count - 1, 0) where id = $1 and discovered_on = current_date', [s.id]);
@@ -44,7 +61,7 @@ async function abandon(s: DueSearch, newMatches = 0): Promise<{ newMatches: numb
 }
 
 /**
- * Runs one saved search now: optional AI discovery (≤5 new tracks/day), then `search()` as the owner (A7 visibility),
+ * Runs one saved search now: optional AI discovery (≤5 new suggestions/day, never auto-tracked), then `search()` as the owner (A7 visibility),
  * then for each match not yet in `saved_search_hits` (≤20 per run) inserts the hit, upserts a watch and notifies, in one tx.
  * Reschedules the search a day out.
  * @returns How many new matches were recorded.

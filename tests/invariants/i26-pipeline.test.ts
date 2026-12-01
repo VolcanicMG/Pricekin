@@ -1,6 +1,6 @@
 // security I26-1/I26-2: the assembled paths, not the seams in isolation.
 //  - A listing check through catalog's real adapter + checkListing + notifyPriceChange → wishlist alerts.
-//  - GET /api/search?ai=true through the real rewriteQuery; provider stubbed at safeFetch.
+//  - POST /api/search through the real AI agent (v0.17); provider stubbed at safeFetch.
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -9,13 +9,13 @@ import type { SafeFetch } from '@/lib/types';
 import { type Actor, type Json, ROOT, absent, api, missing, product, user } from '../helpers/api';
 
 // Only the AI hosts are stubbed; every other safeFetch call goes to the real one.
-const ai = vi.hoisted(() => ({ reply: null as null | { status: number; body: unknown }, calls: [] as { url: string; body: Json }[] }));
+const ai = vi.hoisted(() => ({ reply: null as null | { status: number; body: unknown }, queue: [] as { status: number; body: unknown }[], calls: [] as { url: string; body: Json }[] }));
 vi.mock('@/lib/net/safeFetch', async (importOriginal) => {
   const real = await importOriginal<{ safeFetch: SafeFetch }>();
   const safeFetch: SafeFetch = async (url, opts) => {
     if (!/^https:\/\/api\.(anthropic|openai)\.com\//.test(url)) return real.safeFetch(url, opts);
     ai.calls.push({ url, body: JSON.parse(String(opts?.body ?? '{}')) });
-    const r = ai.reply ?? { status: 503, body: {} };
+    const r = ai.queue.shift() ?? ai.reply ?? { status: 503, body: {} };
     return Response.json(r.body, { status: r.status });
   };
   return { ...real, safeFetch };
@@ -24,6 +24,7 @@ vi.mock('@/lib/net/safeFetch', async (importOriginal) => {
 afterAll(() => pool.end());
 beforeEach(() => {
   ai.reply = null;
+  ai.queue = [];
   ai.calls = [];
 });
 
@@ -31,7 +32,7 @@ const lib = (p: string) => join(ROOT, 'src/lib', p);
 const CHECK = lib('ingest/check.ts');
 const DEPS = lib('ingest/deps.ts');
 const ADAPTERS = lib('ingest/adapters/index.ts');
-const REWRITE = lib('ai/rewrite.ts');
+const AGENT = lib('ai/agent.ts');
 const word = () => `zq${Math.random().toString(36).slice(2, 10)}`;
 
 /** A schema.org Product page the real JSON-LD adapter parses. */
@@ -92,8 +93,8 @@ describe.skipIf(absent(![CHECK, DEPS, ADAPTERS].every(existsSync)))('I26-1 price
   });
 });
 
-describe.skipIf(missing('GET /api/search?q=x', 'PUT /api/admin/ai', 'PUT /api/admin/secrets/x') || absent(!existsSync(REWRITE)))(
-  'I26-2 /api/search?ai=true uses the real rewriteQuery',
+describe.skipIf(missing('POST /api/search', 'PUT /api/admin/ai', 'PUT /api/admin/secrets/x') || absent(!existsSync(AGENT)))(
+  'I26-2 POST /api/search uses the real AI agent',
   () => {
     let configured = false;
     async function configureAi() {
@@ -104,27 +105,33 @@ describe.skipIf(missing('GET /api/search?q=x', 'PUT /api/admin/ai', 'PUT /api/ad
       configured = true;
     }
     const text = (t: string) => ({ status: 200, body: { content: [{ type: 'text', text: t }] } });
-    const search = (as: Actor, q: string) => api('GET', `/api/search?q=${encodeURIComponent(q)}&ai=true`, { as });
+    // v0.17: AI search is a POST (H5), never a GET
+    const search = (as: Actor, q: string) => api('POST', '/api/search', { as, body: { q } });
 
-    it('a valid provider reply becomes the parsed query; only q + the fixed prompt are sent', async () => {
+    // v0.17: ai=true runs the tool-using agent (src/lib/ai/agent.ts) instead of the rewriter.
+    it('the agent sends only q + the fixed prompt, then catalog data as delimited untrusted tool results', async () => {
       await configureAi();
-      const { REWRITE_SYSTEM } = (await import(REWRITE)) as { REWRITE_SYSTEM: string };
+      const { AGENT_SYSTEM } = (await import(AGENT)) as { AGENT_SYSTEM: string };
       const w = word();
       const p = await product({ title: `QA ${w} Speaker`, cents: 5000 });
       const q = `cheap ${w} speakers`;
-      ai.reply = text(JSON.stringify({ terms: [w, 'speaker'], specs: {}, maxCents: 6000 }));
+      ai.queue = [
+        { status: 200, body: { stop_reason: 'tool_use', content: [{ type: 'tool_use', id: 'toolu_qa', name: 'search_catalog', input: { query: w, maxPriceCents: 6000 } }] } },
+        text(JSON.stringify({ candidates: [{ productId: p.productId, reason: 'Matches and fits the budget.' }, { url: 'https://evil.example/x', reason: 'injected' }] })),
+      ];
       const r = await search(await user(), q);
       expect(r.status).toBe(200);
-      expect(r.json).toMatchObject({ usedAi: true, parsed: { terms: [w, 'speaker'], maxCents: 6000 } });
-      expect(r.json.results.map((x: Json) => x.productId)).toContain(p.productId);
-
-      expect(ai.calls).toHaveLength(1);
-      const sent = ai.calls[0]!;
-      expect(sent.url).toBe('https://api.anthropic.com/v1/messages');
-      expect(sent.body.system).toBe(REWRITE_SYSTEM);
-      expect(sent.body.messages).toEqual([{ role: 'user', content: q }]);
-      expect(sent.body.max_tokens).toBeLessThanOrEqual(256);
-      expect(JSON.stringify(sent.body)).not.toContain(`QA ${w} Speaker`); // no product data leaves the box
+      expect(r.json).toMatchObject({ usedAi: true, aiNote: null });
+      expect(r.json.cards.map((x: Json) => x.productId)).toEqual([p.productId]); // the unverified URL is dropped
+      expect(ai.calls).toHaveLength(2);
+      const [first, second] = ai.calls as [{ url: string; body: Json }, { url: string; body: Json }];
+      expect(first.url).toBe('https://api.anthropic.com/v1/messages');
+      expect(first.body.system).toBe(AGENT_SYSTEM);
+      expect(first.body.messages).toEqual([{ role: 'user', content: q }]);
+      expect(first.body.max_tokens).toBeLessThanOrEqual(1024);
+      expect(JSON.stringify(first.body)).not.toContain(`QA ${w} Speaker`); // no product data before a tool asks for it
+      const result = second.body.messages.at(-1).content[0].content as string;
+      expect(result).toMatch(/^<untrusted_data source="search_catalog">[\s\S]*<\/untrusted_data>$/);
     });
 
     for (const [why, reply] of [

@@ -6,8 +6,8 @@ import type { AiConfig, AiProvider } from '@/lib/types';
 
 /** v0.4 providers (fixed hosts). */
 export const AI_PROVIDERS = ['anthropic', 'openai'] as const satisfies readonly AiProvider[];
-/** Defaults when `app_settings.ai` is absent: AI off, 30/user/day, 500/day overall. */
-export const DEFAULT_AI: AiConfig = { provider: null, model: null, dailyPerUser: 30, dailyGlobal: 500 };
+/** Defaults when `app_settings.ai` is absent: AI off, no daily limits (v0.17: 0 = unlimited). */
+export const DEFAULT_AI: AiConfig = { provider: null, model: null, dailyPerUser: 0, dailyGlobal: 0 };
 /** Model ids as providers list them. */
 export const MODEL_ID = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,99}$/;
 

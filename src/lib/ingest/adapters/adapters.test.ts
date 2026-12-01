@@ -67,6 +67,9 @@ describe('shopify', () => {
     expect(a).toMatchObject({ title: 'Cold Brew Kit', brand: 'Bean Co', category: 'Coffee', gtin: '0123456789012', priceCents: 2400, listPriceCents: 3000, inStock: true, externalId: '7654321:111', imageUrl: 'https://cdn.shopify.com/s/files/cold-brew.jpg' });
     const b = await extract(new URL(u.href + '?variant=222'), f, sig());
     expect(b).toMatchObject({ priceCents: 3950, listPriceCents: null, inStock: false, gtin: null, externalId: '7654321:222' });
+    // v0.17: finalUrl is the product page (not the .js JSON) and keeps the chosen variant
+    expect(a.finalUrl).toBe('https://store.example.com/products/cold-brew-kit');
+    expect(b.finalUrl).toBe('https://store.example.com/products/cold-brew-kit?variant=222');
     expect(calls.some((c) => c.url.endsWith('.json'))).toBe(false);
   });
 

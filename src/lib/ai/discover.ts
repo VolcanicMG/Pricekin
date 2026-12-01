@@ -50,7 +50,7 @@ export function extractUrls(text: string, cited: string[]): string[] | null {
 
 /**
  * v0.8 product discovery through the provider's web search: only `q` (≤200 chars) + a fixed system
- * prompt go out; it counts against the AI caps before the call. AI off, no key, cap hit or any error → null.
+ * prompt go out; it is recorded in ai_usage before the call (refused only at an admin-set limit). AI off, no key, limit hit or any error → null.
  */
 export const discoverProducts: DiscoverProducts = async (q, userId) => {
   try {
