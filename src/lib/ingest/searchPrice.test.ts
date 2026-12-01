@@ -8,7 +8,7 @@ import { braveDeps } from './braveSource';
 import { checkListing } from './check';
 import { ingestDeps } from './deps';
 import type { SearchHit } from './searchMatch';
-import { dailyBudget, runSearchPrices, searchConfig, searchDeps, searchFallbackOn } from './searchPrice';
+import { backgroundBudget, dailyBudget, runSearchPrices, searchConfig, searchDeps, searchFallbackOn } from './searchPrice';
 
 const KEY = 'brave-test-key-DO-NOT-LEAK-7f3a';
 const sig = new AbortController().signal;
@@ -164,8 +164,15 @@ describe('runSearchPrices (v0.20, source-agnostic)', () => {
     expect(coldNew).toBeTruthy();
   });
 
-  it('SearXNG: cold listings are searched daily while the daily budget lasts; over it, the rest waits (not stamped)', async () => {
-    await setCfg({ source: 'searxng', searxngDailyBudget: 2 });
+  it('v0.21: the background keeps 80 % of SearXNG\'s day (interactive web search gets the rest); Brave keeps its share', () => {
+    expect(backgroundBudget({ source: 'searxng', monthlyCap: 900, searxngDailyBudget: 500 }, { before: 0 })).toBe(400);
+    expect(backgroundBudget({ source: 'searxng', monthlyCap: 900, searxngDailyBudget: 3 }, { before: 0 })).toBe(2);
+    expect(backgroundBudget({ source: 'brave', monthlyCap: 30, searxngDailyBudget: 500 }, { before: 0 }, new Date('2026-11-01T00:00:00Z'))).toBe(1);
+  });
+
+  it('SearXNG: cold listings are searched daily while 80 % of the daily budget lasts; over it, the rest waits (not stamped)', async () => {
+    // 80 % of 3 = 2 background queries
+    await setCfg({ source: 'searxng', searxngDailyBudget: 3 });
     const a = await listing('https://shop-b.test/p/a', { title: 'Budget A', checkedDaysAgo: 1.2 });
     const b = await listing('https://shop-b.test/p/b', { title: 'Budget B', checkedDaysAgo: 1.1 });
     const c = await listing('https://shop-b.test/p/c', { title: 'Budget C', checkedDaysAgo: 1.05 });

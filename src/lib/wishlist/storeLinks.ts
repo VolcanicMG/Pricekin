@@ -3,11 +3,15 @@ import { AgentFailed, productCard, runAgent } from '@/lib/ai/agent';
 import type { AiCard } from '@/lib/ai/cards';
 import { getAiConfig } from '@/lib/ai/config';
 import { searchWith } from '@/lib/search/search';
+import { webSearch, webSearchOn, type WebSearchResult } from '@/lib/search/web';
 import { notFound } from './common';
 import { ownerItem } from './items';
 
-/** v0.18 "Find a store link" response. Only cards with a store link are returned: picking one sets the item's URL. */
-export type StoreLinks = { cards: AiCard[]; aiReady: boolean; aiNote: string | null };
+/**
+ * v0.18 "Find a store link" response. Only cards with a store link are returned: picking one sets the item's URL.
+ * `webReady` (v0.21): web product search is available (`POST …/store-links/web`).
+ */
+export type StoreLinks = { cards: AiCard[]; aiReady: boolean; aiNote: string | null; webReady: boolean };
 
 const CATALOG_MAX = 6;
 export const STORE_LINKS_AI_NOTE = "AI couldn't find a checked store page, so these are catalog matches.";
@@ -33,7 +37,16 @@ async function catalogCards(q: string, userId: string): Promise<AiCard[]> {
 export async function findStoreLinks(userId: string, itemId: string): Promise<StoreLinks> {
   const q = await titleOf(userId, itemId);
   const cfg = await getAiConfig();
-  return { cards: await catalogCards(q, userId), aiReady: !!(cfg.provider && cfg.model), aiNote: null };
+  return { cards: await catalogCards(q, userId), aiReady: !!(cfg.provider && cfg.model), aiNote: null, webReady: await webSearchOn() };
+}
+
+/**
+ * v0.21: web product search on the owner's item title (no AI). Only that title leaves the box. Writes nothing: the
+ * owner picks a result, which is a normal `PATCH /api/items/:id {url}`.
+ * @throws HttpError not_found unless `userId` owns the active item (or web search is off).
+ */
+export async function findStoreLinksWeb(userId: string, itemId: string, signal?: AbortSignal): Promise<WebSearchResult> {
+  return webSearch(await titleOf(userId, itemId), userId, signal);
 }
 
 /**
@@ -48,10 +61,10 @@ export async function findStoreLinksWithAi(userId: string, itemId: string): Prom
     const seen = new Set(catalog.map((c) => c.storeUrl));
     const ai = (await runAgent(q, userId)).filter((c) => c.storeUrl && !seen.has(c.storeUrl));
     if (!ai.length) throw new AgentFailed('empty');
-    return { cards: [...ai, ...catalog], aiReady: true, aiNote: null };
+    return { cards: [...ai, ...catalog], aiReady: true, aiNote: null, webReady: await webSearchOn() };
   } catch (err) {
     console.warn(`ai: store-link agent fell back (${err instanceof AgentFailed ? err.reason : 'error'})`);
     const cfg = await getAiConfig();
-    return { cards: catalog, aiReady: !!(cfg.provider && cfg.model), aiNote: STORE_LINKS_AI_NOTE };
+    return { cards: catalog, aiReady: !!(cfg.provider && cfg.model), aiNote: STORE_LINKS_AI_NOTE, webReady: await webSearchOn() };
   }
 }

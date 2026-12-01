@@ -103,8 +103,17 @@ export function budgetFor(cfg: SearchConfig, u: { before: number }, now?: Date):
   return cfg.source === 'searxng' ? cfg.searxngDailyBudget : 0;
 }
 
+/** v0.21: interactive web search has priority; the background fallback stops at this share of SearXNG's daily budget. */
+export const BACKGROUND_SHARE = 0.8;
+
+/** The background fallback's own allowance today: Brave's full share; SearXNG's minus the interactive reserve. */
+export function backgroundBudget(cfg: SearchConfig, u: { before: number }, now?: Date): number {
+  const b = budgetFor(cfg, u, now);
+  return cfg.source === 'searxng' ? Math.floor(b * BACKGROUND_SHARE) : b;
+}
+
 /** Counts one query for today if today's budget allows (checked and counted in one statement). */
-async function takeQuery(source: string, budget: number): Promise<boolean> {
+export async function takeQuery(source: string, budget: number): Promise<boolean> {
   if (budget <= 0) return false;
   return (await query(
     `insert into search_usage (day, source, queries) values (${TODAY}, $1, 1)
@@ -115,7 +124,7 @@ async function takeQuery(source: string, budget: number): Promise<boolean> {
 
 /**
  * Records the source's last success or (generic, capped) error for Admin's health line, plus SearXNG's target host as
- * the worker sees it (SEARXNG_URL is worker-only env, review L6; a URL can't carry credentials, so no token).
+ * the worker sees it (a URL can't carry credentials, so no token).
  */
 async function recordHealth(source: string, err?: unknown): Promise<void> {
   const target = source === 'searxng' ? new URL(searxngBaseUrl()).host : null;
@@ -133,7 +142,7 @@ async function recordHealth(source: string, err?: unknown): Promise<void> {
 }
 
 /** Gives back one counted query (a search that never produced an answer). */
-async function untakeQuery(source: string): Promise<void> {
+export async function untakeQuery(source: string): Promise<void> {
   await query(`update search_usage set queries = greatest(queries - 1, 0) where day = ${TODAY} and source = $1`, [source]);
 }
 
@@ -185,7 +194,7 @@ export async function searchSchedule(cfg: SearchConfig): Promise<{ covered: numb
   const u = await searchUsage(cfg.source);
   const budgetToday = budgetFor(cfg, u);
   let next = cfg.source === 'off' ? null : c!.next_due;
-  if (next && u.today >= budgetToday) {
+  if (next && u.today >= backgroundBudget(cfg, u)) {
     // today's share is spent: wait for tomorrow's (Brave: none once the month's cap is used up, until the 1st)
     const tomorrow = c!.tomorrow;
     const more = cfg.source === 'brave' ? dailyBudget(cfg.monthlyCap, u.before + u.today, tomorrow) > 0 || tomorrow.getUTCDate() === 1 : budgetToday > 0;
@@ -257,7 +266,8 @@ export async function runSearchPrices(signal: AbortSignal, opts: { notify?: OnPr
     }
   }
   const [currency, u] = [await instanceCurrency(), await searchUsage(live)];
-  const budget = budgetFor(cfg, u, opts.now);
+  // SearXNG: stop at 80 % of the day so interactive web search keeps the rest (v0.21)
+  const budget = backgroundBudget(cfg, u, opts.now);
   let sent = 0;
   for (let i = 0; i < MAX_PER_RUN && u.today + sent < budget && !signal.aborted && Date.now() < stopAt; i++) {
     const l = await claimOne(COLD_EVERY_DAYS[live]);

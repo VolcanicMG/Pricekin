@@ -43,11 +43,13 @@ services:
 
   app:
     build: .
-    env_file: [{ path: .env.app, required: false }]
+    # .env.search: SEARXNG_URL / SEARXNG_TOKEN for web product search (v0.21), shared with the worker only
+    env_file: [{ path: .env.app, required: false }, { path: .env.search, required: false }]
     environment:
       APP_KEY_FILE: /run/secrets/app_key
     secrets: [app_key]
-    networks: [edge, app_db, app_out]
+    # search_net: web product search reaches searxng (v0.21)
+    networks: [edge, app_db, app_out, search_net]
     depends_on:
       migrate: { condition: service_completed_successfully }
     # No ports: only nginx reaches it (H6).
@@ -62,8 +64,8 @@ services:
   worker:
     build: .
     command: ["npm", "run", "worker"]
-    # .env.worker: worker-only settings (SEARXNG_URL, SEARXNG_TOKEN); the app never sees them
-    env_file: [{ path: .env.app, required: false }, { path: .env.worker, required: false }]
+    # .env.search: SEARXNG_URL, SEARXNG_TOKEN (shared with the app for web product search, v0.21)
+    env_file: [{ path: .env.app, required: false }, { path: .env.search, required: false }]
     environment:
       APP_KEY_FILE: /run/secrets/app_key
     secrets: [app_key]
@@ -78,8 +80,8 @@ services:
 
   # v0.20 search price fallback (experimental, off by default): internal metasearch, opt-in with
   # `docker compose --profile search up -d`. Definition in deploy/searxng/compose.yml (shared with the standalone split
-  # deploy). Only the worker reaches it (search_net, internal); searxng_out is its own egress to the search engines.
-  # No app, db or nginx network, no published port. Secret key: generated per boot.
+  # deploy). Only the app and worker reach it (search_net, internal; v0.21 web product search runs in the app);
+  # searxng_out is its own egress to the search engines. No db or nginx network, no published port. Secret key: generated per boot.
   searxng:
     extends: { file: deploy/searxng/compose.yml, service: searxng }
     profiles: [search]

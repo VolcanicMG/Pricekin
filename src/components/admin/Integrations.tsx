@@ -1,5 +1,6 @@
 'use client';
 import { useState } from 'react';
+import type { WebSearchStatus } from '@/lib/admin/searchFallback';
 import type { SearchFallbackStatus, SearchSourceName, SecretName, SecretStatus } from '@/lib/types';
 import { api, useApi, when } from '../api';
 import { ConfirmButton, Field, Note, useAction } from '../forms';
@@ -77,6 +78,7 @@ function SearchPrices() {
   const used = d ? (d.source === 'brave' ? d.usedThisMonth : d.usedToday) : 0;
   return (
     <Panel title="Search prices">
+      <WebProductSearch />
       <p className="small muted">Some stores (Walmart, Best Buy, Target, Amazon and others) block Pricekin&apos;s page checks. Pricekin can instead look those listings up in search results, and keeps a price only when a result is that exact product page. <strong>Each lookup sends the product title and the store&apos;s domain to the search engines.</strong> Search prices can lag the store and are marked &ldquo;via search&rdquo;.</p>
       <p className="note small" style={{ margin: 0 }}><strong>Experimental, off by default.</strong> Search snippets rarely contain prices: in a 16-product test (Walmart, Target, Best Buy, Amazon) the product&apos;s own page came back 9 times and none of those snippets had a price (README, &ldquo;Honest limits&rdquo;). Expect few or no prices from it.</p>
       <Note error={st.error} retry={st.reload} />
@@ -135,6 +137,40 @@ function SearchPrices() {
       <Note error={error} ok={ok} />
       {dialog}
     </Panel>
+  );
+}
+
+/**
+ * v0.21 web product search toggle (default on). The app's own SearXNG config and a live probe; turning it on or off
+ * needs step-up. Says plainly what leaves the box.
+ */
+function WebProductSearch() {
+  const st = useApi<WebSearchStatus>('/api/admin/web-search');
+  const { run, busy, error, ok, dialog } = useAction();
+  const d = st.data;
+  const set = (enabled: boolean) => void run(async () => { await api('/api/admin/web-search', { method: 'PUT', body: { enabled } }); await st.reload(); }, enabled ? 'Web product search is on.' : 'Web product search is off.');
+  const state = !d ? null : !d.configured ? { label: 'Not configured', tone: 'unknown' as const } : !d.enabled ? { label: 'Off', tone: 'unknown' as const }
+    : d.reachable ? { label: 'On', tone: 'buy' as const } : { label: 'On · unreachable', tone: 'wait' as const };
+  return (
+    <div className="stack-sm" style={{ paddingBottom: 16, marginBottom: 16, borderBottom: '1px solid var(--line)' }}>
+      <div className="row-between">
+        <strong>Web product search</strong>
+        {state && <Status label={state.label} tone={state.tone} />}
+      </div>
+      <p className="small muted" style={{ margin: 0 }}>Adds &ldquo;On the web&rdquo; results to Search and to &ldquo;Find a store link&rdquo;, without AI. <strong>People&apos;s search text and wishlist item titles go to search engines through SearXNG.</strong> Pricekin then checks the top product pages itself for a verified price; stores that block checks show without a price.</p>
+      <Note error={st.error} retry={st.reload} />
+      {d && !d.configured && <p className="small muted" style={{ margin: 0 }}>Set <span className="mono">SEARXNG_URL</span> in <span className="mono">.env.search</span> (the app and worker both load it) to turn this on. Until then, Search shows no web section.</p>}
+      {d?.configured && (
+        <div className="row" style={{ gap: 8, minWidth: 0 }}>
+          <span className="small" style={{ minWidth: 0, overflowWrap: 'anywhere' }}>SearXNG at <span className="mono">{d.host}</span>: {d.reachable ? 'reachable from the app.' : 'not reachable from the app right now.'}</span>
+          {d.enabled
+            ? <ConfirmButton className="btn btn-sm" confirm="Turn off web search" disabled={busy} onConfirm={() => set(false)}>Turn off</ConfirmButton>
+            : <button type="button" className="btn btn-sm btn-primary" disabled={busy} onClick={() => set(true)}>Turn on</button>}
+        </div>
+      )}
+      <Note error={error} ok={ok} />
+      {dialog}
+    </div>
   );
 }
 

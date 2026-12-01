@@ -65,10 +65,15 @@ const ok = {};
 
 let vapidPublicKey: string | null = 'BEl62iUYgUivxIkv69yViEuiBIa-Ib9-SkvMeAtA3LFgDzkrxZJjSgSnfckjBJuBkr3qBUYIHBQFLXYp5Nksh8U';
 let pushOn = true;
+// v0.21 web product search toggle (Admin → Search prices)
+const webSearch = { configured: true, enabled: true, host: 'searxng.internal-search-network.example:8080', reachable: true };
+
 export const routes: FixtureRoute[] = [
   { method: 'GET', path: /^\/api\/admin\/push$/, handle: () => ({ enabled: pushOn, vapidPublicKey }) },
   { method: 'GET', path: /^\/api\/admin\/search-fallback$/, handle: () => searchFallback },
   { method: 'PUT', path: /^\/api\/admin\/search-fallback$/, handle: ({ body }) => Object.assign(searchFallback, body) },
+  { method: 'GET', path: /^\/api\/admin\/web-search$/, handle: () => webSearch },
+  { method: 'PUT', path: /^\/api\/admin\/web-search$/, handle: ({ body }) => Object.assign(webSearch, body) },
   { method: 'POST', path: /^\/api\/admin\/push$/, handle: () => ({ enabled: (pushOn = true), vapidPublicKey: (vapidPublicKey ??= `BK${Date.now()}`) }) },
   { method: 'POST', path: /^\/api\/admin\/push\/rotate$/, handle: () => ({ enabled: (pushOn = true), vapidPublicKey: (vapidPublicKey = `BK${Date.now()}`) }) },
   { method: 'DELETE', path: /^\/api\/admin\/push$/, handle: () => void (pushOn = false) },

@@ -3,6 +3,7 @@ import type { AgentSearchResult, AiCard, SuggestionCard } from '@/lib/ai/cards';
 import type { MyListingRow, PriceHistory, SearchResult } from '@/lib/types';
 import { LONG, type FixtureRoute } from './types';
 import { parseQuery } from '@/lib/search/parse';
+import type { WebSearchResult } from '@/lib/search/web';
 import type { ProductPage, SavedSearch, Watch } from '@/lib/types';
 
 const DAY = 86_400_000;
@@ -193,12 +194,35 @@ let suggestions: SuggestionCard[] = PAGE_CARDS.map((c, i) => ({ ...c, reason: nu
 /** v0.18 "Find a store link": catalog cards (GET), plus checked pages when the owner asks AI (POST). */
 const storeLinks = (ai: boolean) => ({
   cards: [...(ai ? PAGE_CARDS : []), productCard('p1', null), productCard('p2', null)].filter((c) => c.storeUrl && !c.camelUrl),
-  aiReady: true, aiNote: null,
+  aiReady: true, aiNote: null, webReady: true,
 });
+
+/** v0.21 web product search: verified pages (our check) and unverified results (blocked store, Amazon, failed). "trouble" / "nothing" in the query pick those states. */
+function webSearch(q: string): WebSearchResult {
+  if (/trouble/i.test(q)) return { verified: [], unverified: [], trouble: 'Web search engines are rate-limiting right now. Try again in a few minutes.' };
+  if (/nothing/i.test(q)) return { verified: [], unverified: [], trouble: null };
+  return {
+    trouble: null,
+    verified: [
+      { ...PAGE_CARDS[0]!, reason: null },
+      {
+        kind: 'page', productId: null, title: 'Sony WH-1000XM5 Wireless Noise Canceling Headphones, Black', imageId: null, priceCents: 27_999, currency: 'USD', inStock: true,
+        retailer: 'walmart.com', storeUrl: 'https://www.walmart.com/ip/Sony-WH-1000XM5/1234567890', camelUrl: null, verdict: null, ranges: [], reason: null, checkedAt: iso(60_000), newStore: false,
+      },
+    ],
+    unverified: [
+      { url: 'https://www.amazon.com/Sony-WH-1000XM5-Canceling-Headphones-Hands-Free/dp/B09XS7JWHH', title: LONG.title, retailer: 'amazon.com', camelUrl: 'https://camelcamelcamel.com/product/B09XS7JWHH', why: 'amazon' },
+      { url: 'https://www.bestbuy.com/site/sony-wh-1000xm5-wireless-noise-canceling-over-the-ear-headphones-black/6505727.p?skuId=6505727', title: 'Sony - WH-1000XM5 Wireless Noise-Canceling Over-the-Ear Headphones - Black', retailer: 'bestbuy.com', camelUrl: null, why: 'blocked' },
+      { url: LONG.url, title: 'Sony WH-1000XM6 headphones — open box', retailer: 'example-retailer-with-a-very-long-domain-name.com', camelUrl: null, why: 'failed' },
+    ],
+  };
+}
 
 export const routes: FixtureRoute[] = [
   { method: 'GET', path: /^\/api\/items\/[^/]+\/store-links$/, handle: () => storeLinks(false) },
   { method: 'POST', path: /^\/api\/items\/[^/]+\/store-links$/, handle: () => storeLinks(true) },
+  { method: 'POST', path: /^\/api\/items\/[^/]+\/store-links\/web$/, handle: () => webSearch('') },
+  { method: 'POST', path: /^\/api\/search\/web$/, handle: ({ body }) => webSearch(String((body as { q?: unknown })?.q ?? '')) },
   { method: 'GET', path: /^\/api\/search$/, handle: ({ query }) => agentSearch(query.get('q') ?? '', false) },
   { method: 'POST', path: /^\/api\/search$/, handle: ({ body }) => agentSearch(String((body as { q?: unknown })?.q ?? ''), true) },
   { method: 'GET', path: /^\/api\/saved-searches\/suggestions$/, handle: () => suggestions },

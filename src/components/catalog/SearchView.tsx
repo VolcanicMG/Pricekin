@@ -3,19 +3,22 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
 import type { AgentSearchResult } from '@/lib/ai/cards';
+import type { WebSearchResult } from '@/lib/search/web';
 import type { ParsedQuery } from '@/lib/types';
 import { api, money, useApi } from '../api';
 import { Note, useAction } from '../forms';
 import { Empty, ProductImage, VerdictBadge } from '../ui';
 import { describeParsed, lookingFor } from '@/lib/search/describe';
 import { AiCardView } from './AiCards';
+import { WebResultsList } from './WebResults';
 
 /**
  * Search front page. The query lives in `?q=&ai=1` so reload/back work, but the AI agent only runs on an explicit
  * Search/toggle (a POST, v0.17): a link to `?ai=1` alone never spends the viewer's AI calls.
  * `hasProducts` (any product searchable for this viewer) and `aiReady` (an admin connected AI) shape the empty states.
+ * `webReady` (v0.21): web product search is on; it also runs only on an explicit Search (a POST that spends budget).
  */
-export function SearchView({ initialQ, initialAi, hasProducts, aiReady }: { initialQ: string; initialAi: boolean; hasProducts: boolean; aiReady: boolean }) {
+export function SearchView({ initialQ, initialAi, hasProducts, aiReady, webReady }: { initialQ: string; initialAi: boolean; hasProducts: boolean; aiReady: boolean; webReady: boolean }) {
   const router = useRouter();
   const [text, setText] = useState(initialQ);
   const [ai, setAi] = useState(initialAi);
@@ -26,6 +29,18 @@ export function SearchView({ initialQ, initialAi, hasProducts, aiReady }: { init
   const data = aiActive ? aiRun.data : plain.data;
   const error = aiActive ? aiRun.error : plain.error;
   const loading = aiActive ? !aiRun.data && !aiRun.error : plain.loading;
+
+  const [web, setWeb] = useState<{ q: string; data?: WebSearchResult; error?: unknown } | null>(null);
+
+  async function runWeb(t: string) {
+    setWeb({ q: t });
+    try {
+      const d = await api<WebSearchResult>('/api/search/web', { method: 'POST', body: { q: t } });
+      setWeb((s) => (s?.q === t ? { q: t, data: d } : s));
+    } catch (e) {
+      setWeb((s) => (s?.q === t ? { q: t, error: e } : s));
+    }
+  }
 
   async function runAi(t: string) {
     setAiRun({ q: t });
@@ -42,6 +57,7 @@ export function SearchView({ initialQ, initialAi, hasProducts, aiReady }: { init
     setQ(t);
     if (t && nextAi) void runAi(t);
     else setAiRun(null);
+    if (t && webReady && web?.q !== t) void runWeb(t);
     router.replace(t ? `/search?q=${encodeURIComponent(t)}${nextAi ? '&ai=1' : ''}` : '/search', { scroll: false });
   }
 
@@ -108,7 +124,30 @@ export function SearchView({ initialQ, initialAi, hasProducts, aiReady }: { init
           )}
         </section>
       ) : null)}
+
+      {q && webReady && <WebSection run={web?.q === q ? web : null} onRun={() => void runWeb(q)} />}
     </div>
+  );
+}
+
+/** v0.21 "On the web": SearXNG results, verified by our own page checks where the store allows it. */
+function WebSection({ run, onRun }: { run: { data?: WebSearchResult; error?: unknown } | null; onRun: () => void }) {
+  return (
+    <section className="stack-sm" aria-label="On the web" aria-busy={!!run && !run.data && !run.error}>
+      <div className="row-between" style={{ alignItems: 'baseline' }}>
+        <h2 className="label" style={{ margin: 0 }}>On the web</h2>
+        <span className="hint">Sends your search text to search engines through this server&apos;s SearXNG.</span>
+      </div>
+      {!run ? (
+        <span><button type="button" className="btn btn-sm" onClick={onRun}>Search the web for this</button></span>
+      ) : run.error ? (
+        <Note error={run.error} />
+      ) : !run.data ? (
+        <p className="dim label" role="status">Searching the web… <span className="hint">checking store pages can take up to half a minute</span></p>
+      ) : (
+        <WebResultsList data={run.data} />
+      )}
+    </section>
   );
 }
 

@@ -32,17 +32,24 @@ describe('deploy/searxng/entrypoint.sh (review L4/L5)', () => {
   });
 });
 
-describe('docker-compose.yml (review: opt-in profile, worker-only SearXNG env)', () => {
+describe('docker-compose.yml (review: opt-in profile; v0.21: SearXNG env for app + worker only)', () => {
   const c = readFileSync(path.join(root, 'docker-compose.yml'), 'utf8');
   const service = (name: string) => c.slice(c.indexOf(`\n  ${name}:\n`), c.indexOf('\n\n', c.indexOf(`\n  ${name}:\n`)));
   it('searxng is behind the `search` profile and the worker tolerates its absence', () => {
     expect(service('searxng')).toMatch(/profiles: \[search\]/);
     expect(service('worker')).toMatch(/searxng: \{ condition: service_healthy, required: false \}/);
   });
-  it('.env.worker (SEARXNG_URL/SEARXNG_TOKEN) reaches only the worker', () => {
-    expect(service('worker')).toMatch(/\.env\.worker/);
-    expect(service('app')).not.toMatch(/\.env\.worker|SEARXNG/);
+  it('v0.21: .env.search (SEARXNG_URL/SEARXNG_TOKEN) reaches the app and worker, never .env.app or other services', () => {
+    expect(service('worker')).toMatch(/\.env\.search/);
+    expect(service('app')).toMatch(/\.env\.search/);
+    for (const s of ['db', 'migrate', 'nginx', 'searxng']) expect(service(s)).not.toMatch(/\.env\.search|SEARXNG_TOKEN/);
     expect(readFileSync(path.join(root, '.env.app.example'), 'utf8')).not.toMatch(/SEARXNG/);
+    expect(readFileSync(path.join(root, '.env.search.example'), 'utf8')).toMatch(/^SEARXNG_URL=$/m);
+  });
+  it('v0.21: search_net (internal) joins app, worker and searxng only', () => {
+    expect(c).toMatch(/search_net: \{ internal: true \}/);
+    for (const s of ['app', 'worker', 'searxng']) expect(service(s)).toMatch(/networks: \[[^\]]*search_net/);
+    for (const s of ['db', 'migrate', 'nginx']) expect(service(s)).not.toMatch(/search_net/);
   });
   it('the config is valid without and with the profile (when docker is available)', () => {
     try {

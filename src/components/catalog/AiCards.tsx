@@ -46,7 +46,7 @@ export function AiCardView({ card, actions }: { card: AiCard; actions?: ReactNod
 }
 
 /** Track (a checked page, via POST /api/track) or Watch (a catalog product). The user's choice; the AI never tracks. */
-function TrackButton({ card }: { card: AiCard }) {
+export function TrackButton({ card }: { card: AiCard }) {
   const { run, busy, error, ok } = useAction();
   if (ok) return <span className="small" role="status">{ok}</span>;
   const go = card.productId

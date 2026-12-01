@@ -3,6 +3,8 @@ import { audit } from '@/lib/audit/audit';
 import { secretStatus } from '@/lib/crypto/secrets';
 import { query, tx } from '@/lib/db';
 import { SEARCH_SETTINGS_KEY, searchConfig, searchSchedule, type SearchConfig } from '@/lib/ingest/searchPrice';
+import { searxngSource } from '@/lib/ingest/searxngSource';
+import { WEB_SEARCH_KEY, webSearchConfig } from '@/lib/search/web';
 import type { SearchFallbackStatus } from '@/lib/types';
 import { putSetting } from './settings';
 
@@ -30,4 +32,31 @@ export async function setSearchFallback(actorId: string, ipPrefix: string, cfg: 
     await audit({ action: 'settings.search_fallback', actorId, ipPrefix, meta: { ...cfg } }, c);
   });
   return searchFallbackStatus();
+}
+
+/** v0.21 Admin → Search prices → "Web product search": app-side SearXNG config, the toggle, and a live `/healthz` probe. */
+export type WebSearchStatus = { configured: boolean; enabled: boolean; host: string | null; reachable: boolean | null };
+
+/** GET /api/admin/web-search. Probes SearXNG from the app (5 s) when it's configured; never reveals a token. */
+export async function webSearchStatus(): Promise<WebSearchStatus> {
+  const c = await webSearchConfig();
+  let reachable: boolean | null = null;
+  if (c.configured) {
+    try {
+      await searxngSource().health(AbortSignal.timeout(5_000));
+      reachable = true;
+    } catch {
+      reachable = false;
+    }
+  }
+  return { ...c, reachable };
+}
+
+/** PUT /api/admin/web-search `{ enabled }`, audited. */
+export async function setWebSearch(actorId: string, ipPrefix: string, enabled: boolean): Promise<WebSearchStatus> {
+  await tx(async (c) => {
+    await putSetting(WEB_SEARCH_KEY, { enabled }, actorId, c);
+    await audit({ action: 'settings.web_search', actorId, ipPrefix, meta: { enabled } }, c);
+  });
+  return webSearchStatus();
 }
