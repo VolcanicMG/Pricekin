@@ -542,3 +542,26 @@ section > h3.wl-title, .member-sec > summary > h3.wl-title { color: var(--pine-t
 .badge-search { border-style: dashed; white-space: nowrap; }
 .check-reason { overflow-wrap: anywhere; }
 .pk-meter { width: 100%; max-width: 360px; height: 8px; accent-color: var(--accent-text); }
+
+/* v0.23 compare stores */
+.compare { container-type: inline-size; min-width: 0; }
+.compare-table th, .compare-table td { padding: 8px 6px; }
+.compare-table th { white-space: nowrap; }
+.compare-table .badge { white-space: nowrap; }
+.compare-store { min-width: 180px; }
+.compare-title { overflow-wrap: anywhere; }
+.compare-cheapest td:first-child { box-shadow: inset 3px 0 0 var(--pine-text); padding-left: 10px; }
+.compare-less { color: var(--buy-text); }
+.compare-others > summary { cursor: pointer; color: var(--text-2); }
+/* cards whenever the panel itself is narrow (phones, wishlist items) */
+@container (max-width: 759.98px) {
+  .compare-table thead { display: none; }
+  .compare-table, .compare-table tbody { display: block; }
+  .compare-table tr { display: block; padding: 10px 0; border-bottom: 1px solid var(--line); }
+  .compare-table td { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; min-width: 0; max-width: none; padding: 2px 0; border: 0; }
+  .compare-table td::before { content: attr(data-label); flex: none; font-size: 12px; color: var(--text-3); }
+  .compare-table td.compare-store::before, .compare-table td.compare-action::before { content: none; }
+  .compare-table td.compare-action { padding-top: 6px; }
+  .compare-table tr.compare-cheapest { box-shadow: inset 3px 0 0 var(--pine-text); padding-left: 10px; }
+  .compare-cheapest td:first-child { box-shadow: none; padding-left: 0; }
+}

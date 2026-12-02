@@ -40,11 +40,27 @@ export function toCents(v: unknown): number | null {
   return c >= 1 ? c : null;
 }
 
-/** First valid 8-14 digit GTIN among candidates. */
+/**
+ * A GTIN-8/12/13/14 as digits (spaces and dashes dropped) when its GS1 check digit is valid, else null. Other characters
+ * or lengths are refused, not stripped.
+ */
+export function normalizeGtin(v: unknown): string | null {
+  const s = typeof v === 'number' && Number.isSafeInteger(v) ? String(v) : typeof v === 'string' ? v.trim().replace(/[\s-]/g, '') : '';
+  if (!/^(\d{8}|\d{12,14})$/.test(s)) return null;
+  // GS1: weights 3,1,3,… from the digit left of the check digit
+  let sum = 0;
+  for (let i = s.length - 2, w = 3; i >= 0; i--, w = 4 - w) sum += Number(s[i]) * w;
+  return (10 - (sum % 10)) % 10 === Number(s[s.length - 1]) ? s : null;
+}
+
+/** Same GTIN in any of its lengths (GTIN-12 `x` == GTIN-13 `0x` == GTIN-14 `00x`). */
+export const gtinKey = (g: string): string => g.padStart(14, '0');
+
+/** First valid GTIN among candidates (`normalizeGtin`). */
 export function pickGtin(...c: unknown[]): string | null {
   for (const v of c) {
-    const d = typeof v === 'string' || typeof v === 'number' ? String(v).replace(/\D/g, '') : '';
-    if (d.length >= 8 && d.length <= 14) return d;
+    const g = normalizeGtin(v);
+    if (g) return g;
   }
   return null;
 }

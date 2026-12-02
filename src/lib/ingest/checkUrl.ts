@@ -16,6 +16,8 @@ export type CheckedPage = {
   imageUrl: string | null; retailer: string; externalId: string | null; checkedAt: string;
   /** v0.21: the store the page's offer points at (`retailerOf` its offer/seller URL), when the page names one. */
   offerRetailer?: string | null;
+  /** v0.23 identity hints the page gave (valid GTIN, brand, model, MPN), for store comparison. */
+  gtin?: string | null; brand?: string | null; model?: string | null; mpn?: string | null;
 };
 
 /** Why a check was refused, as a short code the agent sees. */
@@ -107,6 +109,7 @@ export async function checkProductUrl(raw: string, signal: AbortSignal): Promise
     externalId: cleanText(ex.externalId, 64),
     checkedAt: new Date().toISOString(),
     offerRetailer: ex.offerUrl ? retailerOf(ex.offerUrl) : null,
+    gtin: ex.gtin, brand: cleanText(ex.brand, 120), model: cleanText(ex.model, 120), mpn: cleanText(ex.mpn, 120),
   };
   if (cache.size >= CACHE_MAX) cache.delete(cache.keys().next().value!);
   cache.set(url, { at: Date.now(), page });

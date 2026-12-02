@@ -7,7 +7,7 @@ import { HttpError } from '@/lib/http/errors';
 import { CheckRefused, checkProductUrl, knownStores, storePageImage, type CheckedPage } from '@/lib/ingest/checkUrl';
 import { cleanText } from '@/lib/ingest/clean';
 import { amazonAsin, amazonProductUrl, camelUrlFor } from '@/lib/ingest/cleanUrl';
-import { MAX_QUERY_TITLE, type SearchSource } from '@/lib/ingest/searchMatch';
+import { MAX_QUERY_TITLE, type SearchHit, type SearchSource } from '@/lib/ingest/searchMatch';
 import { searchConfig, takeQuery, untakeQuery } from '@/lib/ingest/searchPrice';
 import { SearchUnavailable, searxngBaseUrl, searxngSource } from '@/lib/ingest/searxngSource';
 import { filterProductHits, type WebCandidate } from './webFilter';
@@ -139,7 +139,7 @@ export function webQuery(q: string): string {
 }
 
 /** Of these retailers, the ones known to wall checks: the static list, or this viewer's listings there blocked and none ok (A7). */
-async function blockedStores(retailers: string[], viewerId: string): Promise<Set<string>> {
+export async function blockedStores(retailers: string[], viewerId: string): Promise<Set<string>> {
   const out = new Set(retailers.filter((r) => BLOCKED_STORES.has(r)));
   const rest = [...new Set(retailers.filter((r) => !out.has(r)))];
   if (!rest.length) return out;
@@ -155,7 +155,7 @@ async function blockedStores(retailers: string[], viewerId: string): Promise<Set
 }
 
 /** Runs `fn` over `items`, `n` at a time, in order. */
-async function pool<T, R>(items: T[], n: number, fn: (x: T) => Promise<R>): Promise<R[]> {
+export async function pool<T, R>(items: T[], n: number, fn: (x: T) => Promise<R>): Promise<R[]> {
   const out: R[] = new Array(items.length);
   let next = 0;
   await Promise.all(Array.from({ length: Math.min(n, items.length) }, async () => {
@@ -179,6 +179,31 @@ function pageCard(page: CheckedPage): AiCard {
 }
 
 /**
+ * One interactive SearXNG query (`q` already cleaned by `webQuery`): takes one of the user's daily share and one of
+ * SearXNG's daily budget, waits for one of the two app slots, and refunds both when the search fails.
+ * @returns The hits, or a user-facing `trouble` note (budget, busy, engines, down).
+ * @throws HttpError 429 over the user's daily share; the request's abort.
+ */
+export async function searxngHits(q: string, userId: string, signal: AbortSignal): Promise<{ hits: SearchHit[] } | { trouble: string }> {
+  const cfg = await searchConfig();
+  takeUserDay(userId, cfg.searxngDailyBudget);
+  if (!(await takeQuery('searxng', cfg.searxngDailyBudget))) {
+    untakeUserDay(userId);
+    return { trouble: TROUBLE.budget };
+  }
+  try {
+    return { hits: await withSearxngSlot(() => webDeps.source().search(q, signal), signal) };
+  } catch (err) {
+    await untakeQuery('searxng');
+    untakeUserDay(userId);
+    if (signal.aborted) throw err;
+    if (err instanceof SlotTimeout) return { trouble: TROUBLE.busy };
+    console.warn(`web search: ${err instanceof SearchUnavailable ? 'engines unavailable' : 'request failed'}`);
+    return { trouble: err instanceof SearchUnavailable ? TROUBLE.engines : TROUBLE.down };
+  }
+}
+
+/**
  * v0.21 web product search: the user's own text (never anyone else's data) → SearXNG → product-page filter
  * (`filterProductHits`) → up to 6 page checks (`checkProductUrl`: robots, host spacing; 3 at a time) skipping Amazon pages we
  * don't read (v0.22) and stores known to wall us. Verified pages become cards with our own price and image; the rest stay search-result text.
@@ -192,24 +217,9 @@ export async function webSearch(rawQ: string, userId: string, signal: AbortSigna
   if (!(await webSearchOn())) throw new HttpError('not_found');
   const q = webQuery(rawQ);
   if (q.length < 2) return { verified: [], unverified: [], trouble: null };
-  const cfg = await searchConfig();
-  takeUserDay(userId, cfg.searxngDailyBudget);
-  if (!(await takeQuery('searxng', cfg.searxngDailyBudget))) {
-    untakeUserDay(userId);
-    return { verified: [], unverified: [], trouble: TROUBLE.budget };
-  }
-
-  let hits;
-  try {
-    hits = await withSearxngSlot(() => webDeps.source().search(q, signal), signal);
-  } catch (err) {
-    await untakeQuery('searxng');
-    untakeUserDay(userId);
-    if (signal.aborted) throw err;
-    if (err instanceof SlotTimeout) return { verified: [], unverified: [], trouble: TROUBLE.busy };
-    console.warn(`web search: ${err instanceof SearchUnavailable ? 'engines unavailable' : 'request failed'}`);
-    return { verified: [], unverified: [], trouble: err instanceof SearchUnavailable ? TROUBLE.engines : TROUBLE.down };
-  }
+  const r = await searxngHits(q, userId, signal);
+  if ('trouble' in r) return { verified: [], unverified: [], trouble: r.trouble };
+  const hits = r.hits;
 
   const cands = filterProductHits(hits);
   const blocked = await blockedStores(cands.map((c) => c.retailer), userId);

@@ -1,6 +1,7 @@
 import { query, type Db } from '@/lib/db';
 import { cleanText } from './clean';
 import type { Extracted } from './adapters/types';
+import { normalizeGtin } from './adapters/util';
 
 const UNIT_KINDS = new Set(['count', 'g', 'kg', 'ml', 'l', 'oz', 'floz', 'lb', 'gb', 'tb', 'in', 'ft', 'm']);
 
@@ -116,5 +117,21 @@ export async function enqueueImage(db: Db, productId: string, imageUrl: string |
         and not exists (select 1 from jobs where kind = 'catalog.image' and payload->>'productId' = $1::uuid::text)`,
     [productId, imageUrl],
     db,
+  );
+}
+
+/**
+ * v0.23: the product's identity hints (page GTIN, MPN, brand) from this page, each only while still empty; never
+ * overwrites, never touches the trusted `gtin` merge key.
+ */
+export async function fillIdentifiers(db: Db, productId: string, ex: Pick<Extracted, 'gtin' | 'mpn' | 'brand'>): Promise<void> {
+  const gtin = normalizeGtin(ex.gtin);
+  const mpn = cleanText(ex.mpn, 120);
+  const brand = cleanText(ex.brand, 120);
+  if (!gtin && !mpn && !brand) return;
+  await db.query(
+    `update products set page_gtin = coalesce(page_gtin, $2), mpn = coalesce(mpn, $3), brand = coalesce(brand, $4)
+      where id = $1 and ((page_gtin is null and $2::text is not null) or (mpn is null and $3::text is not null) or (brand is null and $4::text is not null))`,
+    [productId, gtin, mpn, brand],
   );
 }

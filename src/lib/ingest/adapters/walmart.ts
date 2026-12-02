@@ -59,6 +59,7 @@ export function walmartFromNextData(html: string, u: URL, currency: string): Omi
     category: null,
     gtin: pickGtin(p.upc),
     model: cleanText(p.model, 120),
+    mpn: cleanText(p.model, 120) ?? undefined,
     externalId: want,
     priceCents: price,
     listPriceCents: was !== null && was > price ? was : null,

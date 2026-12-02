@@ -181,7 +181,7 @@ export const jsonld: Adapter = {
     const title = cleanText(p?.name, 300);
     if (!chosen || !p || !title) throw new Error('Product has no usable name/price');
     const offer = chosen.offer;
-    const brand = isObj(p.brand) ? p.brand.name : p.brand;
+    const brand = Array.isArray(p.brand) ? (isObj(p.brand[0]) ? p.brand[0].name : p.brand[0]) : isObj(p.brand) ? p.brand.name : p.brand;
     const category = Array.isArray(p.category) ? p.category[0] : p.category;
     const img = Array.isArray(p.image) ? p.image[0] : p.image;
     const ex: Extracted = {
@@ -190,6 +190,7 @@ export const jsonld: Adapter = {
       category: cleanText(isObj(category) ? category.name : category, 120),
       gtin: pickGtin(p.gtin13, p.gtin12, p.gtin14, p.gtin8, p.gtin),
       model: cleanText(p.model && isObj(p.model) ? p.model.name : (p.model ?? p.mpn), 120),
+      mpn: cleanText(typeof p.mpn === 'number' ? String(p.mpn) : p.mpn, 120) ?? undefined,
       externalId: cleanText(p.sku ?? p.productID, 120),
       priceCents: offer.price,
       listPriceCents: offer.list,

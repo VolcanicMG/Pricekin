@@ -4,6 +4,7 @@ import type { MyListingRow, PriceHistory, SearchResult } from '@/lib/types';
 import { LONG, type FixtureRoute } from './types';
 import { parseQuery } from '@/lib/search/parse';
 import type { WebSearchResult } from '@/lib/search/web';
+import type { CompareResult, CompareRow } from '@/lib/search/compare';
 import type { ProductPage, SavedSearch, Watch } from '@/lib/types';
 
 const DAY = 86_400_000;
@@ -235,7 +236,37 @@ function webSearch(q: string): WebSearchResult {
   };
 }
 
+/** v0.23 "Compare stores": p1 = Exact/Likely table + other results; p2 = nothing found; any other product = engine trouble. */
+function compare(productId: string): CompareResult {
+  const best = PRODUCTS[productId]?.deal.current?.cents ?? null;
+  const row = (r: Omit<CompareRow, 'currency' | 'checkedAt' | 'diffCents' | 'cheapest'>): CompareRow => ({ ...r, currency: 'USD', checkedAt: iso(60_000), diffCents: best === null ? null : r.priceCents - best, cheapest: false });
+  if (productId === 'p2') return { matches: [], others: [], bestCents: best, searched: ['LG OLED65C5PUA 65" C5 OLED evo 4K Smart TV'], trouble: null };
+  if (!['p1', 'p-1', 'p4'].includes(productId)) return { matches: [], others: [], bestCents: best, searched: ['"0194644098551"'], trouble: 'Web search engines are rate-limiting right now. Try again in a few minutes.' };
+  const matches = [
+    row({ url: 'https://www.walmart.com/ip/Sony-WH-1000XM6/1234567890', title: 'Sony WH-1000XM6 Wireless Noise Canceling Headphones, Black', retailer: 'walmart.com', priceCents: 32_800, inStock: true, tier: 'exact', verdict: 'buy' }),
+    row({ url: 'https://www.audio-specialists-warehouse-outlet.example.com/products/sony-wh1000xm6-black', title: LONG.title, retailer: 'audio-specialists-warehouse-outlet.example.com', priceCents: 34_500, inStock: true, tier: 'likely', verdict: null }),
+    row({ url: 'https://www.bhphotovideo.example/c/product/1876543-REG/sony_wh1000xm6_b.html', title: 'Sony WH-1000XM6 Noise-Canceling Wireless Over-Ear Headphones (Black)', retailer: 'bhphotovideo.example', priceCents: 29_999, inStock: false, tier: 'exact', verdict: null }),
+  ];
+  matches[0]!.cheapest = true;
+  return {
+    matches, bestCents: best, searched: ['"0027242923782"'], trouble: null,
+    others: [row({ url: 'https://www.example-retailer-with-a-very-long-domain-name.com/products/sony-wh-1000xm5', title: 'Sony WH-1000XM5 Wireless Headphones (previous generation), Silver', retailer: 'example-retailer-with-a-very-long-domain-name.com', priceCents: 24_800, inStock: true, tier: 'possible', verdict: null })],
+  };
+}
+
+/** "Add this store": the page joins the product's retailers at once with its checked price. */
+function attach(productId: string, url: string) {
+  const p = PRODUCTS[productId];
+  const r = compare(productId).matches.find((m) => m.url === url);
+  if (!r) throw new ApiFailure('conflict', "This page doesn't clearly match the product, so it can't be added here.", 409);
+  if (p && !p.listings.some((l) => l.url === url)) {
+    p.listings = [...p.listings, { id: `lc${p.listings.length}`, retailer: r.retailer, url, status: 'ok', hadAffiliateTag: false, currentCents: r.priceCents, inStock: r.inStock, lastCheckedAt: iso(30_000) }];
+  }
+  return { productId, listingId: 'lc' };
+}
+
 export const routes: FixtureRoute[] = [
+  { method: 'POST', path: /^\/api\/products\/(?<id>[^/]+)\/compare$/, handle: ({ params }) => compare(params.id!) },
   { method: 'GET', path: /^\/api\/items\/[^/]+\/store-links$/, handle: () => storeLinks(false) },
   { method: 'POST', path: /^\/api\/items\/[^/]+\/store-links$/, handle: () => storeLinks(true) },
   { method: 'POST', path: /^\/api\/items\/[^/]+\/store-links\/web$/, handle: () => webSearch('') },
@@ -261,6 +292,8 @@ export const routes: FixtureRoute[] = [
     method: 'POST', path: /^\/api\/track$/,
     handle: ({ body }) => {
       const url = String((body as { url?: unknown })?.url ?? '');
+      const target = (body as { productId?: unknown })?.productId;
+      if (typeof target === 'string') return attach(target, url);
       if (/ratelimit/.test(url)) throw new ApiFailure('rate_limited', 'Too many requests.', 429);
       if (/limit/.test(url)) throw new ApiFailure('track_limit', "You're tracking 200 items, the limit. Untrack one to add more.", 409);
       if (!/^https:\/\/(www\.)?(amazon|crutchfield|walmart|target)\./.test(url)) throw new ApiFailure('bad_request', 'Unsupported URL.', 400);

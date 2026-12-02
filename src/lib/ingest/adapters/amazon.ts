@@ -198,6 +198,13 @@ function pageAsin(html: string): string | null {
   return v && /^[A-Z0-9]{10}$/i.test(v) ? v.toUpperCase() : null;
 }
 
+/** v0.23: the brand from the byline link ("Visit the Sony Store" / "Brand: Sony"), else null. Model numbers aren't read. */
+export function bylineBrand(html: string): string | null {
+  const t = textAfter(html, 'id="bylineInfo"', 0, 300)?.replace(/\s+/g, ' ').trim() ?? '';
+  const m = /^Visit the (.{1,100}) Store$/i.exec(t) ?? /^Brand: ?(.{1,100})$/i.exec(t);
+  return cleanText(m?.[1], 120);
+}
+
 /** True for Amazon's robot check / CAPTCHA page (only when no product title is present). */
 export function isRobotCheck(html: string): boolean {
   return !html.includes('id="productTitle"') && ROBOT_MARKERS.some((m) => html.includes(m));
@@ -236,7 +243,7 @@ export function amazonFromHtml(html: string, u: URL, currency: string): Omit<Ext
   const availability = av >= 0 ? (textAfter(page.slice(av, av + 3000), '<span') ?? '') : '';
   return {
     title,
-    brand: null,
+    brand: bylineBrand(page),
     category: null,
     gtin: null,
     model: null,

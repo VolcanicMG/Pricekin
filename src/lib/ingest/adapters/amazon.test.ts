@@ -38,7 +38,7 @@ describe('amazon adapter (v0.22)', () => {
     expect((await pickAdapter(u)).name).toBe('amazon');
     expect(await extract(u, f, sig(), 'USD')).toEqual({
       title: 'Amazon Echo Dot (5th gen), Vibrant sounding speaker, Great for bedrooms, dining rooms and offices, Designed for Alexa+, Charcoal',
-      brand: null, category: null, gtin: null, model: null,
+      brand: 'Amazon', category: null, gtin: null, model: null,
       externalId: 'B09B8V1LZ3',
       priceCents: 7999,
       listPriceCents: null,

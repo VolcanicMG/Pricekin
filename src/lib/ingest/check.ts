@@ -10,7 +10,7 @@ import { instanceCurrency } from './currency';
 import { ingestDeps } from './deps';
 import { BlockedError, failReasonOf, GoneError, PageTooLargeError, RobotCheckError, safeMessage } from './errors';
 import type { Extracted } from './adapters/types';
-import { attachProduct, enqueueImage } from './match';
+import { attachProduct, enqueueImage, fillIdentifiers } from './match';
 import { notifyPriceChange } from './priceChange';
 
 type Row = { id: string; product_id: string; retailer: string; url: string; external_id: string | null; status: string; fail_count: number; too_large_count: number };
@@ -104,6 +104,7 @@ async function write(l: Row, ex: Extracted): Promise<PriceChange | null> {
     let enriched = false;
     // first page price; Amazon listings carry their ASIN from trackUrl and may already hold search prices (v0.22)
     if (amazon ? !prev?.paged : !prev && !l.external_id) ({ id: productId, enriched } = await attachProduct(db, l.id, l.product_id, l.retailer, ex));
+    await fillIdentifiers(db, productId, ex);
     const { rows: [pt] } = await db.query<{ observed_at: Date }>(
       `insert into price_points (listing_id, observed_at, price_cents, in_stock, list_price_cents)
        values ($1, now(), $2, $3, $4) on conflict do nothing returning observed_at`,

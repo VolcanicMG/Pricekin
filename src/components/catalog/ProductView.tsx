@@ -6,12 +6,13 @@ import { Note, useAction } from '../forms';
 import { Empty, ExtLink, Panel, ProductImage, Status, Trunc, VerdictBadge } from '../ui';
 import { safeHref } from '@/lib/http/safeHref';
 import { CheckReason, ViaSearch } from './CheckReason';
+import { CompareStores } from './CompareStores';
 import { PriceChart } from './PriceChart';
 import { WatchEditor } from './WatchEditor';
 
-/** Product detail: deal math (focal), price history, retailers, watch. */
-export function ProductView({ id }: { id: string }) {
-  const { data: p, error, loading } = useApi<ProductPage>(`/api/products/${encodeURIComponent(id)}`);
+/** Product detail: deal math (focal), price history, retailers, watch; v0.23 "Compare stores" when `compareReady` (web search on). */
+export function ProductView({ id, compareReady = false }: { id: string; compareReady?: boolean }) {
+  const { data: p, error, loading, reload } = useApi<ProductPage>(`/api/products/${encodeURIComponent(id)}`);
   const watches = useApi<Watch[]>('/api/watches');
 
   if (loading && !p) return <div><p className="dim label" role="status">Loading…</p></div>;
@@ -42,6 +43,11 @@ export function ProductView({ id }: { id: string }) {
           <Listings product={p} />
         </div>
       </div>
+      {compareReady && (
+        <Panel title="Compare stores">
+          <CompareStores productId={p.id} onAttached={() => void reload()} />
+        </Panel>
+      )}
     </div>
   );
 }
