@@ -1,6 +1,6 @@
 import 'server-only';
 import { query, tx } from '@/lib/db';
-import { visibleListing as sharedVisibleListing } from '@/lib/deals/visibility';
+import { publishedListing, visibleListing as sharedVisibleListing } from '@/lib/deals/visibility';
 import { notifyMany } from '@/lib/notify/notify';
 import type { OnPriceChange, PriceChange } from '@/lib/types';
 
@@ -35,7 +35,8 @@ export function decide(w: WatchState, e: Pick<PriceChange, 'cents' | 'previousCe
  * and grabbers of active items on this product through an implicit watch (≥10 % drop, 24 h
  * cooldown from their last price_drop for the product) that is never stored, counted or shown (A7).
  * Listing visibility gates explicit watches only: A7 protects the owner, and grabbers should see
- * drops on the owner's own fresh listing (lead decision, v0.10).
+ * drops on the owner's own fresh listing (lead decision, v0.10). v0.23: grabbers never hear from an unpublished
+ * "Add this store" listing (`publishedListing`).
  */
 export const onPriceChange: OnPriceChange = async (e) => {
   const now = new Date();
@@ -77,13 +78,15 @@ export const onPriceChange: OnPriceChange = async (e) => {
     }
 
     if (!e.inStock || e.previousCents === null || e.cents > e.previousCents * DROP) return;
+    // v0.23: a private "Add this store" listing never alerts grabbers
     const grabbers = await query<{ user_id: string }>(
       `select distinct g.user_id from grabs g join items i on i.id = g.item_id
         where i.product_id = any($1::uuid[]) and i.status = 'active'
+          and exists (select 1 from listings pl where pl.id = $3 and ${publishedListing('pl')})
           and not exists (select 1 from watches w where w.user_id = g.user_id and w.product_id = any($1::uuid[]))
           and not exists (select 1 from notifications n where n.user_id = g.user_id and n.kind = 'price_drop'
                            and n.payload->>'productId' = any($1::text[]) and n.created_at > $2::timestamptz - interval '24 hours')`,
-      [ids, now],
+      [ids, now, e.listingId],
       c,
     );
     await notifyMany(c, grabbers.map((g) => g.user_id), 'price_drop', payload(null));

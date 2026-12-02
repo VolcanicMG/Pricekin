@@ -10,7 +10,8 @@ import { instanceCurrency } from './currency';
 import { ingestDeps } from './deps';
 import { BlockedError, failReasonOf, GoneError, PageTooLargeError, RobotCheckError, safeMessage } from './errors';
 import type { Extracted } from './adapters/types';
-import { attachProduct, enqueueImage, fillIdentifiers } from './match';
+import { attachProduct, enqueueImage, fillIdentifiers, gtinTrusted } from './match';
+import { normalizeGtin } from './adapters/util';
 import { notifyPriceChange } from './priceChange';
 
 type Row = { id: string; product_id: string; retailer: string; url: string; external_id: string | null; status: string; fail_count: number; too_large_count: number };
@@ -104,7 +105,8 @@ async function write(l: Row, ex: Extracted): Promise<PriceChange | null> {
     let enriched = false;
     // first page price; Amazon listings carry their ASIN from trackUrl and may already hold search prices (v0.22)
     if (amazon ? !prev?.paged : !prev && !l.external_id) ({ id: productId, enriched } = await attachProduct(db, l.id, l.product_id, l.retailer, ex));
-    await fillIdentifiers(db, productId, ex);
+    // v0.23: identity hints only from an admin-trusted store's page (a placeholder's first page fills them in attachProduct)
+    if (!enriched && await gtinTrusted(db, l.retailer)) await fillIdentifiers(db, productId, ex);
     const { rows: [pt] } = await db.query<{ observed_at: Date }>(
       `insert into price_points (listing_id, observed_at, price_cents, in_stock, list_price_cents)
        values ($1, now(), $2, $3, $4) on conflict do nothing returning observed_at`,
@@ -112,8 +114,8 @@ async function write(l: Row, ex: Extracted): Promise<PriceChange | null> {
     );
     await db.query(
       `update listings set status = 'ok', fail_count = 0, too_large_count = 0, fail_reason = null, last_checked_at = now(),
-              next_check_at = now() + make_interval(secs => $2::float8) where id = $1`,
-      [l.id, nextInterval(amazon) / 1000],
+              next_check_at = now() + make_interval(secs => $2::float8), page_gtin = coalesce($3, page_gtin) where id = $1`,
+      [l.id, nextInterval(amazon) / 1000, normalizeGtin(ex.gtin)],
     );
     // C2-5: only a freshly enriched placeholder may set the image, never an existing shared product
     if (enriched) await enqueueImage(db, productId, ex.imageUrl);

@@ -10,6 +10,14 @@ describe('modelTokens', () => {
     expect([...modelTokens('LG 65" C5 OLED evo OLED65C5PUA')]).toEqual(['oled65c5pua']);
   });
 
+  it('bare numbers count only with 5+ digits and no unit/count word after them; title tokens must mix letters and digits', () => {
+    expect([...modelTokens('LEGO Puzzle 1000 Piece')]).toEqual([]);
+    expect([...modelTokens('Anker Power Bank 10000 mAh')]).toEqual([]);
+    expect([...modelTokens('Jigsaw 10000 pieces')]).toEqual([]);
+    expect([...modelTokens('Set 21371 for adults')]).toEqual(['21371']);
+    expect([...modelTokens('Item 1234 here')]).toEqual([]);
+  });
+
   it('ignores sizes, units, counts, ordinals, years and dimensions', () => {
     expect([...modelTokens('Instant Pot Duo 6qt 7-in-1, 6 Quart, 6-qt, 12oz, 40oz, 1.5L, 2024, 2025 model, 4-pack, 12x12, 100th, 1500W, 1080p')]).toEqual([]);
     expect([...modelTokens('Stanley Quencher H2.0 40oz Tumbler')]).toEqual([]);
@@ -49,9 +57,16 @@ describe('matchTier', () => {
     expect(matchTier(xm5, id({ title: 'Sony headphones', brand: 'Sony' }))).toBe('possible');
   });
 
-  it('differing GTINs fall through to brand + MPN / model (stores list one item under several barcodes)', () => {
+  it('differing valid GTINs are possible unless brand + MPN match exactly (colour variants carry their own UPCs)', () => {
     expect(matchTier(xm5, id({ title: 'Sony WH-1000XM5 Black', brand: 'Sony', gtin: '027242923232', mpn: 'WH1000XM5/B' }))).toBe('exact');
-    expect(matchTier(xm5, id({ title: 'Sony WH-1000XM5', brand: 'Sony', gtin: '4006381333931' }))).toBe('likely');
+    expect(matchTier(xm5, id({ title: 'Sony WH-1000XM5 Silver', brand: 'Sony', gtin: '4006381333931', mpn: 'WH1000XM5/S' }))).toBe('possible');
+    expect(matchTier(xm5, id({ title: 'Sony WH-1000XM5', brand: 'Sony', gtin: '4006381333931' }))).toBe('possible');
+  });
+
+  it('an MPN without a digit or under 4 chars never makes a match (Walmart "IDEAS")', () => {
+    const lego = id({ title: 'LEGO Ideas Wallace & Gromit', brand: 'LEGO', mpn: 'IDEAS' });
+    expect(matchTier(lego, id({ title: 'LEGO Ideas Something Else', brand: 'LEGO', mpn: 'IDEAS' }))).toBe('possible');
+    expect(matchTier(id({ title: 'Acme thing', brand: 'Acme', mpn: 'A1' }), id({ title: 'Acme other', brand: 'Acme', mpn: 'A1' }))).toBe('possible');
   });
 
   it('an invalid GTIN is ignored, not trusted', () => {

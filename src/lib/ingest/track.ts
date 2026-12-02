@@ -5,7 +5,8 @@ import { HttpError } from '@/lib/http/errors';
 import { assertSafeTarget } from '@/lib/net/safeFetch';
 import { AMAZON_CHECK_INTERVAL_MS, CHECK_INTERVAL_MS, MAX_LISTINGS_GLOBAL, MAX_NEW_LISTINGS_PER_USER_DAY, MAX_TRACKED_PER_USER, TRACK_LIMIT_MESSAGE } from './caps';
 import { amazonAsin, amazonProductUrl, cleanUrl, isAmazonHost, isRedirectLink, REDIRECT_LINK_MESSAGE, retailerOf } from './cleanUrl';
-import { createPlaceholderProduct, fillIdentifiers } from './match';
+import { createPlaceholderProduct } from './match';
+import { normalizeGtin } from './adapters/util';
 import { audit } from '@/lib/audit/audit';
 
 const bad = (m: string) => new HttpError('bad_request', 400, m);
@@ -76,9 +77,11 @@ export async function trackUrl(url: string, userId: string, target?: TrackTarget
         `insert into price_points (listing_id, observed_at, price_cents, in_stock) values ($1, now(), $2, $3) on conflict do nothing`,
         [l.id, target.page.priceCents, target.page.inStock],
       );
+      // v0.23: private to its creator/trackers unless publishedListing() says otherwise (trusted store or trusted GTIN)
       await db.query(
-        `update listings set last_checked_at = now(), next_check_at = now() + make_interval(secs => $2::float8) where id = $1 and status = 'ok'`,
-        [l.id, (amazonProductUrl(clean) !== null ? AMAZON_CHECK_INTERVAL_MS : CHECK_INTERVAL_MS) / 1000],
+        `update listings set origin = 'attach', page_gtin = $3, last_checked_at = now(),
+                next_check_at = case when status = 'ok' then now() + make_interval(secs => $2::float8) else next_check_at end where id = $1`,
+        [l.id, (amazonProductUrl(clean) !== null ? AMAZON_CHECK_INTERVAL_MS : CHECK_INTERVAL_MS) / 1000, normalizeGtin(target.page.gtin)],
       );
     }
     return attached(db, userId, { id: l.id, product_id: productId }, target, true);
@@ -94,7 +97,7 @@ type Client = Parameters<Parameters<typeof tx>[0]>[0];
  */
 export type TrackTarget = {
   productId: string;
-  page: { priceCents: number; inStock: boolean; gtin?: string | null; mpn?: string | null; brand?: string | null };
+  page: { priceCents: number; inStock: boolean; gtin?: string | null };
   audit: { ipPrefix: string | null; meta: Record<string, unknown> };
 };
 
@@ -104,11 +107,13 @@ function onTarget(l: { id: string; product_id: string }, target: TrackTarget | u
   return l;
 }
 
-/** Adds the tracker (unless new), then for a targeted attach fills the product's empty identifiers and audits it. */
+/**
+ * Adds the tracker (unless new), then audits a targeted attach. Never fills the product's identifiers: an attached page
+ * is untrusted and the product may be shared (v0.23 M1).
+ */
 async function attached(db: Client, userId: string, l: { id: string; product_id: string }, target: TrackTarget | undefined, isNew = false) {
   const r = isNew ? { productId: l.product_id, listingId: l.id, created: true } : await addTracker(db, userId, l);
   if (target) {
-    await fillIdentifiers(db, target.productId, { gtin: target.page.gtin ?? null, mpn: target.page.mpn ?? undefined, brand: target.page.brand ?? null });
     await audit({ action: 'user.listing_attach', actorId: userId, ipPrefix: target.audit.ipPrefix, target: target.productId, meta: { ...target.audit.meta, listingId: l.id, created: r.created } }, db);
   }
   return r;

@@ -249,7 +249,8 @@ function compare(productId: string): CompareResult {
   ];
   matches[0]!.cheapest = true;
   return {
-    matches, bestCents: best, searched: ['"0027242923782"'], trouble: null,
+    // p4: the daily share covered only the first query
+    matches, bestCents: best, searched: ['"0027242923782"'], trouble: productId === 'p4' ? "You're near today's web search share, so only part of this comparison ran. It resets at midnight UTC." : null,
     others: [row({ url: 'https://www.example-retailer-with-a-very-long-domain-name.com/products/sony-wh-1000xm5', title: 'Sony WH-1000XM5 Wireless Headphones (previous generation), Silver', retailer: 'example-retailer-with-a-very-long-domain-name.com', priceCents: 24_800, inStock: true, tier: 'possible', verdict: null })],
   };
 }

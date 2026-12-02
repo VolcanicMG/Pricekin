@@ -10,7 +10,8 @@ import type { SearchHit } from '@/lib/ingest/searchMatch';
 import { trackUrl } from '@/lib/ingest/track';
 import type { Verdict } from '@/lib/types';
 import { matchTier, type Identity, type MatchTier } from './identity';
-import { blockedStores, pool, searxngHits, WEB_LIMITS, webDeps, webQuery, webSearchOn } from './web';
+import { searchConfig } from '@/lib/ingest/searchPrice';
+import { blockedStores, pool, searxngHits, takeUserDay, TROUBLE, userDayLeft, WEB_LIMITS, webDeps, webQuery, webSearchOn } from './web';
 import { filterProductHits, type WebCandidate } from './webFilter';
 
 /** Most SearXNG queries per compare. */
@@ -31,14 +32,19 @@ export type CompareResult = { matches: CompareRow[]; others: CompareRow[]; bestC
 type ProductIdentity = Identity & { id: string; listed: Set<string> };
 
 /**
- * The product as this viewer may see it (v0.9 A7: through ≥1 visible listing), its identity hints (trusted `gtin`, else
- * `page_gtin`) and the retailers of its visible listings.
+ * The product as this viewer may see it (v0.9 A7: through ≥1 visible listing), its identity hints and the retailers of
+ * its visible listings. GTIN: the trusted `products.gtin`, else a `page_gtin` from a listing the viewer created or
+ * tracks (never one another user's page claimed).
  * @throws HttpError 404 when the product is unknown or invisible to the viewer.
  */
 export async function visibleProduct(requested: string, viewerId: string): Promise<ProductIdentity> {
   const id = await resolveProductId(requested);
   const [p] = await query<{ id: string; title: string; brand: string | null; gtin: string | null; mpn: string | null; model: string | null }>(
-    `select p.id, p.title, p.brand, coalesce(p.gtin, p.page_gtin) gtin, p.mpn, p.model from products p
+    `select p.id, p.title, p.brand, p.mpn, p.model,
+            coalesce(p.gtin, (select l.page_gtin from listings l where l.product_id = p.id and l.page_gtin is not null
+                                 and (l.created_by = $2 or exists (select 1 from listing_trackers t where t.listing_id = l.id and t.user_id = $2))
+                               order by l.created_at, l.id limit 1)) gtin
+       from products p
       where p.id = $1 and exists (select 1 from listings l where l.product_id = p.id and ${visibleListing('$2')})`,
     [id, viewerId],
   );
@@ -83,7 +89,9 @@ async function knownVerdicts(urls: string[], viewerId: string): Promise<Map<stri
 }
 
 /**
- * v0.23 "Compare stores": finds the same product at other stores. ≤2 SearXNG queries (`compareQueries`), each through the web-search budget and the user's daily share →
+ * v0.23 "Compare stores": finds the same product at other stores. ≤2 SearXNG queries (`compareQueries`), each through
+ * the web-search budget and the user's daily share (checked up front: with fewer left than queries, only those run and
+ * `trouble` says so; a trouble note may accompany partial results) →
  * `filterProductHits` → drop stores this product already lists (viewer-visible), Amazon stores we don't read and stores
  * known to wall checks → ≤6 `checkProductUrl` calls, 3 at a time, in the web-search wall clock → `matchTier` against
  * the product. Writes nothing.
@@ -92,16 +100,30 @@ async function knownVerdicts(urls: string[], viewerId: string): Promise<Map<stri
 export async function compareStores(requested: string, viewerId: string, signal: AbortSignal = new AbortController().signal): Promise<CompareResult> {
   if (!(await webSearchOn())) throw new HttpError('not_found');
   const p = await visibleProduct(requested, viewerId);
-  const queries = compareQueries(p);
+  let queries = compareQueries(p);
   const searched: string[] = [];
   const hits: SearchHit[] = [];
   let trouble: string | null = null;
+  // the user's daily share must cover every query up front; short of that, run what it covers and say so
+  const left = userDayLeft(viewerId, (await searchConfig()).searxngDailyBudget);
+  if (left === 0) takeUserDay(viewerId, (await searchConfig()).searxngDailyBudget);
+  if (left < queries.length) {
+    queries = queries.slice(0, left);
+    trouble = TROUBLE.share;
+  }
   const amazonUnread = (c: WebCandidate) => amazonAsin(c.url) !== null && amazonProductUrl(c.url) === null;
   const fresh = (cands: WebCandidate[]) => cands.filter((c) => !p.listed.has(c.retailer) && !amazonUnread(c));
   // GTIN searches turn up barcode sites and marketplaces more than stores (live check, 12-01), so the text query always runs too
   for (const q of queries) {
     searched.push(q);
-    const r = await searxngHits(q, viewerId, signal);
+    let r;
+    try {
+      r = await searxngHits(q, viewerId, signal);
+    } catch (err) {
+      // the share ran out mid-compare (another tab): keep what the first query found
+      if (!(err instanceof HttpError) || err.status !== 429 || !hits.length) throw err;
+      r = { trouble: TROUBLE.share };
+    }
     if ('trouble' in r) {
       trouble = r.trouble;
       break;
@@ -140,21 +162,26 @@ export async function compareStores(requested: string, viewerId: string, signal:
   const matches = rows.filter((r) => r.tier !== 'possible').sort(order);
   if (matches[0]?.inStock) matches[0].cheapest = true;
   const others = rows.filter((r) => r.tier === 'possible').sort(order);
-  return { matches, others, bestCents, searched, trouble: matches.length || others.length ? null : trouble };
+  return { matches, others, bestCents, searched, trouble };
 }
 
 const pageIdentity = (page: CheckedPage): Identity => ({ title: page.title, brand: page.brand ?? null, gtin: page.gtin ?? null, mpn: page.mpn ?? null, model: page.model ?? null });
 
 /**
  * v0.23 "Add this store": attaches a store page to THIS product as a new tracked listing (never merges products).
- * The viewer must see the product (A7, else 404); the page is checked again here (`checkProductUrl`, ≤10 min cache)
- * and must still match it `exact` or `likely`; then `trackUrl` with the product as its target (per-user tracking cap →
- * 409 `track_limit`, daily/global caps; a URL already tracked as another product → 409). The checked price is stored
- * at once so the product page shows it; audited `user.listing_attach` with `via: 'compare'`.
- * @throws HttpError 404 (product), 409 conflict (no match, unreadable page, other product), track_limit, busy.
+ * 404 when web search is off or the viewer can't see the product (A7); takes one unit of the user's web-search share;
+ * the page is checked again here (`checkProductUrl`, ≤10 min cache) and must still match `exact` or `likely`, sell on
+ * its own store and be at a store the viewer doesn't already see on this product; then `trackUrl` with the product as
+ * its target (tracking caps; a URL tracked as another product → 409). The new listing is `origin = 'attach'`: private
+ * to its trackers (`publishedListing`), priced at once, never filling the product's identifiers; audited
+ * `user.listing_attach` with `via: 'compare'`.
+ * @throws HttpError 404 (off, product), 429 (share), 409 conflict (no match, unreadable, store already listed, other product), track_limit, busy.
  */
 export async function attachListing(url: string, requested: string, viewerId: string, ipPrefix: string | null, signal: AbortSignal) {
+  if (!(await webSearchOn())) throw new HttpError('not_found');
   const p = await visibleProduct(requested, viewerId);
+  // one unit of the user's web-search share per attach (each re-checks a page)
+  takeUserDay(viewerId, (await searchConfig()).searxngDailyBudget);
   let page: CheckedPage;
   try {
     page = await webDeps.check(url, signal);
@@ -166,5 +193,7 @@ export async function attachListing(url: string, requested: string, viewerId: st
   if (tier === 'possible' || (page.offerRetailer && page.offerRetailer !== page.retailer)) {
     throw new HttpError('conflict', 409, "This page doesn't clearly match the product, so it can't be added here.");
   }
+  // one store per product from compare; only the viewer's visible listings count (A7, as compare excludes them)
+  if (p.listed.has(page.retailer)) throw new HttpError('conflict', 409, 'This product is already tracked at that store.');
   return trackUrl(page.url, viewerId, { productId: p.id, page, audit: { ipPrefix, meta: { via: 'compare', tier, retailer: page.retailer } } });
 }

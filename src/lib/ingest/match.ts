@@ -1,7 +1,6 @@
 import { query, type Db } from '@/lib/db';
 import { cleanText } from './clean';
 import type { Extracted } from './adapters/types';
-import { normalizeGtin } from './adapters/util';
 
 const UNIT_KINDS = new Set(['count', 'g', 'kg', 'ml', 'l', 'oz', 'floz', 'lb', 'gb', 'tb', 'in', 'ft', 'm']);
 
@@ -104,6 +103,7 @@ export async function attachProduct(db: Db, listingId: string, currentProductId:
     [currentProductId, f.title, f.brand, f.category, f.model, f.unitQty, f.unitKind, f.gtin],
     db,
   );
+  await fillIdentifiers(db, currentProductId, ex);
   return { id: currentProductId, enriched: true };
 }
 
@@ -121,17 +121,18 @@ export async function enqueueImage(db: Db, productId: string, imageUrl: string |
 }
 
 /**
- * v0.23: the product's identity hints (page GTIN, MPN, brand) from this page, each only while still empty; never
- * overwrites, never touches the trusted `gtin` merge key.
+ * v0.23: the product's identity hints (MPN, brand) from a page, each only while still empty; never overwrites, never
+ * touches the trusted `gtin` merge key. Callers pass only a placeholder's own first page (`attachProduct`) or an
+ * admin-trusted retailer's page: an arbitrary page must not shape a product other people see.
  */
-export async function fillIdentifiers(db: Db, productId: string, ex: Pick<Extracted, 'gtin' | 'mpn' | 'brand'>): Promise<void> {
-  const gtin = normalizeGtin(ex.gtin);
+export async function fillIdentifiers(db: Db, productId: string, ex: Pick<Extracted, 'mpn' | 'brand'>): Promise<void> {
   const mpn = cleanText(ex.mpn, 120);
   const brand = cleanText(ex.brand, 120);
-  if (!gtin && !mpn && !brand) return;
-  await db.query(
-    `update products set page_gtin = coalesce(page_gtin, $2), mpn = coalesce(mpn, $3), brand = coalesce(brand, $4)
-      where id = $1 and ((page_gtin is null and $2::text is not null) or (mpn is null and $3::text is not null) or (brand is null and $4::text is not null))`,
-    [productId, gtin, mpn, brand],
+  if (!mpn && !brand) return;
+  await query(
+    `update products set mpn = coalesce(mpn, $2), brand = coalesce(brand, $3)
+      where id = $1 and ((mpn is null and $2::text is not null) or (brand is null and $3::text is not null))`,
+    [productId, mpn, brand],
+    db,
   );
 }

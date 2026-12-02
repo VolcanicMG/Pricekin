@@ -39,6 +39,7 @@ export const TROUBLE = {
   down: "Web search isn't reachable right now. Try again later.",
   budget: "Today's web search budget is used up. It resets at midnight UTC.",
   busy: 'Web search is busy right now. Try again in a moment.',
+  share: "You're near today's web search share, so only part of this comparison ran. It resets at midnight UTC.",
 } as const;
 
 /**
@@ -85,8 +86,14 @@ const utcDay = () => new Date().toISOString().slice(0, 10);
 /** Today's web-search share for one user: 25 % of SearXNG's daily budget, at least 20. */
 export const userDayLimit = (budget: number): number => Math.max(USER_DAY_MIN, Math.floor(budget * USER_DAY_SHARE));
 
+/** How many of today's web searches this user has left (v0.23: compare checks it covers all its queries first). */
+export function userDayLeft(userId: string, budget: number): number {
+  const cur = daily.get(userId);
+  return Math.max(0, userDayLimit(budget) - (cur?.day === utcDay() ? cur.n : 0));
+}
+
 /** Takes one of the user's searches for today (on top of the `expensive` rate tier). @throws HttpError 429 over the share. */
-function takeUserDay(userId: string, budget: number): void {
+export function takeUserDay(userId: string, budget: number): void {
   const day = utcDay();
   const cur = daily.get(userId);
   const n = cur?.day === day ? cur.n : 0;

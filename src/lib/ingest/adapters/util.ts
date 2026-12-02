@@ -42,11 +42,14 @@ export function toCents(v: unknown): number | null {
 
 /**
  * A GTIN-8/12/13/14 as digits (spaces and dashes dropped) when its GS1 check digit is valid, else null. Other characters
- * or lengths are refused, not stripped.
+ * or lengths are refused, not stripped. Placeholders (one repeated digit, e.g. all zeros) and store-internal
+ * restricted-circulation numbers (as GTIN-13: `020–029`, `040–049`, `200–299`, i.e. also UPC number systems 2 and 4)
+ * are refused: they don't name one product across stores.
  */
 export function normalizeGtin(v: unknown): string | null {
   const s = typeof v === 'number' && Number.isSafeInteger(v) ? String(v) : typeof v === 'string' ? v.trim().replace(/[\s-]/g, '') : '';
-  if (!/^(\d{8}|\d{12,14})$/.test(s)) return null;
+  if (!/^(\d{8}|\d{12,14})$/.test(s) || /^(\d)\1*$/.test(s)) return null;
+  if (/^(0[24]|2)/.test(s.padStart(14, '0').slice(1))) return null;
   // GS1: weights 3,1,3,… from the digit left of the check digit
   let sum = 0;
   for (let i = s.length - 2, w = 3; i >= 0; i--, w = 4 - w) sum += Number(s[i]) * w;

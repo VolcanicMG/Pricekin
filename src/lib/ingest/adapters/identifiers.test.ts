@@ -32,6 +32,16 @@ describe('GTIN normalization', () => {
     }
   });
 
+  it('refuses placeholders (one repeated digit) and restricted-circulation numbers (store-internal)', () => {
+    for (const bad of ['00000000', '000000000000', '0000000000000', '00000000000000', '11111111', '777777777777']) expect(normalizeGtin(bad), bad).toBeNull();
+    // valid check digits, but GTIN-13 020-029, 040-049, 200-299 (UPC number systems 2 and 4)
+    for (const bad of ['0200000000004', '0290000000005', '0400000000008', '0490000000009', '2000000000008', '2990000000002', '200000000004', '400000000008']) {
+      expect(normalizeGtin(bad), bad).toBeNull();
+    }
+    // just outside the restricted ranges
+    expect(normalizeGtin('0300000000001')).toBe('0300000000001');
+  });
+
   it('pickGtin takes the first valid one; gtinKey makes UPC and EAN forms equal', () => {
     expect(pickGtin('673419424029', '', '4006381333931')).toBe('4006381333931');
     expect(pickGtin('nope', null)).toBeNull();
@@ -66,9 +76,11 @@ describe('identifier extraction per adapter', () => {
     expect(await extract(new URL('https://store.example.com/products/cold-brew-kit'), f, sig())).toMatchObject({ gtin: '0123456789012', brand: 'Bean Co' });
   });
 
-  it('Walmart __NEXT_DATA__: upc, brand, model as the MPN', async () => {
+  it('Walmart __NEXT_DATA__: upc and brand; its model is never taken as an MPN', async () => {
     const u = new URL('https://www.walmart.com/ip/LEGO-Ideas-Wallace-Gromit-Building-Set-21371/21173973025');
-    expect(await extract(u, net({ [u.href]: fx('walmart-nextdata.html') }), sig())).toMatchObject({ gtin: '673419424028', brand: 'LEGO', mpn: 'IDEAS', model: 'IDEAS' });
+    const ex = await extract(u, net({ [u.href]: fx('walmart-nextdata.html') }), sig());
+    expect(ex).toMatchObject({ gtin: '673419424028', brand: 'LEGO', model: 'IDEAS' });
+    expect(ex.mpn).toBeUndefined();
   });
 
   it('Amazon: brand from #bylineInfo only (no model, no GTIN)', () => {
