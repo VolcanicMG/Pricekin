@@ -406,11 +406,11 @@ a.cal-chip:hover, .cal-entry a.cal-open:hover { text-decoration: underline; }
 @media (max-width: 699.98px) {
   .all-items thead { display: none; }
   .all-items, .all-items tbody { display: block; }
-  .all-items tr { display: grid; grid-template-columns: 44px minmax(0, 1fr); gap: 4px 12px; padding: 12px 0; border-bottom: 1px solid var(--line); }
+  .all-items tr { display: grid; grid-template-columns: 72px minmax(0, 1fr); gap: 4px 12px; padding: 12px 0; border-bottom: 1px solid var(--line); }
   .all-items td { display: flex; gap: 8px; align-items: baseline; max-width: none; min-width: 0; padding: 0; border: 0; grid-column: 2; }
   .all-items td.ai-img { grid-column: 1; grid-row: 1 / span 6; }
   .all-items td::before { content: attr(data-label); flex: 0 0 56px; font-size: 12px; color: var(--text-3); }
-  .all-items td.ai-title::before, .all-items td.ai-action::before { content: none; }
+  .all-items td.ai-title::before, .all-items td.ai-action::before, .all-items td.ai-img::before { content: none; }
   .all-items td > * { min-width: 0; max-width: 100%; }
   .all-items .ai-title .trunc, .all-items td:nth-child(3) .trunc { max-width: 100%; }
   .all-items td.ai-title { font-weight: 600; }
@@ -564,4 +564,9 @@ section > h3.wl-title, .member-sec > summary > h3.wl-title { color: var(--pine-t
   .compare-table td.compare-action { padding-top: 6px; }
   .compare-table tr.compare-cheapest { box-shadow: inset 3px 0 0 var(--pine-text); padding-left: 10px; }
   .compare-cheapest td:first-child { box-shadow: none; padding-left: 0; }
+}
+/* Phones: the bigger item image keeps its row with the badge; the title takes its own full-width line. */
+@media (max-width: 480px) {
+  .wl-item > .row-between { flex-wrap: wrap; }
+  .wl-item > .row-between > .grow { flex-basis: 100%; order: 3; }
 }

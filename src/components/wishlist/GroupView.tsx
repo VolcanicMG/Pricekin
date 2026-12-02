@@ -382,7 +382,7 @@ function AllItemsRow({ r, due, askCtx, onChange }: { r: GroupRow; due: string | 
   const i = r.item;
   return (
     <tr id={itemDomId(i.id)} aria-label={i.title} className={!r.mine && isTaken(r.item) ? 'is-taken' : undefined}>
-      <td className="ai-img"><ProductImage imageId={i.product?.imageId} size={44} /></td>
+      <td className="ai-img"><ProductImage imageId={i.product?.imageId} size={72} /></td>
       <td data-label="Item" className="ai-title">
         {i.productId ? <Link prefetch={false} href={`/products/${encodeURIComponent(i.productId)}`}><Trunc text={i.title} /></Link> : <Trunc text={i.title} />}
       </td>
@@ -456,7 +456,7 @@ function MemberItemCard({ item, askCtx, onChange }: { item: MemberItem; askCtx: 
   return (
     <article id={itemDomId(item.id)} className={`wl-item${isTaken(item) ? ' is-taken' : ''}`} aria-label={item.title}>
       <div className="row-between">
-        <ProductImage imageId={item.product?.imageId} size={44} />
+        <ProductImage imageId={item.product?.imageId} size={96} />
         <Trunc as="strong" text={item.title} className="grow" />
         {item.mode === 'solo'
           ? <span className={`badge claim claim-${item.claim}`}>{CLAIM[item.claim]}</span>
