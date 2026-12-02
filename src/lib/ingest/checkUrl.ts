@@ -2,12 +2,12 @@ import 'server-only';
 import { query } from '@/lib/db';
 import { visibleListing } from '@/lib/deals/visibility';
 import { downloadImage, storeImage } from '@/lib/images/store';
-import { EXTRACT_TIMEOUT_MS } from './caps';
+import { AMAZON_CHECK_INTERVAL_MS, EXTRACT_TIMEOUT_MS } from './caps';
 import { cleanText } from './clean';
 import { amazonAsin, amazonProductUrl, cleanUrl, hasAffiliateParams, isAmazonHost, isRedirectLink, retailerOf } from './cleanUrl';
 import { ingestDeps, politeImageFetch } from './deps';
 import { instanceCurrency } from './currency';
-import { BlockedError, GoneError } from './errors';
+import { BlockedError, GoneError, RobotCheckError } from './errors';
 import { assertPublicTarget } from './track';
 
 /** A store page we fetched and extracted ourselves (never model text). `url` is the cleaned final URL. */
@@ -30,9 +30,27 @@ const TTL_MS = 10 * 60_000;
 const CACHE_MAX = 500;
 const cache = new Map<string, { at: number; page: CheckedPage }>();
 
-/** Test hook: forget cached checks. */
+// v0.22: Amazon store -> until when interactive checks skip it after a robot check seen here
+const robotUntil = new Map<string, number>();
+
+/** Test hook: forget cached checks and robot-check markers. */
 export function __clearCheckCache(): void {
   cache.clear();
+  robotUntil.clear();
+}
+
+/**
+ * v0.22: true when this Amazon store showed a robot check within AMAZON_CHECK_INTERVAL_MS, seen by this process or
+ * by the worker (a listing there parked `blocked` with `fail_reason = 'blocked'`). Interactive checks then skip it.
+ */
+async function amazonCoolingDown(retailer: string): Promise<boolean> {
+  if ((robotUntil.get(retailer) ?? 0) > Date.now()) return true;
+  const rows = await query(
+    `select 1 from listings where retailer = $1 and status = 'blocked' and fail_reason = 'blocked'
+        and last_checked_at > now() - make_interval(secs => $2::float8) limit 1`,
+    [retailer, AMAZON_CHECK_INTERVAL_MS / 1000],
+  );
+  return rows.length > 0;
 }
 
 /**
@@ -61,6 +79,7 @@ export async function checkProductUrl(raw: string, signal: AbortSignal): Promise
     const canonical = amazonProductUrl(url);
     if (!canonical) throw new CheckRefused('unsupported');
     url = canonical;
+    if (await amazonCoolingDown(retailerOf(url))) throw new CheckRefused('blocked');
   }
   const hit = cache.get(url);
   if (hit && Date.now() - hit.at < TTL_MS) return hit.page;
@@ -70,6 +89,7 @@ export async function checkProductUrl(raw: string, signal: AbortSignal): Promise
     ex = await ingestDeps.extract(new URL(url), AbortSignal.any([signal, AbortSignal.timeout(EXTRACT_TIMEOUT_MS)]));
   } catch (err) {
     if (signal.aborted) throw err;
+    if (err instanceof RobotCheckError) robotUntil.set(retailerOf(url), Date.now() + AMAZON_CHECK_INTERVAL_MS);
     throw new CheckRefused(err instanceof BlockedError ? 'blocked' : err instanceof GoneError ? 'gone' : 'failed');
   }
   // R1 (as check.ts): a page that lands on a redirector or a commission-tagged URL is never shown

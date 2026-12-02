@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { amazonAsin, amazonHopRefused, amazonProductUrl, camelUrlFor, cleanUrl, hasAffiliateParams, isAmazonHost, isRedirectLink, retailerOf, vouchedUrl } from './cleanUrl';
+import { amazonAsin, amazonHopRefused, amazonProductUrl, amazonReadable, amazonUnread, camelUrlFor, cleanUrl, hasAffiliateParams, isAmazonHost, isRedirectLink, retailerOf, vouchedUrl } from './cleanUrl';
 
 const T = 'https://www.target.com/p/widget/-/A-123?color=red';
 
@@ -177,5 +177,16 @@ describe('v0.22 Amazon product pages', () => {
       'https://amzn.to/3abc', 'https://m.amazon.com/dp/B0FLYDJHB4',
     ]) expect(r(u), u).toBe(true);
     expect(r('https://m.media-amazon.com/images/I/x.jpg')).toBe(false);
+  });
+
+  it('review: amazonReadable / amazonUnread follow the instance currency', () => {
+    expect(amazonReadable('https://www.amazon.com/dp/B0FLYDJHB4', 'USD')).toBe(true);
+    expect(amazonReadable('https://www.amazon.co.uk/dp/B0FLYDJHB4', 'USD')).toBe(false);
+    expect(amazonReadable('https://www.amazon.de/dp/B0FLYDJHB4', 'EUR')).toBe(true);
+    expect(amazonUnread('https://www.amazon.co.uk/dp/B0FLYDJHB4', 'USD')).toBe(true);
+    expect(amazonUnread('https://www.amazon.com/s?k=x', 'USD')).toBe(true);
+    expect(amazonUnread('https://www.amazon.com/dp/B0FLYDJHB4', 'USD')).toBe(false);
+    expect(amazonUnread('https://shop.example/p', 'USD')).toBe(false);
+    expect(amazonUnread('not a url', 'USD')).toBe(false);
   });
 });

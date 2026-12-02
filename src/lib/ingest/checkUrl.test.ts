@@ -1,11 +1,12 @@
 import { readFileSync } from 'node:fs';
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { pool } from '@/lib/db';
+import { pool, query } from '@/lib/db';
 import type { SafeFetch } from '@/lib/types';
 import { extract } from './adapters';
 import type { Extracted } from './adapters/types';
 import { __clearCheckCache, checkProductUrl } from './checkUrl';
 import { ingestDeps } from './deps';
+import { RobotCheckError } from './errors';
 import { createPoliteFetch } from './politeFetch';
 
 afterAll(() => pool.end());
@@ -71,6 +72,27 @@ describe('checkProductUrl (v0.17)', () => {
     const a = await checkProductUrl('https://www.amazon.com/Echo-Dot/gp/product/B09B8V1LZ3/ref=sr_1_1?tag=blog-20&th=1', sig);
     expect(spy.mock.calls.map(([u]) => u.href)).toEqual(['https://www.amazon.com/dp/B09B8V1LZ3']);
     expect(a).toMatchObject({ url: 'https://www.amazon.com/dp/B09B8V1LZ3', retailer: 'amazon.com', externalId: 'B09B8V1LZ3' });
+  });
+
+  it('review: after a robot check on an Amazon store, interactive checks skip it for 12 h (this process or the worker)', async () => {
+    const spy = vi.fn(async () => { throw new RobotCheckError(); });
+    ingestDeps.extract = spy;
+    await expect(checkProductUrl('https://www.amazon.com/dp/B0COOL0001', sig)).rejects.toMatchObject({ code: 'blocked' });
+    await expect(checkProductUrl('https://www.amazon.com/dp/B0COOL0002', sig)).rejects.toMatchObject({ code: 'blocked' });
+    expect(spy).toHaveBeenCalledTimes(1);
+    // the worker's marker: an amazon.com listing parked blocked by a robot check in the last 12 h
+    __clearCheckCache();
+    const [p] = await query<{ id: string }>("insert into products (title) values ('amz') returning id");
+    const [l] = await query<{ id: string }>(
+      "insert into listings (product_id, retailer, url, status, fail_reason, last_checked_at) values ($1, 'amazon.com', 'https://www.amazon.com/dp/B0COOL0003', 'blocked', 'blocked', now() - interval '1 hour') returning id",
+      [p!.id],
+    );
+    await expect(checkProductUrl('https://www.amazon.com/dp/B0COOL0004', sig)).rejects.toMatchObject({ code: 'blocked' });
+    expect(spy).toHaveBeenCalledTimes(1);
+    await query("update listings set last_checked_at = now() - interval '13 hours' where id = $1", [l!.id]);
+    ingestDeps.extract = async (u) => ex({ finalUrl: u.href });
+    await expect(checkProductUrl('https://www.amazon.com/dp/B0COOL0004', sig)).resolves.toMatchObject({ priceCents: 1999 });
+    await query('delete from listings where id = $1', [l!.id]);
   });
 
   it('returns cleaned, verified fields and caches briefly', async () => {

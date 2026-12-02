@@ -5,7 +5,8 @@ import type { OnPriceChange, PriceChange } from '@/lib/types';
 import {
   AMAZON_CHECK_INTERVAL_MS, BLOCKED_AFTER, CHECK_INTERVAL_MS, ERROR_BACKOFF_BASE_MS, ERROR_BACKOFF_MAX_MS, EXTRACT_TIMEOUT_MS, UNSUPPORTED_AFTER,
 } from './caps';
-import { amazonProductUrl, hasAffiliateParams, isAmazonHost, isRedirectLink, REDIRECT_LINK_MESSAGE } from './cleanUrl';
+import { amazonProductUrl, amazonUnread, hasAffiliateParams, isRedirectLink, REDIRECT_LINK_MESSAGE } from './cleanUrl';
+import { instanceCurrency } from './currency';
 import { ingestDeps } from './deps';
 import { BlockedError, failReasonOf, GoneError, PageTooLargeError, RobotCheckError, safeMessage } from './errors';
 import type { Extracted } from './adapters/types';
@@ -19,8 +20,8 @@ export function nextInterval(amazon = false): number {
   return Math.round(amazon ? AMAZON_CHECK_INTERVAL_MS * (1 + Math.random() * 0.2) : CHECK_INTERVAL_MS * (0.8 + Math.random() * 0.4));
 }
 
-/** v0.22: an Amazon listing Pricekin never fetches (not a `/dp/<ASIN>` page on a read store). */
-const unreadableAmazon = (url: string) => isAmazonHost(new URL(url).hostname) && !amazonProductUrl(url);
+/** v0.22: an Amazon listing Pricekin never fetches (not a `/dp/<ASIN>` page on the read store of the instance currency). */
+const unreadableAmazon = async (url: string) => amazonUnread(url, await instanceCurrency());
 
 /** Exponential error backoff with jitter. */
 export function backoff(failCount: number): number {
@@ -44,7 +45,7 @@ export function backoff(failCount: number): number {
 export async function checkListing(listingId: string, signal: AbortSignal, deps: { notify?: OnPriceChange } = {}): Promise<void> {
   const [l] = await query<Row>('select id, product_id, retailer, url, external_id, status, fail_count, too_large_count from listings where id = $1', [listingId]);
   if (!l || (l.status !== 'ok' && l.status !== 'error')) return;
-  if (unreadableAmazon(l.url)) {
+  if (await unreadableAmazon(l.url)) {
     await pool.query("update listings set status = 'unsupported', fail_reason = 'amazon', last_checked_at = now(), next_check_at = 'infinity' where id = $1", [l.id]);
     return;
   }
@@ -156,13 +157,15 @@ async function recordFailure(l: Row, err: unknown): Promise<void> {
  * @throws HttpError not_found (no such listing, or not theirs), conflict (not unsupported, or an Amazon page we don't read).
  */
 export async function recheckListing(listingId: string, viewer: { userId: string; role: 'admin' | 'member' }): Promise<void> {
-  const [l] = await query<{ status: string; url: string }>(
-    `select l.status, l.url from listings l
+  const [l] = await query<{ status: string; url: string; recent: boolean }>(
+    `select l.status, l.url, coalesce(l.last_checked_at > now() - make_interval(secs => $4::float8), false) as recent from listings l
       where l.id = $1 and ($3 or exists (select 1 from listing_trackers t where t.listing_id = l.id and t.user_id = $2))`,
-    [listingId, viewer.userId, viewer.role === 'admin'],
+    [listingId, viewer.userId, viewer.role === 'admin', AMAZON_CHECK_INTERVAL_MS / 1000],
   );
   if (!l) throw new HttpError('not_found');
-  if (unreadableAmazon(l.url)) throw new HttpError('conflict', 409, 'Pricekin reads only Amazon product pages');
+  if (await unreadableAmazon(l.url)) throw new HttpError('conflict', 409, 'Pricekin reads only Amazon product pages');
+  // v0.22: Amazon at most every 12 h, Check again included
+  if (amazonProductUrl(l.url) && l.recent) throw new HttpError('conflict', 409, 'this Amazon page was checked in the last 12 hours');
   const rows = await query(
     `update listings set status = 'error', fail_count = 0, too_large_count = $2, next_check_at = now()
       where id = $1 and status = 'unsupported' returning 1`,

@@ -319,6 +319,33 @@ describe('v0.18 unsupported', () => {
     expect((e.next_check_at.getTime() - Date.now()) / 3600_000).toBeGreaterThanOrEqual(11.99);
   });
 
+  it('review: Check again refuses an Amazon page checked in the last 12 h; an older one gets its one more check', async () => {
+    const [p] = await query<{ id: string }>("insert into products (title) values ('amz') returning id");
+    const [l] = await query<{ id: string }>(
+      `insert into listings (product_id, retailer, url, status, external_id, last_checked_at, next_check_at)
+       values ($1, 'amazon.com', 'https://www.amazon.com/dp/B0AMZ00003', 'unsupported', 'B0AMZ00003', now() - interval '2 hours', 'infinity') returning id`,
+      [p!.id],
+    );
+    const [admin] = await query<{ id: string }>("insert into users (email, display_name, password_hash, status, role) values ($1, 'A', 'x', 'active', 'admin') returning id", [`amz-admin-${Date.now()}@test`]);
+    await expect(recheckListing(l!.id, { userId: admin!.id, role: 'admin' })).rejects.toMatchObject({ code: 'conflict', message: expect.stringMatching(/12 hours/) });
+    await query("update listings set last_checked_at = now() - interval '13 hours' where id = $1", [l!.id]);
+    await recheckListing(l!.id, { userId: admin!.id, role: 'admin' });
+    expect((await row(l!.id)).status).toBe('error');
+  });
+
+  it('review: an Amazon store that prices in another currency is never fetched (parked like any unread Amazon page)', async () => {
+    const [p] = await query<{ id: string }>("insert into products (title) values ('amz') returning id");
+    const [l] = await query<{ id: string }>(
+      "insert into listings (product_id, retailer, url, status) values ($1, 'amazon.co.uk', 'https://www.amazon.co.uk/dp/B0AMZ00004', 'ok') returning id",
+      [p!.id],
+    );
+    let fetched = 0;
+    ingestDeps.extract = async () => { fetched++; return ex(); };
+    await checkListing(l!.id, sig);
+    expect(fetched).toBe(0);
+    expect([(await row(l!.id)).status, await reasonOf(l!.id)]).toEqual(['unsupported', 'amazon']);
+  });
+
   it('v0.22: an Amazon robot check parks the listing blocked at once (never retried around)', async () => {
     const [p] = await query<{ id: string }>("insert into products (title) values ('amz') returning id");
     const [l] = await query<{ id: string }>(
@@ -328,6 +355,8 @@ describe('v0.18 unsupported', () => {
     ingestDeps.extract = async () => { throw new RobotCheckError(); };
     await checkListing(l!.id, sig);
     expect([(await row(l!.id)).status, (await row(l!.id)).fail_count, await never(l!.id), await reasonOf(l!.id)]).toEqual(['blocked', 1, true, 'blocked']);
+    // this marker would make interactive Amazon checks in later files wait 12 h (shared test DB)
+    await query('delete from listings where id = $1', [l!.id]);
   });
 
   it('a product page body over MAX_HTML_BYTES goes unsupported after UNSUPPORTED_AFTER checks, not endless retries', async () => {

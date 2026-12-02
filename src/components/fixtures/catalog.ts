@@ -42,6 +42,7 @@ const PRODUCTS: Record<string, ProductPage> = {
       { id: 'l2', retailer: 'amazon.com', url: null, status: 'blocked', hadAffiliateTag: true, currentCents: 35_999, inStock: true, lastCheckedAt: iso(2 * 3_600_000), viaSearch: true, failReason: 'blocked' },
       { id: 'l3', retailer: 'refurbished-electronics-outlet-store.example.co.uk', url: 'https://refurbished-electronics-outlet-store.example.co.uk/products/wh1000xm6', status: 'ok', hadAffiliateTag: false, currentCents: last('l3'), inStock: true, lastCheckedAt: iso(3 * 3_600_000) },
       { id: 'l6', retailer: 'very-large-catalog-pages.audio-specialists-warehouse.example.com', url: null, status: 'unsupported', hadAffiliateTag: false, currentCents: null, inStock: null, lastCheckedAt: iso(5 * DAY), failReason: 'too_large' },
+      { id: 'l10', retailer: 'amazon.co.uk', url: null, status: 'unsupported', hadAffiliateTag: false, currentCents: null, inStock: null, lastCheckedAt: null, failReason: 'amazon' },
       { id: 'l7', retailer: 'bestbuy.com', url: null, status: 'error', hadAffiliateTag: false, currentCents: null, inStock: null, lastCheckedAt: iso(2 * 3_600_000), failReason: 'no_product' },
     ],
     searchFallback: true,

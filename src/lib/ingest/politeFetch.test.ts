@@ -3,7 +3,7 @@ import { SafeFetchError } from '@/lib/net/safeFetch';
 import { PageTooLargeError } from './errors';
 import { jsonld } from './adapters/jsonld';
 import type { SafeFetch } from '@/lib/types';
-import { BlockedError, GoneError } from './errors';
+import { BlockedError, GoneError, RobotCheckError } from './errors';
 import { createPoliteFetch, PAGE_HEADERS, parseRobots, robotsAllows } from './politeFetch';
 import { readFileSync } from 'node:fs';
 
@@ -34,30 +34,55 @@ describe('robots parsing', () => {
 describe('createPoliteFetch', () => {
   const opts = { hostIntervalMs: 0 };
 
-  it('v0.22 (was L1): only Amazon /dp/<ASIN> pages are fetched; any other Amazon hop is refused before a request', async () => {
-    const calls: string[] = [];
+  it('v0.22: Amazon is reached only from the adapter\'s own /dp/ fetch (amazon: true), same host, product paths only', async () => {
+    const calls: { url: string; amazon?: unknown }[] = [];
     const routes: Record<string, string> = {
       'https://shop.test/to-cart': 'https://www.amazon.com/gp/cart/view.html',
-      'https://shop.test/to-dp': 'https://www.amazon.com/Sony/dp/B09XS7JWHH?th=1',
+      'https://shop.test/to-dp': 'https://www.amazon.com/Sony/dp/B09XS7JWHH?th=1&tag=x-20',
       'https://www.amazon.com/dp/B0SIGNIN01': 'https://www.amazon.com/ap/signin?openid=x',
+      'https://www.amazon.com.au/dp/B0AU000001': 'https://www.amazon.com/dp/B0AU000001',
+      'https://www.amazon.de/dp/B0DE000001': 'https://www.amazon.fr/dp/B0DE000001',
+      'https://www.amazon.com/dp/B0CAPTCHA1': 'https://www.amazon.com/errors/validateCaptcha?amzn=x',
       'https://shop.test/to-jp': 'https://www.amazon.co.jp/dp/B09XS7JWHH',
       'https://shop.test/to-short': 'https://amzn.to/3abc',
     };
-    const spy: SafeFetch = async (url) => {
-      calls.push(url);
+    const spy: SafeFetch = async (url, o) => {
+      calls.push({ url, amazon: (o as Record<string, unknown> | undefined)?.amazon });
       if (routes[url]) return new Response('', { status: 302, headers: { location: routes[url]! } });
       return new Response(url.endsWith('/robots.txt') ? '' : 'page', { status: url.endsWith('/robots.txt') ? 404 : 200 });
     };
     const f = createPoliteFetch(spy, opts);
-    for (const start of ['https://shop.test/to-cart', 'https://shop.test/to-jp', 'https://shop.test/to-short', 'https://www.amazon.com/s?k=sony', 'https://www.amazon.com/dp/shipping/B09XS7JWHH']) {
-      await expect(f(start)).rejects.toThrow(/only Amazon product pages are read/);
+    const refused = /only Amazon product pages are read/;
+    // without the adapter's flag (checkProductUrl of a third-party page, images, ...) no Amazon hop is ever requested
+    for (const start of ['https://shop.test/to-dp', 'https://shop.test/to-cart', 'https://shop.test/to-jp', 'https://shop.test/to-short', 'https://www.amazon.com/dp/B09XS7JWHH']) {
+      await expect(f(start)).rejects.toThrow(refused);
     }
-    expect(calls.filter((u) => /amazon|amzn/.test(u))).toEqual([]);
-    // a /dp/ page that redirects to a sign-in page: the second hop is refused before it's requested
-    await expect(f('https://www.amazon.com/dp/B0SIGNIN01')).rejects.toThrow(/only Amazon product pages are read/);
-    expect(calls.some((u) => u.includes('/ap/signin'))).toBe(false);
-    // a redirect onto a product page is followed
-    expect((await f('https://shop.test/to-dp')).url).toBe('https://www.amazon.com/Sony/dp/B09XS7JWHH?th=1');
+    expect(calls.filter((c) => /amazon|amzn/.test(c.url))).toEqual([]);
+    // with it: non-product paths, other hosts and cross-store hops are refused before they're requested
+    for (const start of ['https://www.amazon.com/s?k=sony', 'https://www.amazon.com/dp/shipping/B09XS7JWHH', 'https://www.amazon.com/dp/B0SIGNIN01', 'https://www.amazon.com.au/dp/B0AU000001', 'https://www.amazon.de/dp/B0DE000001', 'https://shop.test/to-dp']) {
+      await expect(f(start, { amazon: true })).rejects.toThrow(refused);
+    }
+    expect(calls.map((c) => c.url).filter((u) => /signin|amazon\.com\/dp\/B0AU|amazon\.fr|\/s\?|shipping|Sony/.test(u))).toEqual([]);
+    // a hop to the CAPTCHA is the robot check, not a redirect error
+    await expect(f('https://www.amazon.com/dp/B0CAPTCHA1', { amazon: true })).rejects.toBeInstanceOf(RobotCheckError);
+    // the flag never reaches safeFetch; the product page itself loads
+    expect((await f('https://www.amazon.com/dp/B09XS7JWHH', { amazon: true })).url).toBe('https://www.amazon.com/dp/B09XS7JWHH');
+    expect(calls.every((c) => c.amazon === undefined)).toBe(true);
+  });
+
+  it('v0.22: robots.txt redirect hops follow the Amazon rule too', async () => {
+    const calls: string[] = [];
+    const spy: SafeFetch = async (url) => {
+      calls.push(url);
+      if (url === 'https://shop.test/robots.txt') return new Response('', { status: 302, headers: { location: 'https://www.amazon.com/robots.txt' } });
+      if (url === 'https://www.amazon.com/robots.txt') return new Response('', { status: 302, headers: { location: 'https://www.amazon.com/gp/help' } });
+      return new Response('page');
+    };
+    const f = createPoliteFetch(spy, opts);
+    await expect(f('https://shop.test/p')).rejects.toThrow(/only Amazon product pages are read/);
+    expect(calls).toEqual(['https://shop.test/robots.txt']);
+    await expect(f('https://www.amazon.com/dp/B09XS7JWHH', { amazon: true })).rejects.toThrow(/only Amazon product pages are read/);
+    expect(calls).not.toContain('https://www.amazon.com/gp/help');
   });
 
   it('v0.21: sends standard Accept / Accept-Language / Accept-Encoding on robots and page requests, never a UA', async () => {

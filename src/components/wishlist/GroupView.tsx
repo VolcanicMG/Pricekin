@@ -9,7 +9,7 @@ import { AmazonNote, Empty, ExtLink, Panel, ProductImage, Trunc, VerdictBadge } 
 import { filterRows, rowStatus, sortRows, SORTS, type GroupRow, type RowStatus, type SortKey, type StatusFilter } from './giftsLogic';
 import { TypeOptions } from './ItemTypeField';
 import { A9_NOTE, day, groupBy, isNotFound, itemDomId, today, useJumpToItem } from './util';
-import { camelUrlFor } from '@/lib/ingest/cleanUrl';
+import { amazonUnread, camelUrlFor } from '@/lib/ingest/cleanUrl';
 
 type Layout = 'member' | 'all';
 
@@ -180,11 +180,15 @@ function GoalForm({ p, busy, open, submit, onSubmit, children }: {
 /** True when someone else's item can't be taken any more (reserved, bought, or a funded/bought group gift). */
 const isTaken = (i: MemberItem) => (i.mode === 'solo' ? i.claim !== 'none' : i.funded !== 'open');
 
-/** The item's price and deal verdict, or a quiet hint for why there isn't one. Amazon links add a history link. */
+/**
+ * The item's price and deal verdict, or a quiet hint for why there isn't one: an Amazon link Pricekin doesn't read
+ * (v0.22: other store or currency, not a `/dp/` page) is "Price unavailable"; Amazon links add a history link.
+ */
 function PriceLine({ item, link = false }: { item: Pick<OwnerItem, 'url' | 'product'>; link?: boolean }) {
   if (item.product?.cents != null) return <span className="row ai-price"><span className="mono">{money(item.product.cents)}</span>{item.product.verdict !== 'unknown' && <VerdictBadge verdict={item.product.verdict} />}{item.product.viaSearch && <ViaSearch />}</span>;
   const camel = item.url ? camelUrlFor(item.url) : null;
-  const hint = item.url ? 'Checking price…' : 'No store link yet';
+  const unread = !!item.url && amazonUnread(item.url, 'USD');
+  const hint = !item.url ? 'No store link yet' : unread ? 'Price unavailable' : 'Checking price…';
   return <span className="small dim ai-hint">{hint}{link && camel && <> <ExtLink url={camel}>History ↗</ExtLink></>}</span>;
 }
 

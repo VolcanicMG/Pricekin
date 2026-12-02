@@ -4,7 +4,7 @@ import { SafeFetchError } from '@/lib/net/safeFetch';
 import type { SafeFetch } from '@/lib/types';
 import { MAX_HTML_BYTES } from '../caps';
 import { BlockedError, failReasonOf, PageTooLargeError, RobotCheckError } from '../errors';
-import { createPoliteFetch } from '../politeFetch';
+import { createPoliteFetch, type PoliteFetch } from '../politeFetch';
 import { AMAZON_MAX_BYTES, amazonFromHtml, decodeEntities } from './amazon';
 import { extract, pickAdapter } from './index';
 
@@ -83,6 +83,54 @@ describe('amazon adapter (v0.22)', () => {
     const euros = PAGE.replaceAll('<span class="a-price-symbol">$</span>', '<span class="a-price-symbol">EUR</span>')
       .replace('<span class="a-offscreen">$79.99</span>', '<span class="a-offscreen">EUR 79.99</span>').replace('"currencySymbol":"$"', '"currencySymbol":"EUR"');
     expect(read(euros)).toBeNull();
+  });
+
+  it('review: the earliest price-to-pay span wins, whatever its class name', () => {
+    const earlier = '<span class="a-price apexPriceToPay" data-a-size="xl"><span class="a-offscreen">$74.99</span></span>';
+    const html = PAGE.replace(TO_PAY, `${earlier}${TO_PAY}`).replace('twister-plus-buying-options-price-data', 'x');
+    expect(read(html)?.priceCents).toBe(7499);
+  });
+
+  it('review: the price is read only inside its own a-price element, never a neighbouring unit or list price', () => {
+    // the desktop price-to-pay element with no readable digits, followed at once by a per-unit price
+    const empty = `${TO_PAY} data-a-size="xl"><span class="a-offscreen"> </span></span>`
+      + '<span class="a-price a-text-price" data-a-size="mini"><span class="a-offscreen">$0.80</span><span class="a-price-whole">0</span><span class="a-price-fraction">80</span></span>';
+    const i = PAGE.indexOf(TO_PAY, PAGE.indexOf('id="corePriceDisplay_desktop_feature_div"'));
+    const j = PAGE.indexOf('<span id="taxInclusiveMessage"', i);
+    const html = PAGE.slice(0, i) + empty + PAGE.slice(j);
+    expect(html).toContain('$0.80');
+    // the core block yields nothing, so the buy-box JSON alone gives the price
+    expect(read(html)?.priceCents).toBe(7999);
+    expect(read(html.replace('twister-plus-buying-options-price-data', 'x'))).toBeNull();
+  });
+
+  it('review: buy-box JSON present but rejected (subscribe-and-save, not NEW, unparseable) means no price', () => {
+    expect(read(PAGE.replace('"buyingOptionType":"NEW"', '"buyingOptionType":"SNS"'))).toBeNull();
+    expect(read(PAGE.replace(',"buyingOptionType":"NEW"', ''))).toBeNull();
+    expect(read(PAGE.replace('{"desktop_buybox_group_1"', '{oops'))).toBeNull();
+  });
+
+  it('review: a 503 (Amazon\'s automated-access page) is a robot check; the body is never read', async () => {
+    const safe: SafeFetch = async (url) => (url === DP ? new Response('<html>busy</html>', { status: 503 }) : new Response('nf', { status: 404 }));
+    const err = await extract(new URL(DP), createPoliteFetch(safe, { hostIntervalMs: 0 }), sig(), 'USD').catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(RobotCheckError);
+    expect(failReasonOf(err)).toBe('blocked');
+  });
+
+  it('review: a page that lands on another Amazon store gives no data (its currency would be wrong)', async () => {
+    const au = 'https://www.amazon.com.au/dp/B09B8V1LZ3';
+    const f: PoliteFetch = async () => Object.defineProperty(new Response(PAGE), 'url', { value: DP });
+    await expect(extract(new URL(au), f, sig(), 'AUD')).rejects.toThrow(/another Amazon store/);
+  });
+
+  it('review: the adapter asks politeFetch for the Amazon hop rule (amazon: true)', async () => {
+    const seen: unknown[] = [];
+    const f: PoliteFetch = async (_u, o) => {
+      seen.push(o?.amazon);
+      return Object.defineProperty(new Response(PAGE), 'url', { value: DP });
+    };
+    await extract(new URL(DP), f, sig(), 'USD');
+    expect(seen).toEqual([true]);
   });
 
   it('a page whose ASIN differs from the URL (or has none) gives no data', async () => {

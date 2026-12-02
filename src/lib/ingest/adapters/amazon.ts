@@ -64,10 +64,32 @@ function priceOf(text: string): Price | null {
   return cents === null ? null : { cents, symbol: t.replace(/[\d.,\s]/g, '') };
 }
 
+/** The whole `<span>` element starting at `start` (nested spans counted), within `max` chars; '' if it doesn't close. */
+function spanElement(html: string, start: number, max = 2000): string {
+  const end = Math.min(html.length, start + max);
+  let depth = 0;
+  for (let i = start; i < end;) {
+    const open = html.indexOf('<span', i);
+    const close = html.indexOf('</span>', i);
+    if (close < 0 || close >= end) return '';
+    if (open >= 0 && open < close) {
+      depth++;
+      i = open + 5;
+    } else {
+      depth--;
+      i = close + 7;
+      if (depth <= 0) return html.slice(start, i);
+    }
+  }
+  return '';
+}
+
+const TO_PAY = ['priceToPay', 'apexPriceToPay', 'apex-pricetopay-value'];
+
 /**
- * The buy box's price-to-pay from the core price block: the `a-price` whose class has `priceToPay` /
- * `apex-pricetopay-value` (never the struck
- * List/Typical/Was price or a per-unit price, which are separate spans). Its `a-offscreen` text, else symbol + whole + fraction.
+ * The buy box's price-to-pay from the core price block: the earliest `a-price` span whose class has `priceToPay`,
+ * `apexPriceToPay` or `apex-pricetopay-value`, read only inside that one element (never the struck List/Typical/Was
+ * price or a per-unit price, which are other spans). Its `a-offscreen` text, else symbol + whole + fraction.
  */
 function corePrice(html: string): Price | null {
   let core = -1;
@@ -78,14 +100,19 @@ function corePrice(html: string): Price | null {
   if (core < 0) return null;
   const block = html.slice(core, core + 40_000);
   let at = -1;
-  for (const cls of ['priceToPay', 'apexPriceToPay', 'apex-pricetopay-value']) {
-    for (let i = block.indexOf(cls); i >= 0 && at < 0; i = block.indexOf(cls, i + 1)) {
-      const c = attr(tagAround(block, i), 'class');
-      if (c && c.split(/\s+/).includes(cls)) at = i;
+  for (const cls of TO_PAY) {
+    for (let i = block.indexOf(cls); i >= 0 && (at < 0 || i < at); i = block.indexOf(cls, i + 1)) {
+      const tag = tagAround(block, i);
+      const c = attr(tag, 'class');
+      if (tag.startsWith('<span') && c && c.split(/\s+/).includes(cls)) {
+        at = i;
+        break;
+      }
     }
   }
   if (at < 0) return null;
-  const span = block.slice(at, at + 2000);
+  const span = spanElement(block, block.lastIndexOf('<', at));
+  if (!span) return null;
   const offscreen = textAfter(span, 'class="a-offscreen"');
   const off = offscreen ? priceOf(offscreen) : null;
   if (off) return off;
@@ -98,10 +125,13 @@ function corePrice(html: string): Price | null {
   return cents === null ? null : { cents, symbol: (sym ?? '').trim() };
 }
 
-/** The first buy-box group's price from the `twister-plus-buying-options-price-data` JSON, else null. */
-function twisterPrice(html: string): Price | null {
+/**
+ * The first buy-box group's price from the `twister-plus-buying-options-price-data` JSON: 'absent' when the page has
+ * none, null when it's there but unusable (unparseable, not a NEW offer, e.g. subscribe-and-save, or no price).
+ */
+function twisterPrice(html: string): Price | null | 'absent' {
   const i = html.indexOf('twister-plus-buying-options-price-data');
-  if (i < 0) return null;
+  if (i < 0) return 'absent';
   const gt = html.indexOf('>', i);
   const end = gt < 0 ? -1 : html.indexOf('</', gt);
   if (end < 0 || end - gt > 64 * 1024) return null;
@@ -113,7 +143,7 @@ function twisterPrice(html: string): Price | null {
   }
   const group = (data as { desktop_buybox_group_1?: unknown })?.desktop_buybox_group_1;
   const first = Array.isArray(group) ? (group[0] as { priceAmount?: unknown; currencySymbol?: unknown; buyingOptionType?: unknown }) : null;
-  if (!first || (first.buyingOptionType !== undefined && first.buyingOptionType !== 'NEW')) return null;
+  if (!first || first.buyingOptionType !== 'NEW') return null;
   const cents = typeof first.priceAmount === 'number' ? toCents(first.priceAmount) : null;
   return cents === null ? null : { cents, symbol: typeof first.currencySymbol === 'string' ? first.currencySymbol.trim() : '' };
 }
@@ -194,7 +224,10 @@ export function amazonFromHtml(html: string, u: URL, currency: string): Omit<Ext
   const title = cleanText(textAfter(page, 'id="productTitle"'), 300);
   if (!title) return null;
   const a = corePrice(page);
-  const b = twisterPrice(page);
+  const t = twisterPrice(page);
+  // buy-box data present but rejected: the core price can't be cross-checked, so no price
+  if (t === null) return null;
+  const b = t === 'absent' ? null : t;
   if (a && b && a.cents !== b.cents) return null;
   const price = a ?? b;
   if (!price || !(SYMBOLS[currency] ?? []).includes(price.symbol)) return null;
@@ -229,10 +262,17 @@ export const amazon: Adapter = {
     if (store !== currency) throw new Error(`no usable price: ${retailerOf(canonical)} prices in ${store}, not ${currency}`);
     let res: Response;
     try {
-      res = await f(canonical, { signal, maxBytes: AMAZON_MAX_BYTES });
+      res = await f(canonical, { signal, maxBytes: AMAZON_MAX_BYTES, amazon: true });
     } catch (err) {
       if (err instanceof SafeFetchError && err.reason === 'too_large') throw new PageTooLargeError(err.message);
+      // Amazon serves its automated-access page as a 503: a robot check (S-rules: never retried around)
+      if (err instanceof Error && /^HTTP 503 /.test(err.message)) throw new RobotCheckError();
       throw err;
+    }
+    // a hop onto another Amazon store would price in its currency (politeFetch refuses it too)
+    if (retailerOf(res.url || canonical) !== retailerOf(canonical)) {
+      void res.body?.cancel().catch(() => {});
+      throw new Error('no usable price: redirected to another Amazon store');
     }
     const html = await readText(res, AMAZON_MAX_BYTES);
     // S-rules: never solved or retried around

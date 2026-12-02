@@ -202,6 +202,23 @@ export function amazonProductUrl(url: string): string | null {
 }
 
 /**
+ * v0.22: true when Pricekin reads this Amazon link: a product page (`amazonProductUrl`) on the store that prices in
+ * `currency` (the instance currency; the UI passes USD, as `money()` does).
+ */
+export function amazonReadable(url: string, currency: string): boolean {
+  return amazonProductUrl(url) !== null && AMAZON_READ_STORES[retailerOf(url)] === currency;
+}
+
+/** v0.22: an Amazon link Pricekin never reads (other store or currency, not a product page). False for non-Amazon or bad URLs. */
+export function amazonUnread(url: string, currency: string): boolean {
+  try {
+    return isAmazonHost(new URL(url).hostname) && !amazonReadable(url, currency);
+  } catch {
+    return false;
+  }
+}
+
+/**
  * v0.22 politeFetch hop rule: true for an Amazon host unless the hop is a product page (`[/<slug>]/dp/<ASIN>` on a
  * read store, any query). Every other Amazon path is refused, including as a redirect hop.
  */

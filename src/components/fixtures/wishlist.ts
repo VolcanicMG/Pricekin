@@ -56,7 +56,7 @@ const memberItems: MemberItem[] = [
   // Long list for one member (collapsed sections, "Show more") and the price-hint states: no link, Amazon, other store.
   { ...mbase, id: 'm-10', owner: ana, title: 'Linen apron', mode: 'solo', targetCents: null, viewer: 'member', claim: 'none' },
   { ...mbase, id: 'm-11', owner: ana, title: 'Brass reading lamp', url: 'https://www.target.com/p/brass-reading-lamp/-/A-90210', mode: 'solo', targetCents: null, viewer: 'member', claim: 'none' },
-  { ...mbase, id: 'm-12', owner: ana, title: 'Kettle', url: 'https://www.amazon.com/dp/B07YQ2RHRB', mode: 'solo', targetCents: null, viewer: 'member', claim: 'bought' },
+  { ...mbase, id: 'm-12', owner: ana, title: 'Kettle', url: 'https://www.amazon.co.uk/dp/B07YQ2RHRB', mode: 'solo', targetCents: null, viewer: 'member', claim: 'bought' },
   { ...mbase, id: 'm-13', owner: ana, title: 'Candle set', mode: 'solo', targetCents: null, viewer: 'member', claim: 'none' },
   { ...mbase, id: 'm-14', owner: ana, title: 'Tea sampler', mode: 'solo', targetCents: null, viewer: 'member', claim: 'none' },
 ];

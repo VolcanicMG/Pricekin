@@ -2,11 +2,12 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { SafeFetchError, vetUrl } from '@/lib/net/safeFetch';
 import type { SafeFetch } from '@/lib/types';
 import { FETCH_CONCURRENCY, HOST_INTERVAL_MS, MAX_HTML_BYTES } from './caps';
-import { amazonHopRefused } from './cleanUrl';
-import { BlockedError, GoneError } from './errors';
+import { amazonHopRefused, isAmazonHost } from './cleanUrl';
+import { BlockedError, GoneError, RobotCheckError } from './errors';
 
 /** Options a polite fetch forwards to `safeFetch`. */
-export type PoliteOpts = { method?: 'GET' | 'POST'; body?: string; headers?: Record<string, string>; maxBytes?: number; signal?: AbortSignal };
+/** `amazon`: v0.22, set only by the Amazon adapter for its canonical `/dp/` URL; without it every Amazon hop is refused. */
+export type PoliteOpts = { method?: 'GET' | 'POST'; body?: string; headers?: Record<string, string>; maxBytes?: number; signal?: AbortSignal; amazon?: boolean };
 /** Rate-limited, robots-respecting fetch. Resolves only with 2xx (`res.url` = the URL after redirects); throws BlockedError/GoneError/Error otherwise. */
 export type PoliteFetch = (url: string, opts?: PoliteOpts) => Promise<Response>;
 
@@ -101,6 +102,18 @@ export function robotsAllows(rules: Rules, pathAndQuery: string, budget: { steps
   return d < 0 || a >= d;
 }
 
+/**
+ * v0.22 Amazon hop rule (pages and robots.txt). Amazon hosts are reachable only from a fetch the Amazon adapter started
+ * (`amazon`), on the start host, and only on paths `allowed` accepts; a hop to `/errors/validateCaptcha` is the robot check.
+ */
+function guardAmazonHop(u: URL, start: URL, amazon: boolean | undefined, allowed: (u: URL) => boolean): void {
+  if (!isAmazonHost(u.hostname)) return;
+  if (amazon && u.pathname.startsWith('/errors/validateCaptcha')) throw new RobotCheckError();
+  if (!amazon || u.hostname !== start.hostname || !allowed(u)) {
+    throw new SafeFetchError('redirect', `${u.host} page not followed (only Amazon product pages are read, from their own URL)`);
+  }
+}
+
 /** Evicts expired entries, then the oldest, so a map never exceeds MAP_CAP. */
 function boundedSet<V>(m: Map<string, V>, k: string, v: V, expired: (v: V) => boolean): void {
   if (m.size >= MAP_CAP) {
@@ -191,12 +204,13 @@ export function createPoliteFetch(
     }
   };
 
-  const robotsFor = async (u: URL, signal?: AbortSignal): Promise<Rules | 'blocked'> => {
+  const robotsFor = async (u: URL, signal?: AbortSignal, amazon?: boolean): Promise<Rules | 'blocked'> => {
     const hit = robots.get(u.origin);
     if (hit && hit.expires > now()) return hit.rules;
     let rules: Rules | 'blocked';
     try {
-      const res = await follow(new URL('/robots.txt', u.origin), { signal, maxBytes: 512 * 1024, headers: { ...PAGE_HEADERS } });
+      const start = new URL('/robots.txt', u.origin);
+      const res = await follow(start, { signal, maxBytes: 512 * 1024, headers: { ...PAGE_HEADERS } }, async (h) => guardAmazonHop(h, start, amazon, (x) => x.pathname === '/robots.txt'));
       rules = parseRobots(await res.text());
     } catch (err) {
       if (err instanceof GoneError) rules = { allow: [], disallow: [] };
@@ -208,10 +222,10 @@ export function createPoliteFetch(
   };
 
   /** Throws BlockedError unless robots.txt for this hop's origin allows its path. */
-  const assertAllowed = async (u: URL, signal?: AbortSignal): Promise<void> => {
+  const assertAllowed = async (u: URL, signal?: AbortSignal, amazon?: boolean): Promise<void> => {
     let rules: Rules | 'blocked';
     try {
-      rules = await robotsFor(u, signal);
+      rules = await robotsFor(u, signal, amazon);
     } catch (err) {
       // a huge robots.txt is not the page being too large (v0.18 `unsupported` counts only the page)
       if (err instanceof SafeFetchError && err.reason === 'too_large') throw new Error(`robots.txt too large for ${u.host}`);
@@ -230,10 +244,12 @@ export function createPoliteFetch(
     if (!allowed) throw new BlockedError(`robots.txt disallows ${u.host}`);
   };
 
-  return (url, opts = {}) =>
-    follow(new URL(url), { maxBytes: MAX_HTML_BYTES, ...opts, headers: { ...PAGE_HEADERS, ...opts.headers } }, async (u) => {
-      // v0.22: on Amazon only /dp/<ASIN> product pages are fetched, on every hop
-      if (amazonHopRefused(u)) throw new SafeFetchError('redirect', `${u.host} page not followed (only Amazon product pages are read)`);
-      await assertAllowed(u, opts.signal);
+  return (url, { amazon, ...opts } = {}) => {
+    const start = new URL(url);
+    return follow(start, { maxBytes: MAX_HTML_BYTES, ...opts, headers: { ...PAGE_HEADERS, ...opts.headers } }, async (u) => {
+      // v0.22: Amazon only from the adapter's own /dp/<ASIN> fetch, same host, on every hop
+      guardAmazonHop(u, start, amazon, (x) => !amazonHopRefused(x));
+      await assertAllowed(u, opts.signal, amazon);
     });
+  };
 }

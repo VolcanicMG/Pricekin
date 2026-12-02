@@ -165,7 +165,7 @@ function Listings({ product }: { product: ProductPage }) {
           {l.hadAffiliateTag && <span className="badge" title="Tracking or affiliate parameters removed" aria-description="Tracking or affiliate parameters removed">link cleaned</span>}
         </div>
         <span className="dim small mono">checked {when(l.lastCheckedAt, true)}</span>
-        <CheckReason status={l.status} failReason={l.failReason} retailer={l.retailer} searchFallback={product.searchFallback} admin={me.data?.role === 'admin'} />
+        <CheckReason status={l.status} failReason={l.failReason} retailer={l.retailer} searchFallback={product.searchFallback} admin={me.data?.role === 'admin'} currency={product.deal.currency} />
         {l.status === 'unsupported' && !AMAZON_RETAILER.test(l.retailer) && canRecheck(l.id) && <RecheckButton listingId={l.id} />}
       </li>
     );

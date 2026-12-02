@@ -175,7 +175,7 @@ describe('POST /api/track', () => {
     expect(ids).toContain(joined.listingId);
   });
 
-  it('migration 014 moves 012-parked Amazon /dp/ listings back to checking (counts cleared, due now); others stay parked', async () => {
+  it('migration 014 revives 012-parked Amazon /dp/ listings of the instance currency (path only); others stay parked', async () => {
     const u = await signedIn();
     const [p] = await query<{ id: string }>("insert into products (title) values ('amz parked') returning id");
     const park = async (retailer: string, path: string, reason: string | null = 'amazon') => (await query<{ id: string }>(
@@ -184,20 +184,37 @@ describe('POST /api/track', () => {
       [p!.id, retailer, `https://www.${retailer}${path}`, reason, u.id],
     ))[0]!.id;
     const k = String(n).padStart(6, '0');
+    const sql = readFileSync(new URL('../../../db/migrations/014_amazon_product_pages.sql', import.meta.url), 'utf8');
+    const run014 = async () => {
+      for (const stmt of sql.split(';').map((x) => x.replace(/^\s*--.*$/gm, '').trim()).filter((x) => /^update\b/.test(x))) await query(stmt);
+    };
+    const state = async (ids: string[]) => Object.fromEntries((await query<{ id: string; status: string; fail_count: number; too_large_count: number; fail_reason: string | null; due: boolean }>(
+      'select id, status, fail_count, too_large_count, fail_reason, next_check_at <= now() as due from listings where id = any($1::uuid[])', [ids],
+    )).map((r) => [r.id, r]));
+
     const dp = await park('amazon.com', `/Ray-Ban-Meta/dp/B0RB${k}?th=1`);
-    const gp = await park('amazon.co.uk', `/gp/product/B0GP${k}`);
+    const gp = await park('amazon.com', `/gp/product/B0GP${k}`);
+    const query1 = await park('amazon.com', `/s?k=x&ref=/dp/B0QQ${k}`);
+    const uk = await park('amazon.co.uk', `/dp/B0UK${k}`);
+    const de = await park('amazon.de', `/dp/B0DE${k}`);
     const jp = await park('amazon.co.jp', `/dp/B0JP${k}`);
     const big = await park('shop-big.test', '/p/huge', 'too_large');
-    const sql = readFileSync(new URL('../../../db/migrations/014_amazon_product_pages.sql', import.meta.url), 'utf8');
-    for (const stmt of sql.split(';').map((x) => x.replace(/^\s*--.*$/gm, '').trim()).filter((x) => /^update\b/.test(x))) await query(stmt);
-    const rows = await query<{ id: string; status: string; fail_count: number; too_large_count: number; fail_reason: string | null; due: boolean }>(
-      'select id, status, fail_count, too_large_count, fail_reason, next_check_at <= now() as due from listings where id = any($1::uuid[])',
-      [[dp, gp, jp, big]],
-    );
-    const by = Object.fromEntries(rows.map((r) => [r.id, r]));
+    await run014();
+    let by = await state([dp, gp, query1, uk, de, jp, big]);
     for (const id of [dp, gp]) expect(by[id]).toMatchObject({ status: 'ok', fail_count: 0, too_large_count: 0, fail_reason: null, due: true });
-    expect(by[jp]).toMatchObject({ status: 'unsupported', fail_reason: 'amazon', due: false });
+    for (const id of [query1, uk, de, jp]) expect(by[id]).toMatchObject({ status: 'unsupported', fail_reason: 'amazon', due: false });
     expect(by[big]).toMatchObject({ status: 'unsupported', fail_reason: 'too_large', due: false });
+
+    // an EUR instance revives the EUR stores instead
+    await query("insert into app_settings (key, value) values ('currency', '\"eur\"') on conflict (key) do update set value = excluded.value");
+    try {
+      await run014();
+      by = await state([uk, de]);
+      expect(by[de]).toMatchObject({ status: 'ok', due: true });
+      expect(by[uk]).toMatchObject({ status: 'unsupported' });
+    } finally {
+      await query("delete from app_settings where key = 'currency'");
+    }
   });
 
   it('C1-2: a later paster\'s tagged URL does not flag an existing clean listing', async () => {
