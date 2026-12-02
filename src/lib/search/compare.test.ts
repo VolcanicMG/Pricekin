@@ -376,14 +376,15 @@ describe('H1: an attached listing stays private to its trackers', () => {
     expect(await drops(grabber.id)).toHaveLength(1);
   });
 
-  it("publishes after 30 days when its page GTIN equals the product's trusted gtin", async () => {
+  it("a page GTIN equal to the product's trusted gtin publishes nothing (it is copyable from the product page)", async () => {
     const g = freshGtin();
     const h = await hostile({ trustedGtin: g, pageGtin: g });
+    const grabber = await grabbed(h.owner, h.p.id);
     await age(h.listingId);
-    expect(await seen(h.p.id, h.owner.id, h.retailer)).toBe(true);
-    const other = await hostile({ trustedGtin: freshGtin() });
-    await age(other.listingId);
-    expect(await seen(other.p.id, other.owner.id, other.retailer)).toBe(false);
+    expect(await query('select page_gtin from listings where id = $1', [h.listingId])).toEqual([{ page_gtin: g }]);
+    expect(await seen(h.p.id, h.owner.id, h.retailer)).toBe(false);
+    await onPriceChange({ productId: h.p.id, productIds: [h.p.id], listingId: h.listingId, retailer: h.retailer, inStock: true, observedAt: new Date(), previousCents: 1_000, cents: 500 });
+    expect(await drops(grabber.id)).toHaveLength(0);
   });
 });
 

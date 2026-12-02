@@ -7,17 +7,15 @@ const COLUMN = /^[a-z_][a-z0-9_]*\.[a-z_][a-z0-9_]*$/;
 /**
  * v0.23: a listing others may ever see (30-day publication) and that may alert grabbers. Plain tracked listings
  * (`origin = 'track'`) always; an "Add this store" listing (`origin = 'attach'`) only when its retailer is admin-trusted
- * (`trusted_retailers`) or its own page's GTIN equals the product's trusted `gtin`. Otherwise it stays private to its
- * creator and trackers (a page author controls every field the match scored).
+ * (`trusted_retailers`). Otherwise it stays private to its creator and trackers: a page author controls every field the
+ * match scored, including a GTIN copied from the product page.
  * @param alias Alias of the `listings` row in the surrounding query (default `l`).
  * @returns A parenthesized boolean SQL expression.
  */
 export function publishedListing(alias = 'l'): string {
   if (!IDENT.test(alias)) throw new Error('publishedListing: bad alias');
   return `(${alias}.origin = 'track'`
-    + ` or exists (select 1 from app_settings ts where ts.key = 'trusted_retailers' and jsonb_typeof(ts.value) = 'array' and ts.value ? ${alias}.retailer)`
-    + ` or exists (select 1 from products tp where tp.id = ${alias}.product_id and tp.gtin is not null and ${alias}.page_gtin is not null`
-    + ` and lpad(tp.gtin, 14, '0') = lpad(${alias}.page_gtin, 14, '0')))`;
+    + ` or exists (select 1 from app_settings ts where ts.key = 'trusted_retailers' and jsonb_typeof(ts.value) = 'array' and ts.value ? ${alias}.retailer))`;
 }
 
 /**

@@ -77,7 +77,7 @@ export async function trackUrl(url: string, userId: string, target?: TrackTarget
         `insert into price_points (listing_id, observed_at, price_cents, in_stock) values ($1, now(), $2, $3) on conflict do nothing`,
         [l.id, target.page.priceCents, target.page.inStock],
       );
-      // v0.23: private to its creator/trackers unless publishedListing() says otherwise (trusted store or trusted GTIN)
+      // v0.23: private to its creator/trackers unless its store is trusted (publishedListing); page_gtin is for matching only
       await db.query(
         `update listings set origin = 'attach', page_gtin = $3, last_checked_at = now(),
                 next_check_at = case when status = 'ok' then now() + make_interval(secs => $2::float8) else next_check_at end where id = $1`,
