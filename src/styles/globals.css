@@ -247,13 +247,6 @@ dialog::backdrop { background: rgba(43, 29, 31, 0.45); }
 .search-input { min-height: 48px; font-size: 17px; flex-basis: 200px; }
 .search-input::placeholder { font-family: var(--font-mono); font-size: 15px; color: var(--text-3); }
 .chip { text-transform: none; letter-spacing: 0.02em; }
-.result-row { display: flex; align-items: center; gap: 12px; padding: 12px 8px; }
-.result-price { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; flex: 0 0 auto; min-width: 0; max-width: 40%; }
-@media (max-width: 520px) { .result-row { flex-wrap: wrap; } .result-price { flex-direction: row; align-items: center; flex-wrap: wrap; max-width: 100%; width: 100%; } }
-/* v0.17 AI result / suggestion cards */
-.ai-card { display: flex; align-items: flex-start; gap: 12px; padding: 12px 8px; min-width: 0; overflow-wrap: anywhere; }
-.ai-retailer { max-width: 16ch; }
-@media (max-width: 380px) { .ai-card > img, .ai-card > div[aria-hidden] { width: 48px !important; height: 48px !important; } }
 .deal-price { font-size: clamp(1.4rem, 8vw, 2.2rem); line-height: 1.1; white-space: nowrap; color: var(--text); }
 .verdict-lg .badge { font-size: 13px; padding: 4px 12px; }
 .reasons { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; color: var(--text-2); font-size: 14px; }
@@ -534,7 +527,6 @@ section > h3.wl-title, .member-sec > summary > h3.wl-title { color: var(--pine-t
 /* v0.18: inline text action (e.g. "try again" in a quiet note) */
 .btn-link { background: none; border: 0; padding: 0; font: inherit; color: var(--accent-text); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
 .btn-link:disabled { opacity: 0.55; cursor: not-allowed; }
-.store-finder { padding: 8px 0 0; border-top: 1px dashed var(--line); }
 .wl-item > .row-between { flex-wrap: nowrap; }
 .wl-item > .row-between > .badge { flex: none; }
 
@@ -542,28 +534,6 @@ section > h3.wl-title, .member-sec > summary > h3.wl-title { color: var(--pine-t
 .check-reason { overflow-wrap: anywhere; }
 .pk-meter { width: 100%; max-width: 360px; height: 8px; accent-color: var(--accent-text); }
 
-/* v0.23 compare stores */
-.compare { container-type: inline-size; min-width: 0; }
-.compare-table th, .compare-table td { padding: 8px 6px; }
-.compare-table th { white-space: nowrap; }
-.compare-table .badge { white-space: nowrap; }
-.compare-store { min-width: 180px; }
-.compare-title { overflow-wrap: anywhere; }
-.compare-cheapest td:first-child { box-shadow: inset 3px 0 0 var(--pine-text); padding-left: 10px; }
-.compare-less { color: var(--buy-text); }
-.compare-others > summary { cursor: pointer; color: var(--text-2); }
-/* cards whenever the panel itself is narrow (phones, wishlist items) */
-@container (max-width: 759.98px) {
-  .compare-table thead { display: none; }
-  .compare-table, .compare-table tbody { display: block; }
-  .compare-table tr { display: block; padding: 10px 0; border-bottom: 1px solid var(--line); }
-  .compare-table td { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; min-width: 0; max-width: none; padding: 2px 0; border: 0; }
-  .compare-table td::before { content: attr(data-label); flex: none; font-size: 12px; color: var(--text-3); }
-  .compare-table td.compare-store::before, .compare-table td.compare-action::before { content: none; }
-  .compare-table td.compare-action { padding-top: 6px; }
-  .compare-table tr.compare-cheapest { box-shadow: inset 3px 0 0 var(--pine-text); padding-left: 10px; }
-  .compare-cheapest td:first-child { box-shadow: none; padding-left: 0; }
-}
 /* Phones: the bigger item image keeps its row with the badge; the title takes its own full-width line. */
 @media (max-width: 480px) {
   .wl-item > .row-between { flex-wrap: wrap; }

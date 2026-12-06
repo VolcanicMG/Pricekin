@@ -49,5 +49,9 @@ function singular(w: string): string {
 export function guessCategory(title: string): Category | undefined {
   const s = ` ${title.normalize('NFC').toLowerCase()} `;
   const words = s.split(/[^\p{L}\p{N}'-]+/u).map((t) => t.replace(/^[-']+|[-']+$/g, '')).filter(Boolean);
-  return CATEGORIES.find((c) => CATEGORY_KEYWORDS[c].some((k) => (k.includes(' ') ? s.includes(` ${k}`) : words.some((w) => w === k || singular(w) === k))));
+  return (
+    CATEGORIES.find((c) => CATEGORY_KEYWORDS[c].some((k) => (k.includes(' ') ? s.includes(` ${k}`) : words.some((w) => w === k || singular(w) === k)))) ??
+    // Big screens and TV panel types are TVs even with no keyword ("Hisense 55 inch U8").
+    (/\b(?:[4-9]\d|1\d\d)\s*(?:-|\s)?(?:inch|in\b|")|\b(?:mini[\s-]?led|qled|oled)\b/.test(s) ? 'tv' : undefined)
+  );
 }

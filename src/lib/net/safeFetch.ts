@@ -30,7 +30,7 @@ const TIMEOUT_MS = 5_000;
 const MAX_TIMEOUT_MS = 10_000;
 const MAX_BYTES = 2 * 1024 * 1024;
 const NEVER_HEADERS = new Set(['cookie', 'proxy-authorization', 'host', 'user-agent']);
-const CRED_HEADERS = new Set(['authorization', 'x-api-key', 'crypto-key']);
+const CRED_HEADERS = new Set(['authorization', 'x-api-key', 'crypto-key', 'x-subscription-token']);
 // S1b: the only hosts that may receive caller credentials (https, default port).
 const AI_HOSTS = new Set(['api.anthropic.com', 'api.openai.com']);
 const PUSH_HOSTS = new Set(['fcm.googleapis.com', 'updates.push.services.mozilla.com']);

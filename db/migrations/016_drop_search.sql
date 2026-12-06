@@ -23,6 +23,9 @@ delete from app_settings where key in ('search_fallback', 'web_search');
 delete from app_secrets where name = 'brave_key';
 
 -- store comparison (015): identity hints and "Add this store" listings
+-- Untrusted attached listings were private (A7); without `origin` they'd turn public, so drop them.
+delete from listings where origin = 'attach' and not exists (
+  select 1 from app_settings ts where ts.key = 'trusted_retailers' and jsonb_typeof(ts.value) = 'array' and ts.value ? retailer);
 alter table listings drop column origin, drop column page_gtin;
 alter table products drop column mpn;
 

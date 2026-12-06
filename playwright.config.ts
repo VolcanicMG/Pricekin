@@ -27,7 +27,6 @@ export default defineConfig({
     { name: 'network', testMatch: /network\.spec\.ts/ },
     { name: 'wishlist', testMatch: /wishlist\.spec\.ts/, use: { ...devices['Desktop Chrome'] } },
     { name: 'tracking', testMatch: /tracking\.spec\.ts/, use: { ...devices['Desktop Chrome'] } },
-    { name: 'saved-search', testMatch: /saved-search\.spec\.ts/, use: { ...devices['Desktop Chrome'] } },
     { name: 'overflow', testMatch: /overflow\.spec\.ts/, use: { ...devices['Desktop Chrome'], viewport: { width: 320, height: 640 } } },
   ],
 });

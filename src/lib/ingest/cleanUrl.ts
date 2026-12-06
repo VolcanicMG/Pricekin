@@ -126,7 +126,7 @@ export function hasAffiliateParams(url: string): boolean {
 
 /**
  * R1: true for a shortener/redirector link (known shortener host, `google.<tld>/url`, or any `cleanUrl` redirector
- * still wrapped). trackUrl, wishlist items and AI discovery refuse these: one could land on an affiliate-tagged store URL.
+ * still wrapped). trackUrl and wishlist items refuse these: one could land on an affiliate-tagged store URL.
  * @param url A URL already passed through `cleanUrl`.
  */
 export function isRedirectLink(url: string): boolean {
