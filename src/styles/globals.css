@@ -320,8 +320,10 @@ details.panel[open] > summary { margin-bottom: 8px; }
 .wl-progress::-moz-progress-bar { background: var(--text-2); }
 /* gifts hub (v0.16) */
 .gifts-tabs { display: flex; flex-wrap: wrap; gap: 4px 16px; border-bottom: 1px solid var(--line-2); min-width: 0; }
-.gifts-tabs a { padding: 8px 2px; font: 600 15px/1.2 var(--font-body); color: var(--text-2); text-decoration: none; }
+.gifts-tabs a { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; padding: 8px 2px; font: 600 15px/1.2 var(--font-body); color: var(--text-2); text-decoration: none; }
 .gifts-tabs a:hover { color: var(--text); }
+.gifts-tabs svg { flex: none; }
+@media (max-width: 440px) { .gifts-tabs { column-gap: 10px; } .gifts-tabs a { gap: 4px; font-size: 14px; } }
 .gifts-tabs a[aria-current='page'] { color: var(--accent-text); box-shadow: inset 0 -3px 0 var(--accent-text); }
 .seg { display: flex; flex-wrap: wrap; gap: 6px; border: 0; padding: 0; margin: 0; min-width: 0; }
 .seg .btn[aria-pressed='true'] { background: var(--accent-soft); border-color: var(--accent-text); color: var(--accent-text); }
