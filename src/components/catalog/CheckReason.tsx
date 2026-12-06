@@ -1,7 +1,5 @@
 'use client';
-import Link from 'next/link';
 import { AMAZON_READ_STORES, AMAZON_RETAILER } from '@/lib/ingest/cleanUrl';
-import { searchEligible } from '@/lib/ingest/searchMatch';
 import type { FailReason, ListingStatus } from '@/lib/types';
 
 const REASON: Record<Exclude<FailReason, 'amazon'>, string> = {
@@ -43,29 +41,10 @@ export function failReasonText(status: ListingStatus, failReason: FailReason | n
   return 'The last price check failed; Pricekin will try again later.';
 }
 
-/** "via search · may lag": this price came from search results, not a page check (v0.20). */
-export function ViaSearch() {
-  return <span className="badge badge-search" title="Read from search engine results for this exact page, not from the store page itself. It may lag the store.">via search · may lag</span>;
-}
-
-/**
- * The failure reason plus, when the search fallback applies, where prices come from instead: "Prices come from search
- * results" when it's on (SearXNG, or Brave with a key), else how to turn it on (admins get the link).
- */
-export function CheckReason({ status, failReason, retailer, searchFallback, admin, currency }: {
-  status: ListingStatus; failReason?: FailReason | null; retailer: string; searchFallback?: boolean; admin?: boolean; currency?: string;
+/** The plain reason a listing's page check failed, or nothing when it's fine. */
+export function CheckReason({ status, failReason, retailer, currency }: {
+  status: ListingStatus; failReason?: FailReason | null; retailer: string; currency?: string;
 }) {
   const reason = failReasonText(status, failReason, retailer, currency);
-  if (!reason) return null;
-  const eligible = searchEligible(status, failReason);
-  return (
-    <p className="small muted check-reason" style={{ margin: 0 }}>
-      {reason}{' '}
-      {eligible && (searchFallback
-        ? 'Prices come from search results instead.'
-        : admin
-          ? <><Link prefetch={false} href="/admin/integrations">Turn on search prices in Admin</Link> to get prices for this store.</>
-          : 'An admin can turn on search prices to get prices for this store.')}
-    </p>
-  );
+  return reason ? <p className="small muted check-reason" style={{ margin: 0 }}>{reason}</p> : null;
 }

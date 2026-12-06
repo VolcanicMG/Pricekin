@@ -74,14 +74,6 @@ describe('day-0 scaffold', () => {
     );
   });
 
-  it('products.search matches full-text and trigram queries (v0.4)', async () => {
-    await query("insert into products (title, brand, category) values ('Sony WH-1000XM5 Headphones', 'Sony', 'audio')");
-    const fts = await query<{ title: string }>("select title from products where search @@ websearch_to_tsquery('english', 'sony headphone')");
-    expect(fts).toHaveLength(1);
-    const trgm = await query<{ title: string }>("select title from products where similarity(title, 'sonny headphnes') > 0.2");
-    expect(trgm).toHaveLength(1);
-  });
-
   it('route() rejects a missing session with 401 unauthenticated', async () => {
     const res = await ok(mutate());
     expect(res.status).toBe(401);

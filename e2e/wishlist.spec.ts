@@ -133,7 +133,7 @@ test('the member logs in and is in the group', async () => {
   await famPage.getByLabel('Email').fill(fam.email);
   await famPage.getByLabel('Password', { exact: true }).fill(PASSWORD);
   await famPage.getByRole('button', { name: 'Sign in' }).click();
-  await expect(famPage).toHaveURL(/\/search/);
+  await expect(famPage).toHaveURL(/\/tracking/);
   await famPage.goto(groupPath());
   await expect(famPage.getByRole('main')).toContainText(admin.name);
   await expect(famPage.getByRole('main')).toContainText(fam.name);

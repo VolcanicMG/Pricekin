@@ -34,7 +34,6 @@ describe('S2 images', () => {
     const paths = [
       `/api/products/${productId}`,
       `/api/products/${productId}/history?days=90`,
-      `/api/search?q=${tok}%20camera`,
       '/api/listings?mine',
       `/api/items/${id}`,
       ...apiRouteFiles()
@@ -66,25 +65,6 @@ describe('S2 images', () => {
 });
 
 describe('R1 no affiliate, no paid ranking', () => {
-  it.skipIf(missing('GET /api/search?q=x'))('search order is unchanged when had_affiliate_tag flips', async () => {
-    const viewer = await user();
-    // Unique token: every test file shares one DB, so a common word would pull in other files' products.
-    const tok = `zq${Math.random().toString(36).slice(2, 10)}`;
-    const a = await product({ title: `QA ${tok} Speaker`, cents: 3000 });
-    const b = await product({ title: `QA ${tok} Speaker`, cents: 3000 });
-    const mine = new Set([a.productId, b.productId]);
-    const order = async () =>
-      ((await api('GET', `/api/search?q=${tok}%20speaker`, { as: viewer })).json?.results ?? [])
-        .map((x: { productId: string }) => x.productId)
-        .filter((id: string) => mine.has(id));
-    await query('update listings set had_affiliate_tag = (id = $1) where id = any($2)', [a.listingId, [a.listingId, b.listingId]]);
-    const first = await order();
-    await query('update listings set had_affiliate_tag = (id = $1) where id = any($2)', [b.listingId, [a.listingId, b.listingId]]);
-    const second = await order();
-    expect(first).toHaveLength(2);
-    expect(second).toEqual(first);
-  });
-
   const CLEAN = join(ROOT, 'src/lib/ingest/cleanUrl.ts');
   it.skipIf(absent(!existsSync(CLEAN)))('cleanUrl strips every listed affiliate/tracking parameter', async () => {
     const { cleanUrl } = (await import(CLEAN)) as { cleanUrl: (u: string) => { url: string; stripped: boolean } };

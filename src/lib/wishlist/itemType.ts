@@ -2,9 +2,8 @@ import { aiItemTypesEnabled, guessItemTypesForItems } from '@/lib/ai/itemTypes';
 import { query, pool, type Db } from '@/lib/db';
 import { oneOf } from '@/lib/http/validate';
 import { enqueue } from '@/lib/notify/notify';
-import { CATEGORIES } from '@/lib/search/categories';
-import { parseQuery } from '@/lib/search/parse';
 import type { ItemType, ItemTypeSource } from '@/lib/types';
+import { CATEGORIES, guessCategory } from './categories';
 
 export const ITEM_TYPES: readonly ItemType[] = [...CATEGORIES, 'other'];
 /** Body validator for an item's `type`. */
@@ -12,10 +11,9 @@ export const itemType = () => oneOf(ITEM_TYPES as ItemType[]);
 
 const isCategory = (c: string | null | undefined): c is ItemType => !!c && (CATEGORIES as readonly string[]).includes(c);
 
-/** Rule guess from the title, reusing the search parser's category keywords (layer c). */
+/** Rule guess from the title's category keywords (layer c). */
 export function guessType(title: string): ItemType | null {
-  const c = parseQuery(title).category;
-  return isCategory(c) ? c : null;
+  return guessCategory(title) ?? null;
 }
 
 type Resolved = { type: ItemType | null; source: ItemTypeSource | null };

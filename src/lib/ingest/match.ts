@@ -103,7 +103,6 @@ export async function attachProduct(db: Db, listingId: string, currentProductId:
     [currentProductId, f.title, f.brand, f.category, f.model, f.unitQty, f.unitKind, f.gtin],
     db,
   );
-  await fillIdentifiers(db, currentProductId, ex);
   return { id: currentProductId, enriched: true };
 }
 
@@ -116,23 +115,6 @@ export async function enqueueImage(db: Db, productId: string, imageUrl: string |
       where exists (select 1 from products where id = $1::uuid and image_id is null)
         and not exists (select 1 from jobs where kind = 'catalog.image' and payload->>'productId' = $1::uuid::text)`,
     [productId, imageUrl],
-    db,
-  );
-}
-
-/**
- * v0.23: the product's identity hints (MPN, brand) from a page, each only while still empty; never overwrites, never
- * touches the trusted `gtin` merge key. Callers pass only a placeholder's own first page (`attachProduct`) or an
- * admin-trusted retailer's page: an arbitrary page must not shape a product other people see.
- */
-export async function fillIdentifiers(db: Db, productId: string, ex: Pick<Extracted, 'mpn' | 'brand'>): Promise<void> {
-  const mpn = cleanText(ex.mpn, 120);
-  const brand = cleanText(ex.brand, 120);
-  if (!mpn && !brand) return;
-  await query(
-    `update products set mpn = coalesce(mpn, $2), brand = coalesce(brand, $3)
-      where id = $1 and ((mpn is null and $2::text is not null) or (brand is null and $3::text is not null))`,
-    [productId, mpn, brand],
     db,
   );
 }

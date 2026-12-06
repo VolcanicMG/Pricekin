@@ -1,5 +1,4 @@
 'use client';
-import { ViaSearch } from '../catalog/CheckReason';
 import Link from 'next/link';
 import { useState } from 'react';
 import type { Group, ItemType, Notification as Notif, Occasion, OwnerItem } from '@/lib/types';
@@ -7,11 +6,9 @@ import { api, money, useApi } from '../api';
 import { ConfirmButton, Field, Note, useAction } from '../forms';
 import { AmazonNote, Empty, ExtLink, Panel, ProductImage, Trunc, VerdictBadge } from '../ui';
 import { TypeOptions, typeLabel } from './ItemTypeField';
-import { StoreLinkFinder } from './StoreLinkFinder';
-import { CompareStores } from '../catalog/CompareStores';
 import { day, groupBy, itemDomId, today, useJumpToItem } from './util';
 
-type Ctx = { occ: Occasion[]; grp: Group[]; reloadOcc: () => void; compare: boolean };
+type Ctx = { occ: Occasion[]; grp: Group[]; reloadOcc: () => void };
 type PastNotif = Extract<Notif, { kind: 'occasion_past' }>;
 const NEW_OCC = '__new';
 
@@ -19,12 +16,12 @@ const NEW_OCC = '__new';
  * Owner's wishlist (Gifts → My wishlist). A1: renders item fields only. Nothing here may hint at grab state,
  * so every item looks and behaves the same whether 0, 1 or N people grabbed it. Occasions are set inline on items.
  */
-export function Wishlist({ jumpTo = null, compareReady = false }: { jumpTo?: string | null; compareReady?: boolean }) {
+export function Wishlist({ jumpTo = null }: { jumpTo?: string | null }) {
   const items = useApi<OwnerItem[]>('/api/items?owner=me');
   const occasions = useApi<Occasion[]>('/api/occasions');
   const groups = useApi<Group[]>('/api/groups');
   const notifs = useApi<Notif[]>('/api/notifications');
-  const ctx: Ctx = { occ: occasions.data ?? [], grp: groups.data ?? [], reloadOcc: () => void occasions.reload(), compare: compareReady };
+  const ctx: Ctx = { occ: occasions.data ?? [], grp: groups.data ?? [], reloadOcc: () => void occasions.reload() };
   const occOf = (id: string | null) => ctx.occ.find((o) => o.id === id);
   const all = (items.data ?? []).filter((i) => i.status !== 'removed');
   const active = all.filter((i) => i.status === 'active').sort((a, b) => (occOf(a.occasionId)?.onDate ?? '9999').localeCompare(occOf(b.occasionId)?.onDate ?? '9999'));
@@ -114,7 +111,6 @@ function OwnerItemRow({ item, ctx, onChange }: { item: OwnerItem; ctx: Ctx; onCh
           <>
             <span className="mono">{money(item.product.cents)}</span>
             <VerdictBadge verdict={item.product.verdict} />
-            {item.product.viaSearch && <ViaSearch />}
           </>
         )}
         {item.url && <ExtLink url={item.url}>Store link ↗</ExtLink>}
@@ -129,8 +125,6 @@ function OwnerItemRow({ item, ctx, onChange }: { item: OwnerItem; ctx: Ctx; onCh
           <button type="button" className="btn-link" disabled={busy} onClick={() => void run(() => api(`/api/items/${item.id}`, { method: 'PATCH', body: { url: item.url } })).then((ok) => ok && onChange())}>Track now</button>
         </p>
       )}
-      {item.status === 'active' && !item.url && <StoreLinkFinder itemId={item.id} onPicked={onChange} />}
-      {item.status === 'active' && item.productId && ctx.compare && <CompareStores productId={item.productId} onAttached={onChange} compact />}
       <div className="row">
         {item.status === 'active' && (
           <select

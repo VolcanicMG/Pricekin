@@ -41,7 +41,7 @@ export function InviteRedeem() {
     ) : (
       <div className="stack" role="status">
         <p className="muted">You&apos;re already signed in, so this account invite isn&apos;t needed.</p>
-        <a className="btn" href="/search">Continue</a>
+        <a className="btn" href="/tracking">Continue</a>
       </div>
     );
   }

@@ -97,8 +97,6 @@ export function pushText(n: KindPayload): string {
       return cap(`${n.payload.member.displayName} joined ${n.payload.groupName}`);
     case 'approval_needed':
       return 'A new account is waiting for approval';
-    case 'search_match':
-      return cap(`New match for "${n.payload.q}": ${n.payload.title}`);
   }
 }
 

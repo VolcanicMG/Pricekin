@@ -39,7 +39,7 @@ export async function notifyMany<K extends NotificationKind>(db: Db, userIds: re
 }
 
 /**
- * v0.8 `Notify` seam (catalog's saved searches call it): one notification + push job for one user.
+ * v0.8 `Notify` seam: one notification + push job for one user.
  * @param db The caller's transaction client; defaults to the pool.
  */
 export async function notify<K extends NotificationKind>(userId: string, kind: K, payload: NotificationPayloads[K], db: Db = pool): Promise<void> {

@@ -30,11 +30,9 @@ const TIMEOUT_MS = 5_000;
 const MAX_TIMEOUT_MS = 10_000;
 const MAX_BYTES = 2 * 1024 * 1024;
 const NEVER_HEADERS = new Set(['cookie', 'proxy-authorization', 'host', 'user-agent']);
-const CRED_HEADERS = new Set(['authorization', 'x-api-key', 'crypto-key', 'x-subscription-token']);
+const CRED_HEADERS = new Set(['authorization', 'x-api-key', 'crypto-key']);
 // S1b: the only hosts that may receive caller credentials (https, default port).
 const AI_HOSTS = new Set(['api.anthropic.com', 'api.openai.com']);
-// v0.20: the Brave Search key goes only here, only as `x-subscription-token`.
-const BRAVE_HOST = 'api.search.brave.com';
 const PUSH_HOSTS = new Set(['fcm.googleapis.com', 'updates.push.services.mozilla.com']);
 const PUSH_SUFFIXES = ['.push.apple.com', '.notify.windows.com'];
 const REDIRECTS = new Set([301, 302, 303, 307, 308]);
@@ -73,29 +71,6 @@ export function isGlobalUnicast(ip: string): boolean {
   if (fam === 4) return !blocked4.check(ip, 'ipv4');
   if (fam === 6) return globalV6.check(ip, 'ipv6') && !blocked6.check(ip, 'ipv6');
   return false;
-}
-
-// v0.20 split deploy: private ranges an operator's own SearXNG may live on (nothing else is added).
-const lan4 = new BlockList();
-for (const [net, p] of [['10.0.0.0', 8], ['172.16.0.0', 12], ['192.168.0.0', 16], ['127.0.0.0', 8], ['100.64.0.0', 10]] as const) lan4.addSubnet(net, p, 'ipv4');
-const lan6 = new BlockList();
-lan6.addAddress('::1', 'ipv6');
-lan6.addSubnet('fc00::', 7, 'ipv6');
-const metadata6 = new BlockList();
-metadata6.addAddress('fd00:ec2::254', 'ipv6');
-
-/**
- * v0.20: global unicast (`isGlobalUnicast`) or a plain LAN/loopback address (RFC 1918, CGNAT, 127/8, ::1, ULA). Still
- * refuses link-local/metadata (169.254/16, fe80::/10, fd00:ec2::254), 0.0.0.0/8, ::, multicast, zone IDs and every
- * v4-embedding v6 form (mapped, compatible, NAT64, 6to4, Teredo). Only the SearXNG client uses it.
- * @param ip a bare IP string (no brackets)
- */
-export function isGlobalOrLan(ip: string): boolean {
-  if (isGlobalUnicast(ip)) return true;
-  if (ip.includes('%')) return false;
-  const fam = isIP(ip);
-  if (fam === 4) return lan4.check(ip, 'ipv4');
-  return fam === 6 && lan6.check(ip, 'ipv6') && !metadata6.check(ip, 'ipv6');
 }
 
 type Resolve = (host: string, opts: { all: true }, cb: (err: NodeJS.ErrnoException | null, addrs: LookupAddress[]) => void) => void;
@@ -212,8 +187,7 @@ export function isPushHost(url: string | URL): boolean {
 
 /**
  * S1b: which caller credential headers may go to this hop. AI hosts get `authorization`/`x-api-key`;
- * N1 push hosts get only `authorization: vapid …` and `crypto-key`; `api.search.brave.com` gets only
- * `x-subscription-token` (v0.20); anything else, or any
+ * N1 push hosts get only `authorization: vapid …` and `crypto-key`; anything else, or any
  * cross-origin hop, gets none.
  * @param hop the URL about to be requested
  * @param first the caller's original URL
@@ -225,8 +199,6 @@ export function credentialsFor(hop: URL, first: URL, creds: Record<string, strin
   if (AI_HOSTS.has(hop.hostname)) {
     if (creds.authorization !== undefined) out.authorization = creds.authorization;
     if (creds['x-api-key'] !== undefined) out['x-api-key'] = creds['x-api-key'];
-  } else if (hop.hostname === BRAVE_HOST) {
-    if (creds['x-subscription-token'] !== undefined) out['x-subscription-token'] = creds['x-subscription-token'];
   } else if (isPushHost(hop)) {
     if (creds.authorization !== undefined && /^vapid /i.test(creds.authorization)) out.authorization = creds.authorization;
     if (creds['crypto-key'] !== undefined) out['crypto-key'] = creds['crypto-key'];
@@ -328,8 +300,8 @@ const agent = vettedAgent(isGlobalUnicast);
  * http(s) on the scheme-default port, manual redirects (≤3, each re-vetted, never https→http) or
  * `redirect:'error'` (any 3xx rejects), one budget across all hops (`timeoutMs`, default 5 s, cap 10 s,
  * merged with `opts.signal`), fixed UA, no proxy env. Cookie/proxy-auth/host headers are always dropped;
- * credential headers (`authorization`, `x-api-key`, `crypto-key`, `x-subscription-token`) require `redirect:'error'` (else
- * rejected) and are sent only per `credentialsFor`: AI hosts, VAPID auth to N1 push hosts (S1b/v0.8), or Brave Search (v0.20);
+ * credential headers (`authorization`, `x-api-key`, `crypto-key`) require `redirect:'error'` (else
+ * rejected) and are sent only per `credentialsFor`: AI hosts, VAPID auth to N1 push hosts (S1b/v0.8);
  * silently dropped for any other host. Web push can therefore deliver through safeFetch directly. The returned Response is fully buffered: at most
  * `opts.maxBytes` (default 2 MB) of decoded body, `content-encoding`/`content-length` removed.
  * @throws UnsafeTargetError for a refused target; SafeFetchError for every other failure

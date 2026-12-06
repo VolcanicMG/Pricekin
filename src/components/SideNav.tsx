@@ -9,8 +9,6 @@ import { ThemeCycle } from './ThemeToggle';
 
 // Icons: hand-drawn for Pricekin, 24-unit grid, drawn with stroke="currentColor" at 1.75.
 const ICONS = {
-  search: <><circle cx="11" cy="11" r="6.5" /><path d="M16 16l4.5 4.5" /></>,
-  saved: <path d="M7 3.5h10a1 1 0 0 1 1 1V20l-6-4-6 4V4.5a1 1 0 0 1 1-1z" />,
   tracking: <><path d="M3 17l5-5 4 3 8-8" /><path d="M15 7h5v5" /></>,
   gift: <><rect x="3.5" y="8.5" width="17" height="4" rx="1" /><path d="M5 12.5V20h14v-7.5M12 8.5V20" /><path d="M12 8.5C10.5 5 7 4.5 7 6.5S10 8.5 12 8.5zM12 8.5c1.5-3.5 5-4 5-2s-3 2-5 2z" /></>,
   account: <><circle cx="12" cy="8.5" r="3.5" /><path d="M5 20a7 7 0 0 1 14 0" /></>,
@@ -33,7 +31,7 @@ function Icon({ name }: { name: IconName }) {
 
 type Item = { href: string; label: string; icon: IconName };
 const GROUPS: { label: string; items: Item[] }[] = [
-  { label: 'Find', items: [{ href: '/search', label: 'Search', icon: 'search' }, { href: '/saved-searches', label: 'Saved', icon: 'saved' }, { href: '/tracking', label: 'Tracking', icon: 'tracking' }] },
+  { label: 'Track', items: [{ href: '/tracking', label: 'Tracking', icon: 'tracking' }] },
   // v0.16: one Gifts hub (calendar, my wishlist, groups, shopping); the old pages redirect into it.
   { label: 'Gifts', items: [{ href: '/gifts', label: 'Gifts', icon: 'gift' }] },
   { label: 'You', items: [{ href: '/account', label: 'Account', icon: 'account' }] },
@@ -115,7 +113,7 @@ export function SideNav({ admin, theme, children }: { admin: boolean; theme: The
         <button ref={menuBtn} type="button" className="btn btn-icon" aria-label="Menu" aria-expanded={open} aria-controls={navId} onClick={() => setOpen(true)}>
           <Icon name="menu" />
         </button>
-        <a href="/search" className="brand" aria-label="Pricekin home">
+        <a href="/tracking" className="brand" aria-label="Pricekin home">
           <span className="dot dot-live" aria-hidden />
           <span className="brand-word">Pricekin</span>
         </a>
@@ -126,7 +124,7 @@ export function SideNav({ admin, theme, children }: { admin: boolean; theme: The
       <aside id={navId} className={`side ${open ? 'side-open' : ''}`} aria-label="Sidebar"
         onMouseOver={showTip} onFocus={showTip} onMouseLeave={hideTip} onBlur={hideTip} onScroll={hideTip}>
         <div className="side-head">
-          <a href="/search" className="brand" aria-label="Pricekin home">
+          <a href="/tracking" className="brand" aria-label="Pricekin home">
             <span className="dot dot-live" aria-hidden />
             <span className="brand-word">Pricekin</span>
           </a>

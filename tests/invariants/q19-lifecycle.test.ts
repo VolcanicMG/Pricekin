@@ -2,7 +2,7 @@
 //  Q19-1 owner price alerts ignore a grabber's fresh listing (A7), until it is 30 days old.
 //  Q19-2 leaving/removal revokes a member's group invites; approving a pending account from a
 //        revoked invite activates it without joining the group.
-//  Q19-3 account deletion: items removed, memberships and saved searches gone, grabbers told, no login.
+//  Q19-3 account deletion: items removed, memberships gone, grabbers told, no login.
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
@@ -95,7 +95,7 @@ describe.skipIf(missing('POST /api/invites/redeem', 'POST /api/auth/signup') || 
 });
 
 describe.skipIf(missing('DELETE /api/me'))('Q19-3 account deletion effects', () => {
-  it('items removed, memberships + saved searches + sessions gone, grabbers told, cannot log in; their grabs survive', async () => {
+  it('items removed, memberships + sessions gone, grabbers told, cannot log in; their grabs survive', async () => {
     const d = await user({ stepUp: true, name: 'Q19 Leaver' });
     const [friend, grabber] = [await user(), await user()];
     const gid = await group(friend, [d, grabber]);
@@ -103,7 +103,6 @@ describe.skipIf(missing('DELETE /api/me'))('Q19-3 account deletion effects', () 
     await grab(mine, grabber);
     const theirs = await item(friend, { groups: [gid] });
     await grab(theirs, d, { intent: 'start_group', amountCents: 500, targetCents: 1000 });
-    await query('insert into saved_searches (user_id, q) values ($1, $2)', [d.id, 'q19 leaver search']);
 
     const r = await api('DELETE', '/api/me', { as: d, body: {} });
     expect(r.status).toBeLessThan(300);
@@ -116,7 +115,6 @@ describe.skipIf(missing('DELETE /api/me'))('Q19-3 account deletion effects', () 
     expect(u).toEqual({ status: 'deleted', email: `deleted+${d.id}@invalid`, display_name: 'Former member', password_hash: null });
     expect((await query<{ status: string }>('select status from items where id = $1', [mine]))[0]?.status).toBe('removed');
     expect(await query('select 1 from group_members where user_id = $1', [d.id])).toEqual([]);
-    expect(await query('select 1 from saved_searches where user_id = $1', [d.id])).toEqual([]);
     expect(await query('select 1 from sessions where user_id = $1', [d.id])).toEqual([]);
     expect(await query('select 1 from grabs where item_id = $1 and user_id = $2', [theirs, d.id])).toHaveLength(1);
 

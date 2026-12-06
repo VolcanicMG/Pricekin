@@ -5,8 +5,6 @@ export type Extracted = {
   category: string | null;
   gtin: string | null;
   model: string | null;
-  /** v0.23: manufacturer part number, when the page names one (identity hint for store comparison). */
-  mpn?: string;
   externalId: string | null;
   priceCents: number;
   listPriceCents: number | null;

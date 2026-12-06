@@ -1,6 +1,5 @@
 import { requireSession } from '@/lib/auth/session';
 import { Gifts, type GiftsView } from '@/components/wishlist/Gifts';
-import { webSearchOn } from '@/lib/search/web';
 
 export const metadata = { title: 'Gifts' };
 
@@ -12,5 +11,5 @@ export default async function Page({ searchParams }: { searchParams: Promise<Rec
   const view = VIEWS.find((v) => v === q.view) ?? 'calendar';
   const group = typeof q.group === 'string' ? q.group : null;
   const item = typeof q.item === 'string' ? q.item : null;
-  return <Gifts view={view} group={group} item={item} compareReady={view === 'mine' && (await webSearchOn())} />;
+  return <Gifts view={view} group={group} item={item} />;
 }

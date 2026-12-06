@@ -3,7 +3,7 @@ import { putSetting } from '@/lib/admin/settings';
 import { audit } from '@/lib/audit/audit';
 import { getSecret } from '@/lib/crypto/secrets';
 import { query, tx } from '@/lib/db';
-import { CATEGORIES, type Category } from '@/lib/search/categories';
+import { CATEGORIES, type Category } from '@/lib/wishlist/categories';
 import { getAiConfig } from './config';
 import { complete } from './providers';
 import { takeAiCall } from './usage';

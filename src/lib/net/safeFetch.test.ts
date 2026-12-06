@@ -4,7 +4,7 @@ import { brotliCompressSync, gzipSync } from 'node:zlib';
 import { fetch as undiciFetch } from 'undici';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
-  _createSafeFetch, assertSafeTarget, createLookup, credentialsFor, getVettedDispatcher, isGlobalOrLan, isGlobalUnicast, isPushHost, safeFetch,
+  _createSafeFetch, assertSafeTarget, createLookup, credentialsFor, getVettedDispatcher, isGlobalUnicast, isPushHost, safeFetch,
   SafeFetchError, UnsafeTargetError, vetUrl,
 } from './safeFetch';
 
@@ -110,16 +110,6 @@ describe('assertSafeTarget', () => {
     'accepts %s', (u) => expect(() => assertSafeTarget(u)).not.toThrow());
 });
 
-describe('isGlobalOrLan (v0.20: the SearXNG client only)', () => {
-  it.each(['8.8.8.8', '10.0.0.20', '172.16.5.5', '192.168.1.10', '127.0.0.1', '100.64.1.1', '::1', 'fd12:3456::1', '2606:4700::1111'])('allows %s', (ip) => {
-    expect(isGlobalOrLan(ip)).toBe(true);
-  });
-  it.each(['169.254.169.254', 'fe80::1', 'fd00:ec2::254', '0.0.0.0', '0.1.2.3', '::', '::ffff:10.0.0.1', '::ffff:169.254.169.254',
-    '::10.0.0.1', '64:ff9b::a9fe:a9fe', '64:ff9b:1::1', '2002:a9fe:a9fe::1', '2001::1', '224.0.0.1', 'ff02::1', 'fe80::1%eth0', 'nope'])('refuses %s', (ip) => {
-    expect(isGlobalOrLan(ip)).toBe(false);
-  });
-});
-
 describe('credentialsFor / isPushHost (S1b, v0.8 N1)', () => {
   const u = (s: string) => new URL(s);
   const all = { authorization: 'Bearer k', 'x-api-key': 'k', 'crypto-key': 'p256ecdsa=x' };
@@ -137,16 +127,6 @@ describe('credentialsFor / isPushHost (S1b, v0.8 N1)', () => {
       expect(for1(s, vapid)).toEqual({ authorization: 'vapid t=jwt, k=pub', 'crypto-key': 'p256ecdsa=x' });
       expect(for1(s, { authorization: 'VAPID t=a, k=b' })).toEqual({ authorization: 'VAPID t=a, k=b' });
     });
-
-  it('v0.20: api.search.brave.com gets only x-subscription-token; no other host ever does', () => {
-    const c = { 'x-subscription-token': 'bk', authorization: 'Bearer k', 'x-api-key': 'k' };
-    expect(for1('https://api.search.brave.com/res/v1/web/search?q=x', c)).toEqual({ 'x-subscription-token': 'bk' });
-    for (const s of ['https://api.anthropic.com/v1/messages', 'https://fcm.googleapis.com/fcm/send/a', 'https://api.search.brave.com.evil.test/',
-      'https://search.brave.com/', 'http://api.search.brave.com/', 'https://api.search.brave.com:8443/']) {
-      expect(for1(s, { 'x-subscription-token': 'bk' })).toEqual({});
-    }
-    expect(credentialsFor(u('https://evil.test/'), u('https://api.search.brave.com/'), { 'x-subscription-token': 'bk' })).toEqual({});
-  });
 
   it('drops a non-vapid authorization to a push host', () => {
     expect(for1('https://fcm.googleapis.com/fcm/send/abc', { authorization: 'Bearer k' })).toEqual({});

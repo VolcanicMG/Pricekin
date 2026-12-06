@@ -33,7 +33,6 @@ describe('jsonld', () => {
       category: 'Shoes',
       gtin: '0123456789012',
       model: 'ATR2',
-      mpn: 'ATR2',
       externalId: 'ATR2-BLK-10',
       priceCents: 129950,
       listPriceCents: 159900,

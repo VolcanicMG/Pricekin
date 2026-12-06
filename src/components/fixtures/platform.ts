@@ -1,4 +1,4 @@
-import type { AdminUserRow, AiConfig, SearchFallbackStatus, AuditRow, InviteRow, Me, MySession, SecretStatus, SetupStatus } from '@/lib/types';
+import type { AdminUserRow, AiConfig, AuditRow, InviteRow, Me, MySession, SecretStatus, SetupStatus } from '@/lib/types';
 import { ApiFailure } from '../api';
 import { LONG, type FixtureRoute } from './types';
 
@@ -37,13 +37,6 @@ let ai: AiConfig = { provider: 'anthropic', model: 'claude-sonnet-5-5', dailyPer
 let trustedRetailers: string[] = ['crutchfield.com', 'shop.example-outdoor-gear-cooperative.co.uk'];
 let registrationMode: 'invite_only' | 'approval' = 'invite_only';
 let totpPolicy: 'off' | 'admins' | 'everyone' = 'off';
-const searchFallback: SearchFallbackStatus = {
-  source: 'searxng', monthlyCap: 900, searxngDailyBudget: 500,
-  braveKey: { name: 'brave_key', configured: false, source: null, updatedAt: null },
-  searxng: { host: 'searxng:8080', okAt: day(-0.002), error: null, errorAt: null },
-  month: new Date().toISOString().slice(0, 7), usedThisMonth: 3412, usedToday: 128, budgetToday: 500,
-  covered: 57, hot: 14, due: 3, nextSearchAt: new Date(Date.now() + 4 * 60_000).toISOString(),
-};
 let aiItemTypes = false;
 
 const audit = (from: number): AuditRow[] =>
@@ -65,15 +58,9 @@ const ok = {};
 
 let vapidPublicKey: string | null = 'BEl62iUYgUivxIkv69yViEuiBIa-Ib9-SkvMeAtA3LFgDzkrxZJjSgSnfckjBJuBkr3qBUYIHBQFLXYp5Nksh8U';
 let pushOn = true;
-// v0.21 web product search toggle (Admin → Search prices)
-const webSearch = { configured: true, enabled: true, host: 'searxng.internal-search-network.example:8080', reachable: true };
 
 export const routes: FixtureRoute[] = [
   { method: 'GET', path: /^\/api\/admin\/push$/, handle: () => ({ enabled: pushOn, vapidPublicKey }) },
-  { method: 'GET', path: /^\/api\/admin\/search-fallback$/, handle: () => searchFallback },
-  { method: 'PUT', path: /^\/api\/admin\/search-fallback$/, handle: ({ body }) => Object.assign(searchFallback, body) },
-  { method: 'GET', path: /^\/api\/admin\/web-search$/, handle: () => webSearch },
-  { method: 'PUT', path: /^\/api\/admin\/web-search$/, handle: ({ body }) => Object.assign(webSearch, body) },
   { method: 'POST', path: /^\/api\/admin\/push$/, handle: () => ({ enabled: (pushOn = true), vapidPublicKey: (vapidPublicKey ??= `BK${Date.now()}`) }) },
   { method: 'POST', path: /^\/api\/admin\/push\/rotate$/, handle: () => ({ enabled: (pushOn = true), vapidPublicKey: (vapidPublicKey = `BK${Date.now()}`) }) },
   { method: 'DELETE', path: /^\/api\/admin\/push$/, handle: () => void (pushOn = false) },

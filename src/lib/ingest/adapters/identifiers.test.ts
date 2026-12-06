@@ -51,10 +51,10 @@ describe('GTIN normalization', () => {
 });
 
 describe('identifier extraction per adapter', () => {
-  it('JSON-LD: gtin13, mpn, brand.name', async () => {
+  it('JSON-LD: gtin13, brand.name', async () => {
     const u = new URL('https://shop.example.com/p/trail-runner-2');
     const ex = await extract(u, net({ [u.href]: fx('product-jsonld.html') }), sig());
-    expect(ex).toMatchObject({ gtin: '0123456789012', mpn: 'ATR2', brand: 'Acme' });
+    expect(ex).toMatchObject({ gtin: '0123456789012', brand: 'Acme' });
   });
 
   it('JSON-LD: any of gtin8/12/14/gtin, string or array brand, an invalid GTIN is dropped', async () => {
@@ -64,10 +64,9 @@ describe('identifier extraction per adapter', () => {
     expect(await run({ gtin8: '96385074', brand: 'Acme' })).toMatchObject({ gtin: '96385074', brand: 'Acme' });
     expect(await run({ gtin12: '673419424028', brand: [{ name: 'LEGO' }] })).toMatchObject({ gtin: '673419424028', brand: 'LEGO' });
     expect(await run({ gtin14: '00673419424028' })).toMatchObject({ gtin: '00673419424028' });
-    expect(await run({ gtin: '4006381333931', mpn: 'X-100' })).toMatchObject({ gtin: '4006381333931', mpn: 'X-100' });
+    expect(await run({ gtin: '4006381333931' })).toMatchObject({ gtin: '4006381333931' });
     const bad = await run({ gtin13: '4006381333932' });
     expect(bad.gtin).toBeNull();
-    expect(bad.mpn).toBeUndefined();
   });
 
   it('Shopify: variant barcode and vendor', async () => {
@@ -76,11 +75,10 @@ describe('identifier extraction per adapter', () => {
     expect(await extract(new URL('https://store.example.com/products/cold-brew-kit'), f, sig())).toMatchObject({ gtin: '0123456789012', brand: 'Bean Co' });
   });
 
-  it('Walmart __NEXT_DATA__: upc and brand; its model is never taken as an MPN', async () => {
+  it('Walmart __NEXT_DATA__: upc and brand', async () => {
     const u = new URL('https://www.walmart.com/ip/LEGO-Ideas-Wallace-Gromit-Building-Set-21371/21173973025');
     const ex = await extract(u, net({ [u.href]: fx('walmart-nextdata.html') }), sig());
     expect(ex).toMatchObject({ gtin: '673419424028', brand: 'LEGO', model: 'IDEAS' });
-    expect(ex.mpn).toBeUndefined();
   });
 
   it('Amazon: brand from #bylineInfo only (no model, no GTIN)', () => {

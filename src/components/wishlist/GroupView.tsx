@@ -1,5 +1,4 @@
 'use client';
-import { ViaSearch } from '../catalog/CheckReason';
 import Link from 'next/link';
 import { useState, type ReactNode } from 'react';
 import type { GroupDetail, InviteRow, ItemType, Me, MemberItem, Occasion, OwnerItem, RevealAsk } from '@/lib/types';
@@ -185,7 +184,7 @@ const isTaken = (i: MemberItem) => (i.mode === 'solo' ? i.claim !== 'none' : i.f
  * (v0.22: other store or currency, not a `/dp/` page) is "Price unavailable"; Amazon links add a history link.
  */
 function PriceLine({ item, link = false }: { item: Pick<OwnerItem, 'url' | 'product'>; link?: boolean }) {
-  if (item.product?.cents != null) return <span className="row ai-price"><span className="mono">{money(item.product.cents)}</span>{item.product.verdict !== 'unknown' && <VerdictBadge verdict={item.product.verdict} />}{item.product.viaSearch && <ViaSearch />}</span>;
+  if (item.product?.cents != null) return <span className="row ai-price"><span className="mono">{money(item.product.cents)}</span>{item.product.verdict !== 'unknown' && <VerdictBadge verdict={item.product.verdict} />}</span>;
   const camel = item.url ? camelUrlFor(item.url) : null;
   const unread = !!item.url && amazonUnread(item.url, 'USD');
   const hint = !item.url ? 'No store link yet' : unread ? 'Price unavailable' : 'Checking price…';

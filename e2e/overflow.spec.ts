@@ -30,10 +30,9 @@ test('longest strings at 320 px: wishlist, item, group, notifications, account, 
   const otherItem = sql(`insert into items (owner_id, title, notes) values ('${other}', '${longTitle}', '${longNotes}') returning id`).split('\n')[0];
   sql(`insert into item_groups (item_id, group_id) values ('${otherItem}', '${groupId}')`);
 
-  sql(`insert into saved_searches (user_id, q, max_cents) values ('${userId}', '${'q'.repeat(200)}', 999999999)`);
   await signIn(page, token);
 
-  for (const path of ['/gifts?view=calendar', '/gifts?view=mine', `/gifts?view=groups&group=${groupId}`, '/gifts?view=shopping', '/notifications', '/account', '/saved-searches', '/tracking', '/admin/settings']) {
+  for (const path of ['/gifts?view=calendar', '/gifts?view=mine', `/gifts?view=groups&group=${groupId}`, '/gifts?view=shopping', '/notifications', '/account', '/tracking', '/admin/settings']) {
     await page.goto(path);
     await expect(page.getByRole('main')).toBeVisible();
     await test.step(`no overflow on ${path}`, () => noOverflow(page));

@@ -1,5 +1,5 @@
 // A7 (v0.8, viewer-relative): a listing is visible to its creator, to people tracking it, and to
-// everyone once it is 30 days old. Same predicate on product pages, history and search.
+// everyone once it is 30 days old. Same predicate on product pages, and history.
 import { afterAll, describe, expect, it } from 'vitest';
 import { pool, query } from '@/lib/db';
 import { api, has, missing, product, user } from '../helpers/api';
@@ -16,7 +16,7 @@ describe('A7 listing visibility', () => {
 
     const seen = async (as: typeof viewer) => {
       const out: string[] = [];
-      for (const p of [`/api/products/${old.productId}`, `/api/products/${old.productId}/history?days=365`, '/api/search?q=visibility%20toaster'])
+      for (const p of [`/api/products/${old.productId}`, `/api/products/${old.productId}/history?days=365`])
         if (has('GET', p)) out.push((await api('GET', p, { as })).text);
       return out.join('\n');
     };

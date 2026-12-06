@@ -1,4 +1,4 @@
-/** Category enum shared with platform's AI validator (`ParsedQuery.category`). */
+/** Item-type category enum (wishlist `ItemType`, also the AI item-type classifier's allowed values). */
 export const CATEGORIES = [
   'tv', 'laptops', 'phones', 'headphones', 'audio', 'cameras', 'gaming', 'storage', 'computers',
   'appliances', 'kitchen', 'home', 'furniture', 'tools', 'toys', 'books', 'clothing', 'shoes',
@@ -7,7 +7,7 @@ export const CATEGORIES = [
 
 export type Category = (typeof CATEGORIES)[number];
 
-/** Words (singular) that signal a category in a query and match product category/title text. */
+/** Words (singular) that signal a category in an item title. */
 export const CATEGORY_KEYWORDS: Record<Category, string[]> = {
   tv: ['tv', 'television', 'oled', 'qled'],
   laptops: ['laptop', 'notebook', 'macbook', 'chromebook'],
@@ -36,3 +36,18 @@ export const CATEGORY_KEYWORDS: Record<Category, string[]> = {
   automotive: ['tire', 'dash cam', 'car'],
   office: ['printer', 'stapler', 'notebook paper', 'ink'],
 };
+
+/** Crude English singular: "tvs"→"tv", "batteries"→"battery", "boxes"→"box"; short words and "-ss" are left alone. */
+function singular(w: string): string {
+  if (w.length < 3 || w.endsWith('ss') || w.endsWith('us')) return w;
+  if (w.endsWith('ies')) return `${w.slice(0, -3)}y`;
+  if (/(?:ss|x|z|ch|sh)es$/.test(w)) return w.slice(0, -2);
+  return w.endsWith('s') ? w.slice(0, -1) : w;
+}
+
+/** First category (enum order) with a keyword in `title`: whole words (plural ok) or multi-word phrases. */
+export function guessCategory(title: string): Category | undefined {
+  const s = ` ${title.normalize('NFC').toLowerCase()} `;
+  const words = s.split(/[^\p{L}\p{N}'-]+/u).map((t) => t.replace(/^[-']+|[-']+$/g, '')).filter(Boolean);
+  return CATEGORIES.find((c) => CATEGORY_KEYWORDS[c].some((k) => (k.includes(' ') ? s.includes(` ${k}`) : words.some((w) => w === k || singular(w) === k))));
+}

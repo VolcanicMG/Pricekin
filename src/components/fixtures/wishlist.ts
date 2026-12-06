@@ -40,7 +40,7 @@ const mbase = {
 // Every view-matrix variant, plus long owner/title strings.
 const memberItems: MemberItem[] = [
   { ...mbase, id: 'm-1', owner: max, title: LONG.title, url: LONG.url, productId: 'p-1', notes: 'Size M please', type: 'headphones', typeSource: 'product', product: prod(27999, 'buy'), occasion: { name: LONG.occasion, onDate: '2027-03-14' }, mode: 'solo', targetCents: null, viewer: 'member', claim: 'none' },
-  { ...mbase, id: 'm-2', owner: max, title: 'Cast iron pan', type: 'kitchen', typeSource: 'rules', product: { imageId: 'img-1', cents: 4499, verdict: 'wait' as const, viaSearch: true }, priority: 4, mode: 'solo', targetCents: null, viewer: 'member', claim: 'reserved' },
+  { ...mbase, id: 'm-2', owner: max, title: 'Cast iron pan', type: 'kitchen', typeSource: 'rules', product: { imageId: 'img-1', cents: 4499, verdict: 'wait' as const }, priority: 4, mode: 'solo', targetCents: null, viewer: 'member', claim: 'reserved' },
   { ...mbase, id: 'm-3', owner: max, title: 'Board game', url: 'https://www.amazon.com/dp/B07YQ2RHRB', type: 'toys', typeSource: 'rules', occasion: null, mode: 'solo', targetCents: null, viewer: 'member', claim: 'bought' },
   { ...mbase, id: 'm-4', owner: ana, title: 'Rain jacket', type: 'clothing', typeSource: 'rules', product: prod(12900), mode: 'solo', targetCents: null, viewer: 'grabber', claim: 'reserved', myGrab: grab({ id: 'gr-4', note: 'Check REI sale first' }) },
   { ...mbase, id: 'm-5', owner: ana, title: 'Espresso machine', type: 'kitchen', typeSource: 'owner', product: prod(59900, 'unknown'), occasion: { name: 'Housewarming', onDate: '2026-12-12' }, mode: 'group', targetCents: 59900, funded: 'open', viewer: 'member', contributors: 2 },
@@ -99,7 +99,6 @@ function calendar(from: string): CalendarEntry[] {
 }
 
 const notifications: Notification[] = [
-  { id: 'n-sm', kind: 'search_match', payload: { searchId: 's1', q: '4k oled tv under $1000', productId: 'p2', title: 'LG 65" C5 OLED evo 4K Smart TV' }, createdAt: T, readAt: null },
   { id: 'n-1', kind: 'price_drop', payload: { productId: 'p-1', title: LONG.title, listingId: 'l-1', retailer: 'crutchfield.com', cents: 27999, previousCents: 34999, targetCents: 30000 }, createdAt: T, readAt: null },
   { id: 'n-2', kind: 'item_removed', payload: { itemId: 'm-7', title: 'Bike lights' }, createdAt: T, readAt: null },
   { id: 'n-3', kind: 'item_unshared', payload: { itemId: 'm-9', title: LONG.title }, createdAt: T, readAt: T },

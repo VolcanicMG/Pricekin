@@ -51,8 +51,6 @@ export function Notifications() {
 
 function Body({ n }: { n: Notif }) {
   switch (n.kind) {
-    case 'search_match':
-      return <span>Your saved search <strong>“{n.payload.q}”</strong> found <Link prefetch={false} href={`/products/${encodeURIComponent(n.payload.productId)}`}><strong>{n.payload.title}</strong></Link>. It&apos;s now on your <Link prefetch={false} href="/tracking">watches</Link>.</span>;
     case 'price_drop': {
       const p = n.payload;
       return (

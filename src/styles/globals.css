@@ -243,7 +243,7 @@ dialog::backdrop { background: rgba(43, 29, 31, 0.45); }
   h1 { font-size: 1.35rem; }
 }
 
-/* ── catalog (search / products / tracking) ── */
+/* ── catalog (products / tracking) ── */
 .search-input { min-height: 48px; font-size: 17px; flex-basis: 200px; }
 .search-input::placeholder { font-family: var(--font-mono); font-size: 15px; color: var(--text-3); }
 .chip { text-transform: none; letter-spacing: 0.02em; }
@@ -538,8 +538,7 @@ section > h3.wl-title, .member-sec > summary > h3.wl-title { color: var(--pine-t
 .wl-item > .row-between { flex-wrap: nowrap; }
 .wl-item > .row-between > .badge { flex: none; }
 
-/* v0.20 search-fallback price marker + failure reasons */
-.badge-search { border-style: dashed; white-space: nowrap; }
+/* failure reasons */
 .check-reason { overflow-wrap: anywhere; }
 .pk-meter { width: 100%; max-width: 360px; height: 8px; accent-color: var(--accent-text); }
 

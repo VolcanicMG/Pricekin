@@ -4,7 +4,6 @@ node_modules/
 .env.*
 !.env.app.example
 !.env.db.example
-!.env.search.example
 !.env.example
 secrets/
 docker-compose.override.yml

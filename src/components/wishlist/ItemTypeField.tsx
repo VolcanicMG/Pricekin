@@ -1,4 +1,4 @@
-import { CATEGORIES } from '@/lib/search/categories';
+import { CATEGORIES } from '@/lib/wishlist/categories';
 import type { ItemType, ItemTypeSource } from '@/lib/types';
 
 const SPECIAL: Partial<Record<ItemType, string>> = { tv: 'TVs', other: 'Other' };

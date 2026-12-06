@@ -146,26 +146,15 @@ describe('v0.11 merged placeholders', () => {
   });
 });
 
-describe('upsertWatch (v0.8 seam)', () => {
-  it('a saved search creates a missing watch but never overwrites the user’s own', async () => {
+describe('upsertWatch', () => {
+  it('creates a watch, retargets it, and 404s for an unknown product', async () => {
     const { upsertWatch } = await import('@/lib/wishlist/watches');
     const u = await user();
     const [p] = await query<{ id: string }>(`insert into products (title) values ('Lens') returning id`);
-    const [ss] = await query<{ id: string }>(`insert into saved_searches (user_id, q) values ($1, 'lens') returning id`, [u.id]);
-    const searchId = ss!.id;
     await upsertWatch(u.id, p!.id, 5000);
-    await upsertWatch(u.id, p!.id, null, searchId);
     expect((await call(watchesRoute.GET, u)).json).toEqual([expect.objectContaining({ productId: p!.id, targetPriceCents: 5000 })]);
-    const [q] = await query<{ id: string }>(`insert into products (title) values ('Tripod') returning id`);
-    await upsertWatch(u.id, q!.id, null, searchId);
-    const list = (await call(watchesRoute.GET, u)).json;
-    expect(list.map((w: { productId: string; sourceSearchId: string | null }) => [w.productId, w.sourceSearchId])).toEqual([
-      [p!.id, null],
-      [q!.id, searchId],
-    ]);
-    // A user retarget makes the auto-watch their own.
-    await upsertWatch(u.id, q!.id, 100);
-    expect((await call(watchesRoute.GET, u)).json[1]).toMatchObject({ targetPriceCents: 100, sourceSearchId: null });
+    await upsertWatch(u.id, p!.id, 100);
+    expect((await call(watchesRoute.GET, u)).json).toEqual([expect.objectContaining({ productId: p!.id, targetPriceCents: 100 })]);
     await expect(upsertWatch(u.id, '00000000-0000-4000-8000-000000000000', null)).rejects.toThrow('not_found');
   });
 });

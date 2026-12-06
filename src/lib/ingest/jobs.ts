@@ -2,7 +2,6 @@ import { query } from '@/lib/db';
 import { downloadImage, ImageRejected, storeImage, type ImageFetch } from '@/lib/images/store';
 import { sweepOrphanImages } from '@/lib/images/sweep';
 import type { JobHandler, JobHandlers } from '@/lib/types';
-import { jobs as savedSearchJobs } from '@/lib/savedSearch/jobs';
 import { BlockedError, GoneError } from './errors';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -32,13 +31,7 @@ export function imageJob(fetch: ImageFetch): JobHandler {
 
 /** catalog job handlers, keyed by `jobs.kind`. The fetch is bound lazily so importing this stays cheap. */
 export const jobs: JobHandlers = {
-  ...savedSearchJobs,
   'catalog.image_sweep': async (_payload, signal) => void (await sweepOrphanImages({ signal })),
-  // v0.20 search price fallback: off by default; a no-op while off or when the chosen source isn't usable
-  'catalog.search_prices': async (_payload, signal) => {
-    const { runSearchPrices } = await import('./searchPrice');
-    await runSearchPrices(signal);
-  },
   'catalog.image': async (payload, signal) => {
     const { politeImageFetch } = await import('./deps');
     return imageJob(politeImageFetch)(payload, signal);

@@ -30,7 +30,7 @@ export function LoginForm() {
       if (recovery) await api('/api/auth/recovery', { method: 'POST', body: { email: f.email, password: f.password, recoveryCode: f.recoveryCode?.trim() } });
       else await api('/api/auth/login', { method: 'POST', body: { email: f.email, password: f.password, ...(f.code ? { code: f.code.trim() } : {}) } });
       // eslint-disable-next-line @next/next/no-location-assign-relative-destination -- hard nav loads the new session
-      location.assign('/search');
+      location.assign('/tracking');
     } catch (err) {
       if (err instanceof ApiFailure && err.code === ('totp_code_required' as string)) setShowCode(true);
       setError(loginError(err));

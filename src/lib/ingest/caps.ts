@@ -36,8 +36,3 @@ export const WORKER_IDLE_MS = 2000;
 export const JOB_TIMEOUT_MS = 60_000;
 export const SHUTDOWN_GRACE_MS = 10_000;
 
-/** v0.20 search fallback: days between searches of a high-priority listing, and of the rest per source. */
-export const SEARCH_HOT_EVERY_DAYS = 1;
-export const SEARCH_COLD_EVERY_DAYS = { brave: 4, searxng: 1 } as const;
-/** A search price point counts as current this long: the longest cold interval plus a day (review L3). */
-export const SEARCH_POINT_FRESH_DAYS = Math.max(...Object.values(SEARCH_COLD_EVERY_DAYS)) + 1;

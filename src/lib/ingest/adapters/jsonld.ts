@@ -190,7 +190,6 @@ export const jsonld: Adapter = {
       category: cleanText(isObj(category) ? category.name : category, 120),
       gtin: pickGtin(p.gtin13, p.gtin12, p.gtin14, p.gtin8, p.gtin),
       model: cleanText(p.model && isObj(p.model) ? p.model.name : (p.model ?? p.mpn), 120),
-      mpn: cleanText(typeof p.mpn === 'number' ? String(p.mpn) : p.mpn, 120) ?? undefined,
       externalId: cleanText(p.sku ?? p.productID, 120),
       priceCents: offer.price,
       listPriceCents: offer.list,

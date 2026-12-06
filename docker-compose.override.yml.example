@@ -5,9 +5,5 @@ services:
     ports: ["127.0.0.1:5432:5432"]
     # db's own networks are internal, and Docker never publishes ports on internal-only containers.
     networks: [app_db, worker_db, dev_host]
-  # Native dev runs (`npm run worker` on the host): SEARXNG_URL=http://127.0.0.1:8888
-  searxng:
-    ports: ["127.0.0.1:8888:8080"]
-    networks: [search_net, searxng_out]
 networks:
   dev_host: {}

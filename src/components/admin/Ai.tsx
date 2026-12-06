@@ -35,7 +35,7 @@ function AiForm({ initial, keySet, onSaved }: { initial: AiConfig; keySet: boole
   const modelOptions = initial.model && !list.includes(initial.model) ? [initial.model, ...list] : list;
 
   return (
-    <Panel title="AI search">
+    <Panel title="AI provider">
       <form
         className="stack"
         onSubmit={(e) => {

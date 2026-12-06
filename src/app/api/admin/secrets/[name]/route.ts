@@ -3,8 +3,8 @@ import { notFoundUnless } from '@/lib/http/notFound';
 import { route } from '@/lib/http/route';
 import { body, obj, str } from '@/lib/http/validate';
 
-// Only the AI and Brave Search keys are set by hand; the VAPID pair is managed by /api/admin/push.
-const isAiKey = (n: string | undefined): n is 'ai_key' | 'brave_key' => n === 'ai_key' || n === 'brave_key';
+// Only the AI key is set by hand; the VAPID pair is managed by /api/admin/push.
+const isAiKey = (n: string | undefined): n is 'ai_key' => n === 'ai_key';
 const Put = obj({ value: str({ min: 1, max: 8192 }) });
 
 export const PUT = route({ auth: 'admin', rate: 'write', stepUp: true }, async (req, ctx) => {

@@ -4,7 +4,6 @@ import { createSession } from '@/lib/auth/session';
 import { GET as productGet } from '@/app/api/products/[id]/route';
 import { GET as historyGet } from '@/app/api/products/[id]/history/route';
 import { getDealStats } from './stats';
-import { search } from '@/lib/search/search';
 import { scoreDeal, type ScoreInput } from './score';
 
 afterAll(() => pool.end());
@@ -198,15 +197,14 @@ describe('A7 listing visibility', () => {
     const saw = async (u: { id: string; ck: string }) => {
       const page = await (await get('/x', u.ck, p)).json();
       const hist = await (await get('/x', u.ck, p, true)).json();
-      const s = await search({ q: 'P' + (await query<{ title: string }>('select title from products where id=$1', [p]))[0]!.title.slice(1) }, u.id);
-      return { retailers: page.listings.map((l: { retailer: string }) => l.retailer).sort(), current: page.deal.current?.cents, others: page.deal.otherRetailers.length, hist: hist.points.length, best: s.results.find((r) => r.productId === p)?.best?.cents };
+      return { retailers: page.listings.map((l: { retailer: string }) => l.retailer).sort(), current: page.deal.current?.cents, others: page.deal.otherRetailers.length, hist: hist.points.length };
     };
-    expect(await saw(owner)).toEqual({ retailers: ['owner.example'], current: 6000, others: 0, hist: 1, best: 6000 });
-    for (const u of [other, tracker]) expect(await saw(u)).toEqual({ retailers: ['other.example'], current: 4000, others: 0, hist: 1, best: 4000 });
+    expect(await saw(owner)).toEqual({ retailers: ['owner.example'], current: 6000, others: 0, hist: 1 });
+    for (const u of [other, tracker]) expect(await saw(u)).toEqual({ retailers: ['other.example'], current: 4000, others: 0, hist: 1 });
     expect((await getDealStats(p, V)).current).toBeNull();
 
     await query('update listings set created_at = now() - interval \'31 days\' where id = $1', [otherL]);
-    expect(await saw(owner)).toMatchObject({ retailers: ['other.example', 'owner.example'], current: 4000, others: 1, hist: 2, best: 4000 });
+    expect(await saw(owner)).toMatchObject({ retailers: ['other.example', 'owner.example'], current: 4000, others: 1, hist: 2 });
     expect((await getDealStats(p, V)).current?.cents).toBe(4000);
   });
 

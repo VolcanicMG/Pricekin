@@ -9,7 +9,6 @@ import { pool, query, tx } from '@/lib/db';
 import { __resetRateLimitsForTests } from '@/lib/http/rateLimit';
 import { safeFetch, SafeFetchError } from '@/lib/net/safeFetch';
 import { getAiConfig, putAiConfig } from './config';
-import { discoverProducts, extractUrls } from './discover';
 import { classifyItemTypes, ITEM_TYPES_SYSTEM, setAiItemTypes } from './itemTypes';
 
 vi.mock('@/lib/net/safeFetch', async (orig) => ({ ...(await orig<typeof import('@/lib/net/safeFetch')>()), safeFetch: vi.fn() }));
@@ -42,13 +41,15 @@ beforeEach(async () => {
   delete process.env.AI_API_KEY;
   await query('delete from ai_usage');
   await query("delete from app_secrets where name = 'ai_key'");
+  await query("insert into app_settings (key, value) values ('ai_item_types', 'true') on conflict (key) do update set value = excluded.value");
 });
 afterAll(() => pool.end());
 vi.spyOn(console, 'log').mockImplementation(() => {});
 
-// v0.17: rewriteQuery is gone (AI search is the agent). The provider plumbing, caps and key handling it used to cover are
-// exercised here through the remaining callers: classifyItemTypes (`complete`) and discoverProducts (`webSearch`).
-const URL_REPLY = 'https://shop.example.com/p/1';
+// Provider plumbing, caps and key handling are exercised through classifyItemTypes (`complete`), the only AI caller.
+const TYPES_REPLY = JSON.stringify({ types: ['toys'] });
+/** One classify call; ['toys'] when the provider answered, ['other'] when AI was off, capped or failed. */
+const ask = (userId: string) => classifyItemTypes(['Lego castle'], userId);
 describe('provider plumbing, caps and key handling', () => {
   it('complete() sends only the fixed prompt + input through safeFetch S1b, 256 KB, max_tokens ≤512', async () => {
     await configure();
@@ -78,28 +79,26 @@ describe('provider plumbing, caps and key handling', () => {
     await setAiItemTypes(actor, '192.0.2.1/32', false);
   });
 
-  it('null (no call) when AI is off, the key is missing, q is too long or empty', async () => {
+  it('no call when AI is off or the key is missing', async () => {
     const user = await mkUser();
     await configure({ provider: null });
-    expect(await discoverProducts('tv', user)).toBeNull();
+    expect(await ask(user)).toEqual(['other']);
     await configure({ key: false });
-    expect(await discoverProducts('tv', user)).toBeNull();
+    expect(await ask(user)).toEqual(['other']);
     await configure();
-    expect(await discoverProducts('x'.repeat(201), user)).toBeNull();
-    expect(await discoverProducts('   ', user)).toBeNull();
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it('errors → null, and logs carry neither the key nor the provider body', async () => {
+  it('errors → other, and logs carry neither the key nor the provider body', async () => {
     await configure();
     const user = await mkUser();
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     fetchMock.mockRejectedValueOnce(new SafeFetchError('timeout', 'timed out after 10000 ms: https://api.anthropic.com/v1/messages'));
-    expect(await discoverProducts('tv', user)).toBeNull();
+    expect(await ask(user)).toEqual(['other']);
     fetchMock.mockResolvedValueOnce(new Response(`{"error":"bad key ${KEY} body-secret-detail"}`, { status: 401 }));
-    expect(await discoverProducts('tv', user)).toBeNull();
+    expect(await ask(user)).toEqual(['other']);
     fetchMock.mockResolvedValueOnce(anthropicText('I cannot do that, here is prose instead'));
-    expect(await discoverProducts('tv', user)).toBeNull();
+    expect(await ask(user)).toEqual(['other']);
     const logs = JSON.stringify(warn.mock.calls);
     expect(logs).toContain('timeout');
     expect(logs).toContain('401');
@@ -113,8 +112,8 @@ describe('provider plumbing, caps and key handling', () => {
     expect(await getAiConfig()).toMatchObject({ dailyPerUser: 0, dailyGlobal: 0 });
     await configure({ perUser: 0, global: 0 });
     const user = await mkUser();
-    fetchMock.mockImplementation(async () => anthropicText(URL_REPLY));
-    for (let i = 0; i < 40; i++) expect(await discoverProducts('tv', user)).not.toBeNull();
+    fetchMock.mockImplementation(async () => anthropicText(TYPES_REPLY));
+    for (let i = 0; i < 40; i++) expect(await ask(user)).toEqual(['toys']);
     expect(fetchMock).toHaveBeenCalledTimes(40);
     const [u] = await query<{ calls: number }>('select calls from ai_usage where user_id = $1', [user]);
     expect(u!.calls).toBe(40);
@@ -134,8 +133,8 @@ describe('provider plumbing, caps and key handling', () => {
   it('an admin-set per-user cap: counted before the call, rejections count, row stops at cap+1', async () => {
     await configure({ perUser: 3 });
     const user = await mkUser();
-    fetchMock.mockImplementation(async () => anthropicText(URL_REPLY));
-    for (let i = 0; i < 5; i++) await discoverProducts('tv', user);
+    fetchMock.mockImplementation(async () => anthropicText(TYPES_REPLY));
+    for (let i = 0; i < 5; i++) await ask(user);
     expect(fetchMock).toHaveBeenCalledTimes(3);
     const [u] = await query<{ calls: number }>('select calls from ai_usage where user_id = $1', [user]);
     expect(u!.calls).toBe(4);
@@ -144,22 +143,22 @@ describe('provider plumbing, caps and key handling', () => {
   it('race: 12 concurrent calls with a per-user cap of 3 make exactly 3 provider calls', async () => {
     await configure({ perUser: 3 });
     const user = await mkUser();
-    fetchMock.mockImplementation(async () => anthropicText(URL_REPLY));
-    const r = await Promise.all(Array.from({ length: 12 }, () => discoverProducts('tv', user)));
+    fetchMock.mockImplementation(async () => anthropicText(TYPES_REPLY));
+    const r = await Promise.all(Array.from({ length: 12 }, () => ask(user)));
     expect(fetchMock).toHaveBeenCalledTimes(3);
-    expect(r.filter(Boolean)).toHaveLength(3);
+    expect(r.filter((x) => x[0] === 'toys')).toHaveLength(3);
   });
 
   it('global cap across users and callers', async () => {
     await configure({ perUser: 10, global: 3 });
     await setAiItemTypes(actor, '192.0.2.1/32', true);
-    fetchMock.mockImplementation(async () => anthropicText(URL_REPLY));
+    fetchMock.mockImplementation(async () => anthropicText(TYPES_REPLY));
     const [a, b] = [await mkUser(), await mkUser()];
-    await discoverProducts('tv', a);
+    await ask(a);
     await classifyItemTypes(['x'], a);
-    await discoverProducts('tv', b);
+    await ask(b);
     expect(fetchMock).toHaveBeenCalledTimes(3);
-    expect(await discoverProducts('tv', b)).toBeNull();
+    expect(await ask(b)).toEqual(['other']);
     expect(await classifyItemTypes(['x'], b)).toEqual(['other']);
     expect(fetchMock).toHaveBeenCalledTimes(3);
     await setAiItemTypes(actor, '192.0.2.1/32', false);
@@ -171,79 +170,10 @@ describe('provider plumbing, caps and key handling', () => {
     await putAiConfig(actor, '192.0.2.1/32', { provider: 'openai', model: 'model-x', dailyPerUser: 30, dailyGlobal: 500 });
     expect(await getSecret('ai_key')).toBeNull();
     expect((await secretStatus()).find((s) => s.name === 'ai_key')).toMatchObject({ configured: false });
-    expect(await discoverProducts('tv', user)).toBeNull();
+    expect(await ask(user)).toEqual(['other']);
     expect(fetchMock).not.toHaveBeenCalled();
     const [a] = await query<{ meta: { providerChanged: boolean } }>("select meta from audit_log where action = 'ai.config' order by id desc limit 1");
     expect(a!.meta.providerChanged).toBe(true);
-  });
-});
-
-describe('discoverProducts (v0.8)', () => {
-  it('V8-3: only ≤10 safe, deduped http(s) URLs survive; prose, unsafe and credentialed URLs are dropped', async () => {
-    await configure();
-    const valid = Array.from({ length: 15 }, (_, i) => `https://shop${i}.example.com/p/${i}`);
-    const text = [
-      'Here are some great deals! Price $199.',
-      'http://127.0.0.1/',
-      'https://x:8443/',
-      'https://intranet/',
-      'javascript:alert(1)',
-      'https://user:pw@shop.example.com/p',
-      'http://169.254.169.254/latest/meta-data',
-      `https://a.example.com/${'x'.repeat(2100)}`,
-      ...valid.slice(0, 8).map((u) => `${u}.`),
-      valid[0],
-      ...valid.slice(8),
-    ].join('\n');
-    fetchMock.mockResolvedValueOnce(
-      ok({
-        content: [
-          { type: 'web_search_tool_result', content: [{ type: 'web_search_result', url: 'javascript:alert(2)' }, { type: 'web_search_result', url: valid[1] }] },
-          { type: 'text', text, citations: [{ url: 'https://[::1]/' }, { url: 'ftp://files.example.com/x' }] },
-        ],
-      }),
-    );
-    const r = await discoverProducts('oled tv 65', await mkUser());
-    expect(r!.urls).toEqual(valid.slice(0, 10));
-    const body = JSON.parse(fetchMock.mock.calls[0]![1]!.body as string);
-    expect(body.tools).toEqual([{ type: 'web_search_20250305', name: 'web_search', max_uses: 3 }]);
-    expect(body.messages).toEqual([{ role: 'user', content: 'oled tv 65' }]);
-    // F4: web search alone gets 1 MB; complete() keeps 256 KB (asserted above).
-    expect(fetchMock.mock.calls[0]![1]).toMatchObject({ redirect: 'error', timeoutMs: 10_000, maxBytes: 1024 * 1024 });
-  });
-
-  it('openai web_search: URLs from citations and search sources; nothing valid → null', async () => {
-    await configure({ provider: 'openai' });
-    fetchMock.mockResolvedValueOnce(
-      ok({
-        output: [
-          { type: 'web_search_call', action: { type: 'search', sources: [{ type: 'url', url: 'https://store.example.com/item/1' }] } },
-          { type: 'message', content: [{ type: 'output_text', text: 'see links', annotations: [{ type: 'url_citation', url: 'https://store.example.com/item/2' }] }] },
-        ],
-      }),
-    );
-    const user = await mkUser();
-    expect(await discoverProducts('desk', user)).toEqual({ urls: ['https://store.example.com/item/1', 'https://store.example.com/item/2'] });
-    const sent = JSON.parse(fetchMock.mock.calls[0]![1]!.body as string);
-    expect(sent.tools).toEqual([{ type: 'web_search' }]);
-    // audit: capped like Anthropic's max_uses
-    expect(sent.max_tool_calls).toBe(3);
-    fetchMock.mockResolvedValueOnce(openaiText('no links, sorry'));
-    expect(await discoverProducts('desk', user)).toBeNull();
-    expect(extractUrls('http://10.0.0.1/a https://localhost/', ['data:text/html,x'])).toBeNull();
-    // R1: shortener/redirector links never reach trackUrl (or use up a discovery slot)
-    expect(extractUrls('https://amzn.to/abc https://www.google.com/url?q=https://x.example/p https://store.example.com/item/3', ['https://bit.ly/zzz'])).toEqual([
-      'https://store.example.com/item/3',
-    ]);
-  });
-
-  it('AI off or provider failure → null, never a throw', async () => {
-    await configure({ provider: null });
-    expect(await discoverProducts('tv', await mkUser())).toBeNull();
-    await configure();
-    vi.spyOn(console, 'warn').mockImplementation(() => {});
-    fetchMock.mockRejectedValueOnce(new Error('boom'));
-    expect(await discoverProducts('tv', await mkUser())).toBeNull();
   });
 });
 

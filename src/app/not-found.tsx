@@ -9,7 +9,7 @@ export default function NotFound() {
       <section className="panel panel-focal stack-sm">
         <h1>Not found</h1>
         <p className="muted">This page doesn&apos;t exist, or it isn&apos;t shared with you.</p>
-        <Link prefetch={false} href="/search" className="btn btn-primary" style={{ alignSelf: 'flex-start' }}>Go to search</Link>
+        <Link prefetch={false} href="/tracking" className="btn btn-primary" style={{ alignSelf: 'flex-start' }}>Go to tracking</Link>
       </section>
     </main>
   );

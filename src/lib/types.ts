@@ -62,23 +62,8 @@ export type RouteHandler<A extends AuthLevel = AuthLevel> = (req: Request, ctx: 
 
 // ───────────── platform ─────────────
 
-/** Names in `app_secrets` (C1-C6). `ai_key`'s AAD is `ai_key|<provider>` (v0.4). `brave_key` (v0.20): Brave Search API key. */
-export type SecretName = 'ai_key' | 'vapid_private_key' | 'brave_key';
-
-/** v0.20 search price fallback source: SearXNG (default, operator's internal service), Brave (API key) or off. */
-export type SearchSourceName = 'searxng' | 'brave' | 'off';
-
-/**
- * v0.20 GET /api/admin/search-fallback: the chosen source and limits (Brave monthly cap, SearXNG daily budget), Brave's
- * key status (C4), SearXNG's target host and health as last reported by the worker (SEARXNG_URL is worker-only env; never a token), usage (this UTC month / today for the chosen source,
- * today's budget) and the schedule (listings covered, high priority, due now, next search).
- */
-export type SearchFallbackStatus = {
-  source: SearchSourceName; monthlyCap: number; searxngDailyBudget: number;
-  braveKey: SecretStatus; searxng: { host: string | null; okAt: string | null; error: string | null; errorAt: string | null };
-  month: string; usedThisMonth: number; usedToday: number; budgetToday: number;
-  covered: number; hot: number; due: number; nextSearchAt: string | null;
-};
+/** Names in `app_secrets` (C1-C6). `ai_key`'s AAD is `ai_key|<provider>` (v0.4). */
+export type SecretName = 'ai_key' | 'vapid_private_key';
 
 /**
  * One audit_log row to write (H11). The action namespace excludes grabs and reveals by type (A8).
@@ -183,24 +168,15 @@ export type Verdict = 'buy' | 'fair' | 'wait' | 'unknown';
 /** Deal math for one product (formula in docs/deal-score.md). Never carries grab data (A7). */
 export interface DealStats {
   productId: string; currency: string;
-  /** `viaSearch` (v0.20): the price came from a search result snippet, not a page check (may lag). */
-  current: { cents: number; retailer: string; listingId: string; inStock: boolean; viaSearch?: boolean } | null;
+  current: { cents: number; retailer: string; listingId: string; inStock: boolean } | null;
   listCents: number | null;
   /** Only windows with data. */
   windows: { days: 30 | 90 | 365; lowCents: number; medianCents: number; highCents: number; points: number }[];
   percentile365: number | null;
   fakeSale: { flagged: boolean; reason?: string } | null;
-  otherRetailers: { retailer: string; cents: number; listingId: string; viaSearch?: boolean }[];
+  otherRetailers: { retailer: string; cents: number; listingId: string }[];
   seasonal: string | null;
   verdict: Verdict; reasons: string[]; historyDays: number;
-}
-
-/** Rule-parser or validated AI output; values only ever used as SQL parameters. */
-export interface ParsedQuery { terms: string[]; category?: string; minCents?: number; maxCents?: number; specs: Record<string, string> }
-export interface SearchQuery { q: string; ai?: boolean; limit?: number }
-export interface SearchResult {
-  parsed: ParsedQuery; usedAi: boolean;
-  results: { productId: string; title: string; imageId?: string; best: DealStats['current']; verdict: Verdict; matchReason: string }[];
 }
 
 /** Emitted by the catalog worker after a new price point; consumed by wishlist `onPriceChange`. */
@@ -234,11 +210,9 @@ export type ProductPage = {
   unitKind: string | null;
   imageId: string | null;
   /** `url` is null unless the listing had a successful check and isn't gone/blocked (R1, v0.15): render the retailer as plain text. */
-  /** v0.20: `viaSearch` = the latest price came from search results; `failReason` = why the last page check failed. */
-  listings: { id: string; retailer: string; url: string | null; status: ListingStatus; hadAffiliateTag: boolean; currentCents: number | null; inStock: boolean | null; lastCheckedAt: string | null; viaSearch?: boolean; failReason?: FailReason | null }[];
+  /** v0.20: `failReason` = why the last page check failed. */
+  listings: { id: string; retailer: string; url: string | null; status: ListingStatus; hadAffiliateTag: boolean; currentCents: number | null; inStock: boolean | null; lastCheckedAt: string | null; failReason?: FailReason | null }[];
   deal: DealStats;
-  /** v0.20: the search price fallback is on (SearXNG, or Brave with a key): prices for stores that block page checks. */
-  searchFallback?: boolean;
   /** v0.8: plain outbound link to camelcamelcamel for Amazon listings with an ASIN; never fetched. */
   externalHistory: { label: 'camelcamelcamel'; url: string } | null;
 };
@@ -258,19 +232,14 @@ export type MyListingRow = {
   currentCents: number | null;
   trackedAt: string;
   lastCheckedAt: string | null;
-  /** v0.20: see ProductPage.listings / searchFallback. */
-  viaSearch?: boolean;
+  /** v0.20: see ProductPage.listings. */
   failReason?: FailReason | null;
-  searchFallback?: boolean;
 };
 
 // ───────────── wishlist ─────────────
 
 /** GET /api/watches row. Explicit watches only; implicit grabber watches are never shown (price alerts). */
-export type Watch = { productId: string; title: string; imageId: string | null; targetPriceCents: number | null; armed: boolean; createdAt: string; sourceSearchId: string | null };
-
-/** v0.8 saved search (catalog). `aiDiscovery` sends `q` to the admin-connected AI provider. */
-export type SavedSearch = { id: string; q: string; maxCents: number | null; aiDiscovery: boolean; lastRunAt: string | null; nextRunAt: string; createdAt: string; matchCount: number };
+export type Watch = { productId: string; title: string; imageId: string | null; targetPriceCents: number | null; armed: boolean; createdAt: string };
 
 /** v0.12: the gift type is giver-side (`gift_claims`), chosen by the first giver; never on the owner's item. */
 export type ItemMode = 'solo' | 'group';
@@ -288,12 +257,12 @@ export type Member = { userId: string; displayName: string; role: Role; joinedAt
 export type GroupDetail = Group & { members: Member[] };
 export type Occasion = { id: string; name: string; onDate: string; recurs: 'yearly' | null; createdAt: string };
 
-/** v0.16 item type: catalog's `CATEGORIES` plus `'other'`. Null reads as "Other". */
-export type ItemType = (typeof import('@/lib/search/categories').CATEGORIES)[number] | 'other';
+/** v0.16 item type: wishlist's `CATEGORIES` plus `'other'`. Null reads as "Other". */
+export type ItemType = (typeof import('@/lib/wishlist/categories').CATEGORIES)[number] | 'other';
 /** Where an item's type came from; anything but `owner` is a guess the owner can fix in one click. */
 export type ItemTypeSource = 'owner' | 'product' | 'rules' | 'ai';
 /** The linked product as the viewer sees it (A7 viewer-relative deal stats; never grab-derived). */
-export type ItemProduct = { imageId: string | null; cents: number | null; verdict: Verdict; viaSearch?: boolean };
+export type ItemProduct = { imageId: string | null; cents: number | null; verdict: Verdict };
 
 /** Fields of an item everyone allowed to see it gets. */
 type ItemFields = {
@@ -432,8 +401,6 @@ export type NotificationPayloads = {
   member_joined: { groupId: string; groupName: string; member: UserRef };
   /** To admins. */
   approval_needed: { userId: string; email: string; displayName: string };
-  /** v0.8: a saved search found a new match and started watching it. */
-  search_match: { searchId: string; q: string; productId: string; title: string };
 };
 
 export type NotificationKind = keyof NotificationPayloads;
@@ -475,13 +442,11 @@ export type SafeFetch = (
 export type GetVettedDispatcher = () => Dispatcher;
 export type SafeHref = (url: string) => string | null;
 export type GetSecret = (name: SecretName) => Promise<string | null>;
-export type RewriteQuery = (q: string, userId: string) => Promise<ParsedQuery | null>;
 /** H11. Pass the transaction client so the audit row commits atomically with the change it records (P3-2). */
 export type Audit = (e: AuditEvent, db?: import('pg').Pool | import('pg').PoolClient) => Promise<void>;
 export type TrackUrl = (url: string, userId: string) => Promise<{ productId: string; listingId: string }>;
 /** A7: stats are viewer-relative — listings another user created <30 d ago (and not tracked by the viewer) are invisible. */
 export type GetDealStats = (productId: string, viewerId: string) => Promise<DealStats>;
-export type Search = (q: SearchQuery, userId: string) => Promise<SearchResult>;
 export type OnPriceChange = (e: PriceChange) => Promise<void>;
 export type RunOccasionLifecycle = (now: Date) => Promise<void>;
 
@@ -504,13 +469,7 @@ export type LeaveAllGroups = (userId: string, db: DbClient) => Promise<void>;
 export type RemoveAllItemsForUser = (userId: string, db: DbClient) => Promise<void>;
 /** C2 fail-closed boot check (platform, `@/lib/crypto/secrets`); throws when APP_KEY / APP_KEY_OLD are missing or malformed. */
 export type AssertAppKey = () => void;
-/** v0.8 AI web lookup (platform, `@/lib/ai/discover`): ≤10 validated product-page URLs, or null when AI is off/invalid. */
-export type DiscoverProducts = (q: string, userId: string) => Promise<{ urls: string[] } | null>;
-/** v0.8 (wishlist, `@/lib/wishlist/watches`): create or update a watch; saved searches pass their id. */
-export type UpsertWatch = (userId: string, productId: string, targetCents: number | null, sourceSearchId?: string | null, db?: DbClient) => Promise<void>;
 /** v0.8 (wishlist, `@/lib/notify/notify`): insert a notification (and queue push) for one user. */
-/** v0.10 (catalog, `@/lib/savedSearch/searches`): delete a user's saved searches inside platform's account-deletion tx. */
-export type DeleteSavedSearchesForUser = (userId: string, db: DbClient) => Promise<void>;
 export type Notify = <K extends NotificationKind>(userId: string, kind: K, payload: NotificationPayloads[K], db?: DbClient) => Promise<void>;
 
 // A1 by type: adding any grab-derived key to OwnerItem breaks the build.

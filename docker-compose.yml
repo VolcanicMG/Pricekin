@@ -43,20 +43,17 @@ services:
 
   app:
     build: .
-    # H6: Next listens only on its fixed `edge` address, so search_net/app_db/app_out peers (searxng, worker, db) can't
+    # H6: Next listens only on its fixed `edge` address, so app_db/app_out peers (worker, db) can't
     # reach :3000 with a forged X-Real-IP; only nginx can. APP_EDGE_IP must sit inside EDGE_SUBNET.
     command: ["node_modules/.bin/next", "start", "-H", "${APP_EDGE_IP:-172.31.250.10}", "-p", "3000"]
-    # .env.search: SEARXNG_URL / SEARXNG_TOKEN for web product search (v0.21), shared with the worker only
-    env_file: [{ path: .env.app, required: false }, { path: .env.search, required: false }]
+    env_file: [{ path: .env.app, required: false }]
     environment:
       APP_KEY_FILE: /run/secrets/app_key
     secrets: [app_key]
-    # search_net: web product search reaches searxng (v0.21); Next isn't listening there (see command)
     networks:
       edge: { ipv4_address: "${APP_EDGE_IP:-172.31.250.10}" }
       app_db: {}
       app_out: {}
-      search_net: {}
     depends_on:
       migrate: { condition: service_completed_successfully }
     # No ports: only nginx reaches it (H6).
@@ -71,29 +68,14 @@ services:
   worker:
     build: .
     command: ["npm", "run", "worker"]
-    # .env.search: SEARXNG_URL, SEARXNG_TOKEN (shared with the app for web product search, v0.21)
-    env_file: [{ path: .env.app, required: false }, { path: .env.search, required: false }]
+    env_file: [{ path: .env.app, required: false }]
     environment:
       APP_KEY_FILE: /run/secrets/app_key
     secrets: [app_key]
-    # search_net: the only path to searxng (v0.20). SEARXNG_URL (operator env, default http://searxng:8080).
-    networks: [worker_db, worker_out, search_net]
+    networks: [worker_db, worker_out]
     depends_on:
       migrate: { condition: service_completed_successfully }
-      # only with the `search` profile; required: false, so a missing or broken searxng never blocks page checks
-      # (split deploys set SEARXNG_URL instead); search fallbacks just pause and Admin shows it
-      searxng: { condition: service_healthy, required: false }
     restart: unless-stopped
-
-  # v0.20 search price fallback (experimental, off by default): internal metasearch, opt-in with
-  # `docker compose --profile search up -d`. Definition in deploy/searxng/compose.yml (shared with the standalone split
-  # deploy). Only the app and worker reach it (search_net, internal; v0.21 web product search runs in the app);
-  # searxng_out is its own egress to the search engines. No db or nginx network, no published port. Secret key: generated per boot.
-  searxng:
-    extends: { file: deploy/searxng/compose.yml, service: searxng }
-    profiles: [search]
-    ports: !reset []
-    networks: [search_net, searxng_out]
 
   # One-shot on every `up`; app + worker wait for it. Holds only the migrate credential (root .env).
   migrate:
@@ -133,8 +115,6 @@ networks:
   worker_db: { internal: true }
   app_out: {}
   worker_out: {}
-  search_net: { internal: true }
-  searxng_out: {}
 
 volumes:
   pgdata:

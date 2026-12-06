@@ -5,14 +5,13 @@ import { api, ApiFailure, money, useApi, when } from '../api';
 import { Note, useAction } from '../forms';
 import { Empty, ExtLink, Panel, ProductImage, Status, Trunc, VerdictBadge } from '../ui';
 import { safeHref } from '@/lib/http/safeHref';
-import { CheckReason, ViaSearch } from './CheckReason';
-import { CompareStores } from './CompareStores';
+import { CheckReason } from './CheckReason';
 import { PriceChart } from './PriceChart';
 import { WatchEditor } from './WatchEditor';
 
-/** Product detail: deal math (focal), price history, retailers, watch; v0.23 "Compare stores" when `compareReady` (web search on). */
-export function ProductView({ id, compareReady = false }: { id: string; compareReady?: boolean }) {
-  const { data: p, error, loading, reload } = useApi<ProductPage>(`/api/products/${encodeURIComponent(id)}`);
+/** Product detail: deal math (focal), price history, retailers, watch. */
+export function ProductView({ id }: { id: string }) {
+  const { data: p, error, loading } = useApi<ProductPage>(`/api/products/${encodeURIComponent(id)}`);
   const watches = useApi<Watch[]>('/api/watches');
 
   if (loading && !p) return <div><p className="dim label" role="status">Loading…</p></div>;
@@ -43,11 +42,6 @@ export function ProductView({ id, compareReady = false }: { id: string; compareR
           <Listings product={p} />
         </div>
       </div>
-      {compareReady && (
-        <Panel title="Compare stores">
-          <CompareStores productId={p.id} onAttached={() => void reload()} />
-        </Panel>
-      )}
     </div>
   );
 }
@@ -66,7 +60,6 @@ function DealPanel({ deal }: { deal: Deal }) {
               <span className="row small" style={{ gap: 10 }}>
                 <Trunc text={c.retailer} className="muted" />
                 <Status label={c.inStock ? 'In stock' : 'Out of stock'} tone={c.inStock ? 'buy' : 'unknown'} />
-                {c.viaSearch && <ViaSearch />}
               </span>
             )}
             {deal.listCents !== null && <span className="mono dim small">list {money(deal.listCents, cur)}{off ? ` · ${off}% off` : ''}</span>}
@@ -149,9 +142,7 @@ function Listings({ product }: { product: ProductPage }) {
   const { deal } = product;
   // "Check again" only for its trackers or an admin; the two lookups run only when such a listing is on the page
   const retryable = product.listings.some((l) => l.status === 'unsupported' && !AMAZON_RETAILER.test(l.retailer));
-  // v0.20: admins get a link to set up the search fallback
-  const needsSetup = !product.searchFallback && product.listings.some((l) => l.status !== 'ok');
-  const me = useApi<Me>(retryable || needsSetup ? '/api/me' : null);
+  const me = useApi<Me>(retryable ? '/api/me' : null);
   const mine = useApi<MyListingRow[]>(retryable ? '/api/listings?mine' : null);
   const canRecheck = (id: string) => me.data?.role === 'admin' || !!mine.data?.some((m) => m.listingId === id);
   const row = (l: ProductPage['listings'][number]) => {
@@ -167,11 +158,10 @@ function Listings({ product }: { product: ProductPage }) {
           {l.id === deal.current?.listingId && <span className="badge badge-accent">best</span>}
           {cheaper && <span className="badge badge-buy">cheaper</span>}
           {l.inStock === false && <span className="badge">out of stock</span>}
-          {l.viaSearch && <ViaSearch />}
           {l.hadAffiliateTag && <span className="badge" title="Tracking or affiliate parameters removed" aria-description="Tracking or affiliate parameters removed">link cleaned</span>}
         </div>
         <span className="dim small mono">checked {when(l.lastCheckedAt, true)}</span>
-        <CheckReason status={l.status} failReason={l.failReason} retailer={l.retailer} searchFallback={product.searchFallback} admin={me.data?.role === 'admin'} currency={product.deal.currency} />
+        <CheckReason status={l.status} failReason={l.failReason} retailer={l.retailer} currency={product.deal.currency} />
         {l.status === 'unsupported' && !AMAZON_RETAILER.test(l.retailer) && canRecheck(l.id) && <RecheckButton listingId={l.id} />}
       </li>
     );
