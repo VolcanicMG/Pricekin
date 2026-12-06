@@ -1,5 +1,6 @@
 // Pricekin service worker. A10: caches static assets only — never HTML, never /api/**.
-const CACHE = 'pk-static-v1';
+// Bump to evict every client's cached chunks (v2: v0.24 removed search; old dev chunks were pinned).
+const CACHE = 'pk-static-v2';
 const STATIC = /^\/(_next\/static\/|icon[^/]*\.(svg|png)$|manifest\.webmanifest$)/;
 
 self.addEventListener('install', () => self.skipWaiting());
