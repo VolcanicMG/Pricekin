@@ -5,6 +5,16 @@
       "reason": "Windows-only batch-file injection; eslint dev dep; pin cross-spawn@7.1.2 once past cooldown (~2026-12-13)",
       "expires": "2026-12-14",
       "added": "2026-12-01"
+    },
+    "advisory:cross-spawn@7.0.6:GHSA-m6qr-m48x-3xhh": {
+      "reason": "Windows-only spawn injection; cross-spawn is dev-only via eslint and we build/run on Linux. Fixed in 7.1.1+, which clears the 14d cooldown 2026-12-13: bump to 7.1.2 then and drop this.",
+      "expires": "2026-12-14",
+      "added": "2026-12-06"
+    },
+    "advisory:cross-spawn@7.0.6:GHSA-w3gc-668g-rf8f": {
+      "reason": "Windows-only spawn injection; cross-spawn is dev-only via eslint and we build/run on Linux. Fixed in 7.1.1+, which clears the 14d cooldown 2026-12-13: bump to 7.1.2 then and drop this.",
+      "expires": "2026-12-14",
+      "added": "2026-12-06"
     }
   }
 }
