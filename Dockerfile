@@ -37,4 +37,5 @@ COPY --from=build /app ./
 RUN mkdir -p /run/pricekin && chown node:node /run/pricekin && chmod 700 /run/pricekin
 USER node
 EXPOSE 3000
-CMD ["npm", "start"]
+# Compose sets its own commands per service; this is the Podstead single-container entrypoint (deploy/podstead/).
+CMD ["bash", "deploy/podstead/start.sh"]

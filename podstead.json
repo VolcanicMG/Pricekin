@@ -1,0 +1,8 @@
+{
+  "mode": "server",
+  "name": "pricekin",
+  "port": 3000,
+  "resources": { "cpu": 1, "memoryMb": 1536, "diskMb": 2048 },
+  "env": { "NODE_ENV": "production", "NEXT_TELEMETRY_DISABLED": "1" },
+  "databases": ["postgres"]
+}

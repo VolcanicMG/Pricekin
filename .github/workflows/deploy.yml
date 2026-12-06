@@ -1,0 +1,76 @@
+# Save as .github/workflows/deploy.yml — Podstead only trusts this exact file on this branch.
+# Repository variable PODSTEAD_DEPLOY_URL = the app trust's URL (https://<panel>/api/deploy/github/app/<trustId>).
+name: Deploy to Podstead
+on:
+  push:
+    branches: ["main"]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: podstead-deploy
+  cancel-in-progress: false
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgres:17@sha256:97fb53376be3e4fb1a8a61421daa69dcc3bf2fa39bda3259f5245f9a455af1a9
+        env:
+          POSTGRES_PASSWORD: test
+        ports: ['55432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 20
+    env:
+      TEST_DATABASE_URL: postgres://postgres:test@127.0.0.1:55432/postgres
+      # Q19-5: no invariant suite may skip in CI.
+      REQUIRE_ALL_SUITES: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22.23.1
+      - name: Install guard (pinned depguard v1.4.0, checksum from the release's SHA256SUMS)
+        run: |
+          curl -fsSLo guard https://github.com/VolcanicMG/depguard/releases/download/v1.4.0/guard-linux-amd64
+          echo 'edc1cd19fd231cc4b51c4ab76ca95a7df09b98b5e56d2d94f7172e32a8776b1b  guard' | sha256sum -c -
+          chmod +x guard && sudo mv guard /usr/local/bin/
+      - run: guard ci
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm test
+      - run: npx next build
+  deploy:
+    needs: test
+    runs-on: ubuntu-24.04
+    # only this job can mint the OIDC deploy token; the test job runs dependency code
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build image
+        run: docker build -t pricekin:${{ github.sha }} .
+      - name: Save image
+        # A file, not a pipe: Podstead requires Content-Length, which curl -T sets from the file size.
+        run: docker save pricekin:${{ github.sha }} | gzip > image.tar.gz
+      - name: Deploy
+        # Until the variable is set, pushes test and build but upload nothing (no 403, no burned token).
+        if: ${{ vars.PODSTEAD_DEPLOY_URL != '' }}
+        env:
+          # The deploy URL is also the token audience: the token only works for this one trust.
+          PODSTEAD_DEPLOY_URL: ${{ vars.PODSTEAD_DEPLOY_URL }}
+        run: |
+          MANIFEST="$(base64 -w0 podstead.json | tr '+/' '-_' | tr -d '=')"
+          MANIFEST_SHA="$(sha256sum podstead.json | cut -d' ' -f1)"
+          TOKEN="$(curl -sSf -G -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            --data-urlencode "audience=$PODSTEAD_DEPLOY_URL" "$ACTIONS_ID_TOKEN_REQUEST_URL" | jq -r .value)"
+          echo "::add-mask::$TOKEN"
+          curl --fail-with-body -sS -X POST -T image.tar.gz \
+            -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/octet-stream" \
+            -H "X-Podstead-Manifest: $MANIFEST" -H "X-Podstead-Manifest-Sha256: $MANIFEST_SHA" \
+            "$PODSTEAD_DEPLOY_URL"
