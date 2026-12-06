@@ -1,6 +1,6 @@
 import { unstable_doesMiddlewareMatch } from 'next/experimental/testing/server.js';
 import { NextRequest } from 'next/server';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { config, proxy } from './proxy';
 
 const run = () => proxy(new NextRequest('https://pricekin.test/items', { headers: { origin: 'https://evil.test' } }));
@@ -29,6 +29,16 @@ describe('proxy (H8)', () => {
         "font-src 'self'; connect-src 'self'; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'none'; " +
         "form-action 'self'; frame-ancestors 'none'",
     );
+  });
+
+  it("adds 'unsafe-eval' only under next dev", () => {
+    expect(run().headers.get('content-security-policy')).not.toContain('unsafe-eval');
+    vi.stubEnv('NODE_ENV', 'development');
+    try {
+      expect(run().headers.get('content-security-policy')).toContain("'strict-dynamic' 'unsafe-eval';");
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it.each([
