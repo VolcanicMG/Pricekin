@@ -17,4 +17,5 @@ wait -n
 code=$?
 stop
 wait
-exit "$code"
+# Either one exiting is a failure, even with 0, so Podstead restarts the container.
+exit $(( code == 0 ? 1 : code ))

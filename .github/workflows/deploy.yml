@@ -60,7 +60,7 @@ jobs:
         run: docker save pricekin:${{ github.sha }} | gzip > image.tar.gz
       - name: Deploy
         # Until the variable is set, pushes test and build but upload nothing (no 403, no burned token).
-        if: ${{ vars.PODSTEAD_DEPLOY_URL != '' }}
+        if: ${{ vars.PODSTEAD_DEPLOY_URL != '' && github.ref == 'refs/heads/main' }}
         env:
           # The deploy URL is also the token audience: the token only works for this one trust.
           PODSTEAD_DEPLOY_URL: ${{ vars.PODSTEAD_DEPLOY_URL }}
