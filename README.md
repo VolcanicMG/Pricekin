@@ -95,21 +95,6 @@ One box, Docker Compose: `db` (Postgres 17), `migrate` (one-shot), `app` (Next.j
     ```
     Once rekey reports no leftovers you may clear `APP_KEY_OLD` and `up -d` again. **Retiring an old key forgets which emails belonged to deleted accounts under it, so those emails can register again** (security F6). Keep old keys in `APP_KEY_OLD` if that matters.
 
-### Deploy on Podstead (GitHub Actions, one container)
-
-Alternative to the Compose deploy: [Podstead](https://github.com/VolcanicMG/podstead) runs one container (web app + worker) with a linked Postgres, and a push to `main` builds, tests and redeploys it. Same pattern as keysmith: the workflow uploads the image with a short-lived GitHub OIDC token; no registry or deploy secret is stored.
-
-1. **Trust (panel admin, once).** Admin → GitHub Deploys → add this repository (`.github/workflows/deploy.yml`, branch `main`, numeric repository ids from `gh api repos/<owner>/<repo> --jq '.id,.owner.id'`): mode **Server**, **allow linked databases**, limits at least the manifest's (`podstead.json`: 1 CPU, 1536 MiB, 2048 MiB disk; the container port range must include 3000). Protect `main`.
-2. **Repository variable.** `gh variable set PODSTEAD_DEPLOY_URL --repo <owner>/<name> --body <the trust's deploy URL>`. Until it is set, pushes run the tests and build the image but upload nothing.
-3. **Panel secrets** (Settings → Environment, as secrets; the manifest cannot carry secret-looking names). The server only exists after the first deploy, so that first deploy stops with `first_start_failed` (the container exits with a message naming the missing variable, no values). Set these and `APP_ORIGIN` (step 4), and check the port exposure (step 5), **before** re-running the workflow (Actions → Deploy to Podstead → Run workflow):
-   - `APP_KEY`: `openssl rand -base64 32` (encrypts secrets at rest; lose it and they are gone).
-   - `PRICEKIN_MIGRATE_DB_PASSWORD` and `PRICEKIN_APP_DB_PASSWORD`: two different values, `openssl rand -hex 24`. They are set on the database roles at every start.
-4. **Env.** `APP_ORIGIN` = the server's public https URL (`https://pricekin.<base domain>` unless you set a domain), set in the panel (not in `podstead.json`, so the manifest stays domain-free).
-5. **Network tab: check the app port shows PROXIED.** Podstead 0.63+ creates a GitHub-deployed server's port as PROXY when a domain or base-domain subdomain routes to it (CLOSED otherwise), and redeploys keep it. On an older Podstead it defaults to **Public** (0.0.0.0): set it to Proxy before the app first runs. Pricekin trusts `X-Real-IP` for rate limits and lockouts, so a public port lets anyone hit it directly with a forged `X-Real-IP` and get a fresh bucket per request.
-6. **First run.** The linked Postgres gives the app `DATABASE_URL` as the database superuser. On every start `deploy/podstead/start.sh` uses it only to run `db/bootstrap.sql`, set the two role passwords and run migrations as `pricekin_migrate`; the web app and worker then run as `pricekin_app` with no superuser or migrate credentials in their environment. The setup token for the first admin is in the server's console log.
-
-What this deploy does not have, against the Compose edge: no nginx `limit_req`/`limit_conn` (the app's own rate-limit buckets still apply), the request body cap is Podstead's, not 64 KB, and inbound `x-middleware-*` / `x-nextjs-*` headers are not stripped. Migrations run before Podstead's settle check, so if a deploy fails after migrating, the automatic rollback puts the previous image on the new schema: keep each migration compatible with the previous release, or fix a failed deploy forward. Key rotation (`APP_KEY_OLD`, `scripts/rekey.ts`) is not wired for this target yet. See `docs/teamup/pricekin.md` v0.25.
-
 ## Honest limits
 
 - **Anonymity holds against other app users, not the server operator.** Anyone with database or host access can see who grabbed what. A second account needs an admin's approval, so an alt account needs the admin's help.
