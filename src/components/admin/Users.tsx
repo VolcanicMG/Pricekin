@@ -1,18 +1,19 @@
 'use client';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { AdminUserRow, UserStatus } from '@/lib/types';
 import { api, lastAdmin, useApi, when } from '../api';
-import { ConfirmButton, Note, useAction } from '../forms';
+import { ConfirmButton, Field, Note, useAction } from '../forms';
 import { Empty, Panel, Trunc } from '../ui';
 import { ShownOnce } from '../auth/CopyButton';
 
 const STATUS_BADGE: Record<UserStatus, string> = { active: 'badge-buy', pending: 'badge-fair', suspended: 'badge-wait', deleted: 'badge-unknown' };
 
-/** Admin users: approve/reject pending, suspend/reactivate, role, reset link. */
+/** Admin users: approve/reject pending, suspend/reactivate, delete (suspended only, v0.29), role, reset link. */
 export function Users() {
   const list = useApi<AdminUserRow[]>('/api/admin/users');
   const { run, busy, error, ok, dialog } = useAction();
   const [reset, setReset] = useState<{ id: string; url: string } | null>(null);
+  const [deleting, setDeleting] = useState<AdminUserRow | null>(null);
 
   const patch = (u: AdminUserRow, body: { status?: UserStatus; role?: AdminUserRow['role'] }, okText: string) =>
     run(async () => {
@@ -61,7 +62,10 @@ export function Users() {
                   <ConfirmButton confirm="Suspend now" disabled={busy} onConfirm={() => patch(u, { status: 'suspended' }, 'Suspended. Their sessions and invites were revoked.')}>Suspend</ConfirmButton>
                 )}
                 {u.status === 'suspended' && (
-                  <button type="button" className="btn btn-sm" disabled={busy} onClick={() => patch(u, { status: 'active' }, 'Reactivated.')}>Reactivate</button>
+                  <>
+                    <button type="button" className="btn btn-sm" disabled={busy} onClick={() => patch(u, { status: 'active' }, 'Reactivated.')}>Reactivate</button>
+                    <button type="button" className="btn btn-sm btn-danger" disabled={busy} onClick={() => setDeleting(u)}>Delete user</button>
+                  </>
                 )}
                 {u.status !== 'pending' && (
                   <>
@@ -88,7 +92,57 @@ export function Users() {
           </article></li>
         ))}
       </ul>
+      {deleting && (
+        <DeleteUserDialog
+          user={deleting}
+          onClose={() => setDeleting(null)}
+          // the confirm dialog closes first so a step-up prompt isn't trapped behind it
+          onConfirm={() => {
+            const u = deleting;
+            setDeleting(null);
+            void run(async () => {
+              await api(`/api/admin/users/${encodeURIComponent(u.id)}`, { method: 'DELETE' });
+              list.setData((d) => d?.filter((x) => x.id !== u.id));
+            }, 'Deleted. Their account and data are gone.');
+          }}
+        />
+      )}
       {dialog}
     </Panel>
+  );
+}
+
+/** v0.29 "Delete user": says exactly what goes and needs the display name or email typed back. */
+function DeleteUserDialog({ user, onConfirm, onClose }: { user: AdminUserRow; onConfirm: () => void; onClose: () => void }) {
+  const ref = useRef<HTMLDialogElement>(null);
+  const [typed, setTyped] = useState('');
+  useEffect(() => {
+    if (ref.current && !ref.current.open) ref.current.showModal();
+  }, []);
+  const t = typed.trim().toLowerCase();
+  const matches = t !== '' && (t === user.displayName.trim().toLowerCase() || t === user.email.toLowerCase());
+  return (
+    <dialog ref={ref} className="form-dialog" aria-labelledby="del-user-title" onClose={onClose}>
+      <form
+        className="stack"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (matches) onConfirm();
+        }}
+      >
+        <h2 id="del-user-title" className="trunc" title={`Delete ${user.displayName}?`} style={{ margin: 0 }}>Delete {user.displayName}?</h2>
+        <p style={{ margin: 0, overflowWrap: 'anywhere' }}>
+          This permanently deletes <strong>{user.displayName}</strong> ({user.email}): their wishlist items, tracked pages and price alerts,
+          manual entries, occasions, group memberships and invitations, notifications, sessions and devices. Gifts they grabbed for
+          others stay, shown as &ldquo;Former member&rdquo;, so group totals still add up. Their email can&apos;t be used to sign up again.
+        </p>
+        <p style={{ margin: 0 }}><strong>This can&apos;t be undone.</strong></p>
+        <Field label="Type their display name or email to confirm" name="confirm" autoComplete="off" value={typed} onChange={(e) => setTyped(e.target.value)} autoFocus />
+        <div className="row" style={{ gap: 6 }}>
+          <button type="submit" className="btn btn-danger" disabled={!matches}>Delete user</button>
+          <button type="button" className="btn" onClick={() => ref.current?.close()}>Cancel</button>
+        </div>
+      </form>
+    </dialog>
   );
 }

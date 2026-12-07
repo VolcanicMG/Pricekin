@@ -13,7 +13,7 @@ import { createSession, revokeAllSessions } from './session';
 import { emailFingerprint } from './signup';
 import { assertUserUnchanged, verifyCredentials } from './stepup';
 import { confirmEnrollment, newRecoveryCodes, startEnrollment } from './totp';
-import { deleteManualForUser, leaveAllGroups, removeAllItemsForUser } from './seams';
+import { deleteManualForUser, eraseWishlistData, leaveAllGroups, removeAllItemsForUser } from './seams';
 
 const RESET_TTL_S = 24 * 3600;
 let zones: Set<string> | null = null;
@@ -48,26 +48,43 @@ export async function deleteAccount(userId: string, ipPrefix: string): Promise<v
   await tx(async (c) => {
     // Lock the active admins first (same order as admin role/status changes) so two can't both leave.
     const admins = await query<{ id: string }>("select id from users where role = 'admin' and status = 'active' order by id for update", [], c);
-    const [u] = await query<{ email: string; owner: boolean }>("select email, owner from users where id = $1 and status <> 'deleted' for update", [userId], c);
+    const [u] = await query<{ owner: boolean }>("select owner from users where id = $1 and status <> 'deleted' for update", [userId], c);
     if (!u) throw new HttpError('unauthenticated');
     if (u.owner) throw new HttpError('conflict', 409, 'the owner cannot delete their account');
     if (admins.length === 1 && admins[0]!.id === userId) throw new HttpError('conflict', 409, 'the last admin cannot delete their account');
-    await query(
-      `update users set status = 'deleted', email = 'deleted+' || id || '@invalid', display_name = 'Former member',
-         password_hash = null, totp_secret_enc = null, totp_enabled = false, totp_last_step = null, recovery_codes_hash = null
-       where id = $1`,
-      [userId],
-      c,
-    );
-    await revokeAllSessions(userId, c);
-    await query('delete from push_subscriptions where user_id = $1', [userId], c);
-    await revokeInvitesBy({ createdBy: userId }, c);
-    await removeAllItemsForUser(userId, c);
-    await leaveAllGroups(userId, c);
-    await deleteManualForUser(userId, c);
-    await audit({ action: 'user.delete', actorId: userId, ipPrefix, target: userId, meta: { emailFp: emailFingerprint(u.email)[0] } }, c);
+    await eraseAccount(userId, userId, ipPrefix, c);
   });
   await unlockUser(userId);
+}
+
+/**
+ * The one deletion path (self-delete v0.3, admin delete v0.29): anonymizes the account row and removes or
+ * anonymizes everything the user owns, in the caller's transaction. The caller has already locked and checked the
+ * row. Grabs stay (as "Former member") so fellow contributors' totals hold (A3). Audits `user.delete` (self) or
+ * `user.admin_delete` (an admin), each with the email fingerprint that blocks re-registration. The caller runs
+ * `unlockUser(userId)` after commit.
+ */
+export async function eraseAccount(userId: string, actorId: string, ipPrefix: string, c: Db): Promise<void> {
+  const [u] = await query<{ email: string }>('select email from users where id = $1', [userId], c);
+  await query(
+    `update users set status = 'deleted', email = 'deleted+' || id || '@invalid', display_name = 'Former member',
+       password_hash = null, totp_secret_enc = null, totp_enabled = false, totp_last_step = null, recovery_codes_hash = null
+     where id = $1`,
+    [userId],
+    c,
+  );
+  await revokeAllSessions(userId, c);
+  await query('delete from push_subscriptions where user_id = $1', [userId], c);
+  await query('delete from known_prefixes where user_id = $1', [userId], c);
+  // v0.29: tracked pages (the shared listing and its price history stay in the catalog)
+  await query('delete from listing_trackers where user_id = $1', [userId], c);
+  await revokeInvitesBy({ createdBy: userId }, c);
+  await removeAllItemsForUser(userId, c);
+  await leaveAllGroups(userId, c);
+  await deleteManualForUser(userId, c);
+  await eraseWishlistData(userId, u!.email, c);
+  const action = actorId === userId ? 'user.delete' : 'user.admin_delete';
+  await audit({ action, actorId, ipPrefix, target: userId, meta: { emailFp: emailFingerprint(u!.email)[0] } }, c);
 }
 
 /** Sets a new password hash, bumps `password_changed_at` (kills older sessions in `getSession`) and revokes all sessions. */

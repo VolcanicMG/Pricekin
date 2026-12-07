@@ -1,7 +1,8 @@
 import 'server-only';
 import { audit } from '@/lib/audit/audit';
-import { issueResetToken, resetUrl } from '@/lib/auth/account';
+import { eraseAccount, issueResetToken, resetUrl } from '@/lib/auth/account';
 import { revokeInvitesBy } from '@/lib/auth/invites';
+import { unlockUser } from '@/lib/auth/lockout';
 import { dropInvitations, joinGroup } from '@/lib/auth/seams';
 import { revokeAllSessions } from '@/lib/auth/session';
 import { query, tx } from '@/lib/db';
@@ -117,6 +118,30 @@ export async function updateUser(
     }
   });
   return getUser(id);
+}
+
+/**
+ * DELETE /api/admin/users/:id (v0.29, step-up on the route): deletes a suspended account and its data through the
+ * same `eraseAccount` as self-delete. Only suspended accounts (Suspend or Reject first); never yourself (use
+ * Account), never the owner, never the last active admin; unknown or already deleted → 404.
+ */
+export async function deleteUser(actorId: string, id: string, ipPrefix: string): Promise<void> {
+  if (id === actorId) throw new HttpError('conflict', 409, 'you cannot delete your own account here: use Account → Delete account');
+  await tx(async (c) => {
+    // Same lock order as updateUser and self-delete: active admins, then the target.
+    const admins = await query<{ id: string }>("select id from users where role = 'admin' and status = 'active' order by id for update", [], c);
+    const [u] = await query<{ role: Role; status: UserStatus; owner: boolean }>(
+      "select role, status, owner from users where id = $1 and status <> 'deleted' for update",
+      [id],
+      c,
+    );
+    notFoundUnless(u);
+    if (u.owner) throw new HttpError('conflict', 409, 'the owner is always an admin: they cannot be deleted');
+    if (u.role === 'admin' && u.status === 'active' && admins.length <= 1) throw new HttpError('conflict', 409, 'the last admin cannot be deleted');
+    if (u.status !== 'suspended') throw new HttpError('conflict', 409, 'suspend the account first, then delete it');
+    await eraseAccount(id, actorId, ipPrefix, c);
+  });
+  await unlockUser(id);
 }
 
 /**

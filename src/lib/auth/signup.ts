@@ -114,7 +114,7 @@ export async function signup(
       if (inv.kind === 'group') via = inv.token_hash;
     }
     const [deleted] = await query(
-      "select 1 from audit_log where action = 'user.delete' and meta->>'emailFp' = any($1) limit 1",
+      "select 1 from audit_log where action in ('user.delete', 'user.admin_delete') and meta->>'emailFp' = any($1) limit 1",
       [emailFingerprint(b.email)],
       c,
     );

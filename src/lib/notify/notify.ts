@@ -28,6 +28,7 @@ export async function notifyMany<K extends NotificationKind>(db: Db, userIds: re
     `with n as (
        insert into notifications (user_id, kind, payload)
        select u, $2, $3::jsonb from unnest($1::uuid[]) u
+        where not exists (select 1 from users x where x.id = u and x.status = 'deleted')  -- v0.29: nobody notifies a deleted account
        returning id, user_id
      )
      insert into jobs (kind, payload)

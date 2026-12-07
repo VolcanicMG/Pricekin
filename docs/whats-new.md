@@ -1,3 +1,11 @@
+## [0.29.0] - 2026-12-07
+
+### For admins
+
+- **Delete a user and their data.** Suspend the account first (or reject a sign-up), then **Delete user** on its row.
+  It removes their wishlist, tracked pages, alerts, manual entries, groups and notifications for good. Gifts they
+  bought for others stay, shown as "Former member", so group totals still add up. Their email can't sign up again.
+
 ## [0.28.0] - 2026-12-07
 
 ### New
