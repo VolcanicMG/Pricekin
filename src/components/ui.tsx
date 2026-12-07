@@ -88,6 +88,16 @@ export function ProductImage({ imageId, size = 64 }: { imageId: string | null | 
 }
 
 /** Empty-state block. */
+/** v0.30: first-load placeholder: spinner + text, announced politely. */
+export function Loading({ small = false, text = 'Loading…' }: { small?: boolean; text?: string }) {
+  return <p className={`loading${small ? ' small' : ''}`} role="status" style={{ margin: 0 }}><Spinner /> {text}</p>;
+}
+
+/** v0.30: the one loading spinner (CSS only; a still dot under reduced motion). Decorative: pair it with text. */
+export function Spinner() {
+  return <span className="spinner" aria-hidden="true" />;
+}
+
 export function Empty({ children }: { children: ReactNode }) {
   return <div className="empty">{children}</div>;
 }

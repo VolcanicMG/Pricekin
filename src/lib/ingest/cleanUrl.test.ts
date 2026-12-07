@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { amazonAsin, amazonHopRefused, amazonProductUrl, amazonReadable, amazonUnread, camelUrlFor, cleanUrl, hasAffiliateParams, isAmazonHost, isRedirectLink, retailerOf, vouchedUrl } from './cleanUrl';
+import { amazonAsin, amazonHopRefused, amazonProductUrl, amazonReadable, amazonUnread, camelUrlFor, cleanUrl, hasAffiliateParams, isAmazonHost, isRedirectLink, retailerOf, storeNameOf, vouchedUrl } from './cleanUrl';
 
 const T = 'https://www.target.com/p/widget/-/A-123?color=red';
 
@@ -188,5 +188,24 @@ describe('v0.22 Amazon product pages', () => {
     expect(amazonUnread('https://www.amazon.com/dp/B0FLYDJHB4', 'USD')).toBe(false);
     expect(amazonUnread('https://shop.example/p', 'USD')).toBe(false);
     expect(amazonUnread('not a url', 'USD')).toBe(false);
+  });
+});
+
+describe('v0.30 storeNameOf (item form "Where")', () => {
+  it('reduces a link to its store domain without fetching', () => {
+    expect(storeNameOf('https://us.shop.xreal.com/products/xreal-1s')).toBe('xreal.com');
+    expect(storeNameOf('https://www.amazon.com/dp/B0ABCDEFGH')).toBe('amazon.com');
+    expect(storeNameOf('https://amazon.com/')).toBe('amazon.com');
+    expect(storeNameOf('https://www.etsy.com/listing/1')).toBe('etsy.com');
+    expect(storeNameOf('https://www.amazon.co.uk/dp/B0ABCDEFGH')).toBe('amazon.co.uk');
+    expect(storeNameOf('https://shop.example.com.au/x')).toBe('example.com.au');
+    expect(storeNameOf('HTTPS://WWW.BestBuy.com./p')).toBe('bestbuy.com');
+  });
+  it('refuses what the URL validator and target checks refuse anyway', () => {
+    for (const bad of ['http://192.168.1.10/x', 'http://[::1]/x', 'http://localhost:3000/x', 'http://router.local/', 'https://intranet/', 'ftp://shop.example.com/x', 'not a url', ''])
+      expect([bad, storeNameOf(bad)]).toEqual([bad, null]);
+  });
+  it('stays within the Where field (100 chars)', () => {
+    expect(storeNameOf(`https://www.${'a'.repeat(63)}.${'b'.repeat(63)}.com/`)!.length).toBeLessThanOrEqual(100);
   });
 });

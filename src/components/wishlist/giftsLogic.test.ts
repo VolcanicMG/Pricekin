@@ -8,7 +8,7 @@ const ana = { id: 'u-ana', displayName: 'Ana' };
 const bo = { id: 'u-bo', displayName: 'Bo' };
 const m = (id: string, o: Record<string, unknown>): GroupRow =>
   ({ mine: false, item: { ...base, id, title: id, priority: 3, createdAt: T, type: null, product: null, owner: ana, occasion: null, mode: 'solo', targetCents: null, viewer: 'member', claim: 'none', ...o } as MemberItem });
-const mine = (id: string, o: Partial<OwnerItem> = {}): GroupRow => ({ mine: true, ownerName: 'Me', item: { ...base, id, title: id, priority: 3, createdAt: T, type: null, product: null, trackNote: null, ...o } });
+const mine = (id: string, o: Partial<OwnerItem> = {}): GroupRow => ({ mine: true, ownerName: 'Me', item: { ...base, id, title: id, priority: 3, createdAt: T, type: null, product: null, trackNote: null, priceCheck: null, ...o } });
 const p = (cents: number | null) => ({ imageId: null, cents, verdict: 'fair' as const });
 
 const rows: GroupRow[] = [

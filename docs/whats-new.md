@@ -1,3 +1,23 @@
+## [0.30.0] - 2026-12-07
+
+### New
+
+- **Fill in from a link.** Paste a product link when adding a wishlist item and Pricekin offers to fill in the details:
+  it reads the page and fills in the title and store, with Undo. It never overwrites what you typed.
+- **Add another store.** On a product's page, paste a link to the same product at another store to compare prices.
+  Only you see stores you add, and you can remove them.
+- **Find it at.** Quick links to search Amazon, Walmart, Best Buy, Target, eBay and Google Shopping for the product.
+- **Holidays on the calendar.** Gift holidays (plus Black Friday and Cyber Monday) show as small icons in the corner of
+  each day; hover or tap one for its name.
+- **Birthdays.** Add your birthday (month and day, no year) on Account and choose whether your groups see it. Birthdays
+  show on the Gifts calendar with a cake icon; hover it to see whose.
+
+### Improved
+
+- **Prices show up on their own.** After you add an item with a link, it says "Getting the price…" and the price
+  appears when it's ready, without reloading.
+- **Clearer loading.** Buttons show they're working and can't be pressed twice; pages show a spinner while they load.
+
 ## [0.29.0] - 2026-12-07
 
 ### For admins

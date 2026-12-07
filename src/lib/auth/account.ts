@@ -23,21 +23,36 @@ export const isTimeZone = (tz: string): boolean => (zones ??= new Set([...Intl.s
 
 /** GET /api/me. */
 export async function getMe(s: Session): Promise<Me> {
-  const [u] = await query<{ id: string; email: string; display_name: string; role: Me['role']; tz: string; totp_enabled: boolean; created_at: Date }>(
-    'select id, email, display_name, role, tz, totp_enabled, created_at from users where id = $1',
+  const [u] = await query<{ id: string; email: string; display_name: string; role: Me['role']; tz: string; totp_enabled: boolean; created_at: Date; birthday: string | null; birthday_shared: boolean }>(
+    'select id, email, display_name, role, tz, totp_enabled, created_at, birthday, birthday_shared from users where id = $1',
     [s.userId],
   );
   if (!u) throw new HttpError('unauthenticated');
   return {
     id: u.id, email: u.email, displayName: u.display_name, role: u.role, tz: u.tz, totpEnabled: u.totp_enabled,
     totpPending: s.totpPending, totpRequired: totpPolicyCovers(await getTotpPolicy(), u.role), stepUpAt: s.stepUpAt?.toISOString() ?? null, createdAt: u.created_at.toISOString(),
+    birthday: u.birthday, birthdayShared: u.birthday_shared,
   };
 }
 
-/** PATCH /api/me (display name, tz). */
-export async function updateMe(userId: string, p: { displayName?: string; tz?: string }): Promise<void> {
+/** v0.30: a `MM-DD` birthday that exists in a leap year (Feb 29 allowed). */
+export const isBirthday = (s: string): boolean => {
+  if (!/^\d{2}-\d{2}$/.test(s)) return false;
+  const d = new Date(`2000-${s}T00:00:00Z`);
+  return !Number.isNaN(d.getTime()) && d.toISOString().slice(5, 10) === s;
+};
+
+/** PATCH /api/me (display name, tz; v0.30 birthday `MM-DD` or null to clear, and whether groups see it). */
+export async function updateMe(userId: string, p: { displayName?: string; tz?: string; birthday?: string | null; birthdayShared?: boolean }): Promise<void> {
   if (p.tz !== undefined && !isTimeZone(p.tz)) throw new HttpError('bad_request', 400, 'tz: unknown time zone');
-  await query('update users set display_name = coalesce($2, display_name), tz = coalesce($3, tz) where id = $1', [userId, p.displayName ?? null, p.tz ?? null]);
+  if (p.birthday != null && !isBirthday(p.birthday)) throw new HttpError('bad_request', 400, 'birthday: expected MM-DD');
+  await query(
+    `update users set display_name = coalesce($2, display_name), tz = coalesce($3, tz),
+            birthday = case when $4 then $5 else birthday end,
+            birthday_shared = case when $4 and $5::text is null then false else coalesce($6, birthday_shared) end
+      where id = $1`,
+    [userId, p.displayName ?? null, p.tz ?? null, p.birthday !== undefined, p.birthday ?? null, p.birthdayShared ?? null],
+  );
 }
 
 /**
@@ -68,7 +83,8 @@ export async function eraseAccount(userId: string, actorId: string, ipPrefix: st
   const [u] = await query<{ email: string }>('select email from users where id = $1', [userId], c);
   await query(
     `update users set status = 'deleted', email = 'deleted+' || id || '@invalid', display_name = 'Former member',
-       password_hash = null, totp_secret_enc = null, totp_enabled = false, totp_last_step = null, recovery_codes_hash = null
+       password_hash = null, totp_secret_enc = null, totp_enabled = false, totp_last_step = null, recovery_codes_hash = null,
+         birthday = null, birthday_shared = false
      where id = $1`,
     [userId],
     c,

@@ -37,17 +37,39 @@ export function Field({ label, hint, ...props }: { label: string; hint?: string 
   );
 }
 
+// v0.30: the button that started an action gets aria-busy (spinner via CSS). Safari doesn't focus clicked buttons, so remember the last press.
+let pressed: { el: Element; at: number } | null = null;
+if (typeof document !== 'undefined') {
+  document.addEventListener('pointerdown', (e) => {
+    const b = (e.target as Element | null)?.closest?.('button');
+    if (b) pressed = { el: b, at: Date.now() };
+  }, true);
+}
+/** The button behind the current action: the focused or just-pressed one, else the submit button of the focused field's form. */
+function actionButton(): HTMLElement | null {
+  const a = document.activeElement;
+  if (a instanceof HTMLButtonElement) return a;
+  if (pressed && Date.now() - pressed.at < 1000 && pressed.el instanceof HTMLButtonElement && pressed.el.isConnected) return pressed.el;
+  return a?.closest('form')?.querySelector<HTMLElement>('button[type=submit], button:not([type])') ?? null;
+}
+
 /**
  * Wraps an async action with busy/error/ok state. A `step_up_required` failure opens the
- * step-up dialog (H4d) and retries the action once confirmed.
+ * step-up dialog (H4d) and retries the action once confirmed. v0.30: a second `run` while one is in flight is
+ * ignored (no double submit), and the button that started it shows a spinner (`aria-busy`) until it settles.
  */
 export function useAction() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>();
   const [ok, setOk] = useState<string | null>(null);
   const [stepUp, setStepUp] = useState<null | (() => Promise<void>)>(null);
+  const inFlight = useRef(false);
 
   async function run(fn: () => Promise<unknown>, okText: string | null = null): Promise<boolean> {
+    if (inFlight.current) return false;
+    inFlight.current = true;
+    const btn = actionButton();
+    btn?.setAttribute('aria-busy', 'true');
     setBusy(true);
     setError(undefined);
     setOk(null);
@@ -64,6 +86,8 @@ export function useAction() {
       } else setError(e);
       return false;
     } finally {
+      inFlight.current = false;
+      btn?.removeAttribute('aria-busy');
       setBusy(false);
     }
   }

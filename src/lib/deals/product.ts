@@ -39,9 +39,10 @@ export async function getProductPage(requested: string, viewerId: string): Promi
     [id],
   );
   if (!p) throw new HttpError('not_found');
-  const ls = await query<{ id: string; retailer: string; url: string; external_id: string | null; status: ListingStatus; had_affiliate_tag: boolean; price_cents: number | null; in_stock: boolean | null; last_checked_at: Date | null; fail_reason: FailReason | null; has_page_price: boolean }>(
+  const ls = await query<{ id: string; retailer: string; url: string; external_id: string | null; status: ListingStatus; had_affiliate_tag: boolean; price_cents: number | null; in_stock: boolean | null; last_checked_at: Date | null; fail_reason: FailReason | null; has_page_price: boolean; added_by_you: boolean }>(
     `select l.id, l.retailer, l.url, l.external_id, l.status, l.had_affiliate_tag, pp.price_cents, pp.in_stock, l.last_checked_at, l.fail_reason,
-            exists (select 1 from price_points x where x.listing_id = l.id) as has_page_price
+            exists (select 1 from price_points x where x.listing_id = l.id) as has_page_price,
+            (l.user_attached and l.created_by = $2::uuid) as added_by_you
        from listings l left join lateral (
          select price_cents, in_stock from price_points where listing_id = l.id order by observed_at desc limit 1) pp on true
       where l.product_id = $1 and ${visibleListing('$2')} order by l.retailer, l.created_at, l.id`,
@@ -55,6 +56,7 @@ export async function getProductPage(requested: string, viewerId: string): Promi
       id: l.id, retailer: l.retailer, url: vouchedUrl({ url: l.url, status: l.status, hasPrice: l.has_page_price }), status: l.status, hadAffiliateTag: l.had_affiliate_tag,
       currentCents: l.price_cents, inStock: l.in_stock, lastCheckedAt: l.last_checked_at?.toISOString() ?? null,
       failReason: l.status === 'ok' ? null : l.fail_reason,
+      ...(l.added_by_you ? { addedByYou: true as const } : {}),
     })),
     externalHistory: externalHistoryFor(ls),
     deal: await getDealStats(id, viewerId),

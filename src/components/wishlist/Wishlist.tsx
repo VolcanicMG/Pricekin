@@ -1,11 +1,14 @@
 'use client';
 import Link from 'next/link';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import type { Group, ItemType, Notification as Notif, Occasion, OwnerItem } from '@/lib/types';
 import { api, ApiFailure, money, toCents, useApi } from '../api';
 import { ConfirmButton, Field, Note, useAction } from '../forms';
-import { AmazonNote, Empty, ExtLink, Panel, ProductImage, Trunc, VerdictBadge } from '../ui';
+import { CheckReason } from '../catalog/CheckReason';
+import { AmazonNote, Empty, ExtLink, Loading, Panel, ProductImage, Spinner, Trunc, VerdictBadge } from '../ui';
 import { TypeOptions, typeLabel } from './ItemTypeField';
+import { useLinkDetails } from './LinkDetails';
+import { usePricePoll } from '../usePricePoll';
 import { day, estimateText, groupBy, itemDomId, today, useJumpToItem } from './util';
 
 type Ctx = { occ: Occasion[]; grp: Group[]; reloadOcc: () => void };
@@ -32,6 +35,7 @@ export function Wishlist({ jumpTo = null }: { jumpTo?: string | null }) {
     void occasions.reload();
   };
   useJumpToItem(jumpTo, !!items.data && !!occasions.data);
+  const polling = usePricePoll(all.filter((i) => i.priceCheck?.state === 'pending').map((i) => i.id).join(','), items.reload);
 
   return (
     <div className="stack">
@@ -41,14 +45,14 @@ export function Wishlist({ jumpTo = null }: { jumpTo?: string | null }) {
       <div className="grid-2">
         <div className="stack">
           <Note error={items.error} />
-          {items.loading && !items.data && <p className="dim">Loading…</p>}
+          {items.loading && !items.data && <Loading />}
           {items.data && active.length === 0 && <Empty>Nothing on your list yet. Add the first thing you&apos;d like.</Empty>}
           {groupBy(active, (i) => i.occasionId ?? '').map(([occId, rows]) => {
             const o = occOf(occId || null);
             return (
               <Panel key={occId || 'none'} title={o ? `${o.name} · ${day(o.onDate)}` : 'No occasion'}>
                 <ul className="list">
-                  {rows.map((i) => <li key={i.id}><OwnerItemRow item={i} ctx={ctx} onChange={reload} /></li>)}
+                  {rows.map((i) => <li key={i.id}><OwnerItemRow item={i} ctx={ctx} onChange={reload} polling={polling} /></li>)}
                 </ul>
               </Panel>
             );
@@ -57,7 +61,7 @@ export function Wishlist({ jumpTo = null }: { jumpTo?: string | null }) {
             <details className="panel">
               <summary><h2 className="label wl-inline">Past · {past.length}</h2></summary>
               <ul className="list">
-                {past.map((i) => <li key={i.id}><OwnerItemRow item={i} ctx={ctx} onChange={reload} /></li>)}
+                {past.map((i) => <li key={i.id}><OwnerItemRow item={i} ctx={ctx} onChange={reload} polling={polling} /></li>)}
               </ul>
             </details>
           )}
@@ -73,7 +77,7 @@ export function Wishlist({ jumpTo = null }: { jumpTo?: string | null }) {
   );
 }
 
-function OwnerItemRow({ item, ctx, onChange }: { item: OwnerItem; ctx: Ctx; onChange: () => void }) {
+function OwnerItemRow({ item, ctx, onChange, polling }: { item: OwnerItem; ctx: Ctx; onChange: () => void; polling: boolean }) {
   const [editing, setEditing] = useState(false);
   const [cleaned, setCleaned] = useState(false);
   const { run, busy, error, dialog } = useAction();
@@ -118,6 +122,12 @@ function OwnerItemRow({ item, ctx, onChange }: { item: OwnerItem; ctx: Ctx; onCh
         {item.productId && <Link prefetch={false} href={`/products/${encodeURIComponent(item.productId)}`}>Price history</Link>}
       </div>
       <AmazonNote url={item.url} />
+      {item.priceCheck?.state === 'pending' && (
+        <p className="small muted row" style={{ margin: 0, gap: 6 }} aria-live="polite">
+          {polling ? <><Spinner /> Getting the price…</> : 'Price check queued; it shows here once the store has been read.'}
+        </p>
+      )}
+      {item.priceCheck?.state === 'failed' && <CheckReason status={item.priceCheck.status} failReason={item.priceCheck.failReason} retailer={item.priceCheck.retailer} />}
       {item.trackNote && (
         <p className="small muted" style={{ margin: 0 }}>
           {item.trackNote === 'track_limit'
@@ -171,9 +181,12 @@ function ItemForm({ item, ctx, onSaved, onCancel }: { item?: OwnerItem; ctx: Ctx
   const [cleaned, setCleaned] = useState(false);
   const p = item?.id ?? 'new';
   const current = ctx.occ.find((o) => o.id === occId);
+  const formRef = useRef<HTMLFormElement>(null);
+  const link = useLinkDetails(formRef, item?.url ?? '');
 
   return (
     <form
+      ref={formRef}
       className="stack-sm"
       onSubmit={async (e) => {
         e.preventDefault();
@@ -207,12 +220,14 @@ function ItemForm({ item, ctx, onSaved, onCancel }: { item?: OwnerItem; ctx: Ctx
           form.reset();
           setPicked([]);
           setOccId('');
+          link.reset();
         }
         onSaved(saved);
       }}
     >
       <Field id={`${p}-title`} label="Title" name="title" required maxLength={300} defaultValue={item?.title} />
-      <Field id={`${p}-url`} label="Link (optional)" name="url" type="url" inputMode="url" placeholder="https://" defaultValue={item?.url ?? ''} hint="Affiliate and tracking tags are stripped." />
+      <Field id={`${p}-url`} label="Link (optional)" name="url" type="url" inputMode="url" placeholder="https://" defaultValue={item?.url ?? ''} hint="Affiliate and tracking tags are stripped." {...link.urlProps} />
+      {link.panel}
       <div className="field">
         <label className="label" htmlFor={`${p}-notes`}>Notes</label>
         <textarea id={`${p}-notes`} className="textarea" name="notes" maxLength={2000} defaultValue={item?.notes} placeholder="Size, colour, anything that helps" />

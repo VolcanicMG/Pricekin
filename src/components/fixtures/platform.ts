@@ -5,7 +5,7 @@ import { LONG, type FixtureRoute } from './types';
 const day = (n: number) => new Date(Date.now() + n * 86400e3).toISOString();
 const admin = { id: 'u1', displayName: 'Ada Admin' };
 
-const me: Me = { id: 'u1', email: LONG.email, displayName: LONG.name, role: 'admin', tz: 'America/New_York', totpEnabled: true, totpPending: false, totpRequired: false, stepUpAt: null, createdAt: day(-90) };
+const me: Me = { id: 'u1', email: LONG.email, displayName: LONG.name, role: 'admin', tz: 'America/New_York', totpEnabled: true, totpPending: false, totpRequired: false, stepUpAt: null, createdAt: day(-90), birthday: '02-29', birthdayShared: true };
 
 const sessions: MySession[] = [
   { id: 's1', current: true, createdAt: day(-2), lastSeenAt: day(0), expiresAt: day(28), ipPrefix: '203.0.113.0/32', ua: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36' },

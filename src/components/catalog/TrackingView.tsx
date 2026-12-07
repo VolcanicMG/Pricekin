@@ -6,7 +6,7 @@ import { AMAZON_RETAILER } from '@/lib/ingest/cleanUrl';
 import type { ManualEntry, MyListingRow, Watch } from '@/lib/types';
 import { ago, api, ApiFailure, errorText, money, toCents, useApi, when } from '../api';
 import { ConfirmButton, Field, Note, useAction } from '../forms';
-import { Empty, ExtLink, Panel, Status, Trunc } from '../ui';
+import { Empty, ExtLink, Loading, Panel, Status, Trunc } from '../ui';
 import { CheckReason } from './CheckReason';
 import { ListingStatus, RecheckButton } from './ProductView';
 import { WatchEditor } from './WatchEditor';
@@ -89,7 +89,7 @@ export function TrackingView() {
 
       <div className="grid-2">
         <Panel title="My tracked listings">
-          {listings.error ? <Note error={listings.error} /> : !listings.data ? <p className="dim small">Loading…</p> : listings.data.length === 0 && !manual.data?.length ? (
+          {listings.error ? <Note error={listings.error} /> : !listings.data ? <Loading small /> : listings.data.length === 0 && !manual.data?.length ? (
             <Empty>Nothing tracked yet. Paste a product link above, or add something manually.</Empty>
           ) : (
             <ul className="list">
@@ -136,7 +136,7 @@ export function TrackingView() {
         </Panel>
 
         <Panel title="Watches">
-          {watches.error ? <Note error={watches.error} /> : !watches.data ? <p className="dim small">Loading…</p> : watches.data.length === 0 ? (
+          {watches.error ? <Note error={watches.error} /> : !watches.data ? <Loading small /> : watches.data.length === 0 ? (
             <Empty>No watches. Set a target price on any product page.</Empty>
           ) : (
             <ul className="list">

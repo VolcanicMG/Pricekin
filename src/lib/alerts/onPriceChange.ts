@@ -82,8 +82,10 @@ export const onPriceChange: OnPriceChange = async (e) => {
         where i.product_id = any($1::uuid[]) and i.status = 'active'
           and not exists (select 1 from watches w where w.user_id = g.user_id and w.product_id = any($1::uuid[]))
           and not exists (select 1 from notifications n where n.user_id = g.user_id and n.kind = 'price_drop'
-                           and n.payload->>'productId' = any($1::text[]) and n.created_at > $2::timestamptz - interval '24 hours')`,
-      [ids, now],
+                           and n.payload->>'productId' = any($1::text[]) and n.created_at > $2::timestamptz - interval '24 hours')
+          -- v0.30: a store someone attached by hand alerts only the grabbers who can see it (no junk-link drop alerts)
+          and exists (select 1 from listings ul where ul.id = $3 and (not ul.user_attached or ${sharedVisibleListing('g.user_id', 'ul')}))`,
+      [ids, now, e.listingId],
       c,
     );
     await notifyMany(c, grabbers.map((g) => g.user_id), 'price_drop', payload(null));

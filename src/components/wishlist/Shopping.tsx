@@ -2,7 +2,7 @@
 import type { Group, GroupBudget, MyGrab, RevealRequestForGrabber } from '@/lib/types';
 import { api, money, toCents, useApi, when } from '../api';
 import { Field, Note, useAction } from '../forms';
-import { Empty, ExtLink, Panel, Trunc } from '../ui';
+import { Empty, ExtLink, Loading, Panel, Trunc } from '../ui';
 import { committed } from './giftsLogic';
 import { day, estimateText, groupBy } from './util';
 
@@ -26,7 +26,7 @@ export function Shopping() {
     <div className="grid-2">
       <div className="stack">
         <Note error={grabs.error} />
-        {grabs.loading && !grabs.data && <p className="dim">Loading…</p>}
+        {grabs.loading && !grabs.data && <Loading />}
         {grabs.data?.length === 0 && <Empty>Nothing here yet. Reserve or chip in on something from a group.</Empty>}
         {groupBy(rows, (r) => r.item.occasion?.id ?? '').map(([key, list]) => {
           const o = list[0]!.item.occasion;

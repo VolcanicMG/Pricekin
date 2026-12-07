@@ -29,7 +29,7 @@ const ownerItems: OwnerItem[] = ([
   { ...base, id: 'i-7', title: 'Reading lamp', url: 'https://www.target.com/p/brass-reading-lamp/-/A-90210', priority: 2, groupIds: ['g-work'], trackNote: 'untracked' },
   { ...base, id: 'i-4', title: 'Plant stand', url: null, occasionId: 'o-past', status: 'past', pastAt: T, groupIds: ['g-fam'] },
   { ...base, id: 'i-5', title: LONG.title, url: null, occasionId: 'o-past', status: 'past', pastAt: T, groupIds: ['g-fam'] },
-] as (Omit<OwnerItem, 'trackNote'> & Partial<Pick<OwnerItem, 'trackNote'>>)[]).map((i) => ({ trackNote: null, ...i }));
+] as (Omit<OwnerItem, 'trackNote' | 'priceCheck'> & Partial<Pick<OwnerItem, 'trackNote' | 'priceCheck'>>)[]).map((i) => ({ trackNote: null, priceCheck: null, ...i }));
 
 const grab = (g: Partial<OwnGrab>): OwnGrab => ({ id: 'gr-1', state: 'reserved', amountCents: null, note: '', createdAt: T, updatedAt: T, wrapped: false, privateNote: '', ...g });
 const mbase = {

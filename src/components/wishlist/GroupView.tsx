@@ -4,7 +4,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { GroupDetail, GroupInvitation, InvitableUser, InviteRow, InviteUserResult, ItemType, Me, MemberItem, Occasion, OwnerItem, RevealAsk } from '@/lib/types';
 import { api, ApiFailure, money, toCents, useApi, when } from '../api';
 import { ConfirmButton, Field, Note, useAction } from '../forms';
-import { AmazonNote, Empty, ExtLink, Panel, ProductImage, Trunc, VerdictBadge } from '../ui';
+import { AmazonNote, Empty, ExtLink, Loading, Panel, ProductImage, Trunc, VerdictBadge } from '../ui';
 import { filterRows, rowStatus, sortRows, SORTS, type GroupRow, type RowStatus, type SortKey, type StatusFilter } from './giftsLogic';
 import { TypeOptions } from './ItemTypeField';
 import { A9_NOTE, day, estimateText, groupBy, isNotFound, itemDomId, today, useJumpToItem } from './util';
@@ -32,7 +32,7 @@ export function GroupView({ id, jumpTo = null, onLeft }: { id: string; jumpTo?: 
   useJumpToItem(jumpTo, !!detail.data && !!items.data);
 
   if (isNotFound(detail.error)) return <Empty>Not found.</Empty>;
-  if (!g) return detail.error ? <Note error={detail.error} /> : <p className="dim">Loading…</p>;
+  if (!g) return detail.error ? <Note error={detail.error} /> : <Loading />;
   const admin = g.myRole === 'admin';
   const memberGroups = groupBy(items.data ?? [], (i) => i.owner.id);
   const firstUpcoming = memberGroups.find(([, rows]) => rows.some((i) => i.occasion && i.occasion.onDate.slice(0, 10) >= today()))?.[0];
@@ -67,7 +67,7 @@ export function GroupView({ id, jumpTo = null, onLeft }: { id: string; jumpTo?: 
         <Panel title="Wishlists">
           <p className="small dim">{A9_NOTE}</p>
           <Note error={items.error} />
-          {items.loading && !items.data && <p className="dim">Loading…</p>}
+          {items.loading && !items.data && <Loading />}
           {items.data?.length === 0 && <Empty>No one has shared anything to this group yet.</Empty>}
           <div className="stack">
             {memberGroups.map(([ownerId, rows]) => (

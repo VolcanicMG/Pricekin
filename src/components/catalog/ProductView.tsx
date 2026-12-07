@@ -3,19 +3,21 @@ import { useRouter } from 'next/navigation';
 import { AMAZON_RETAILER } from '@/lib/ingest/cleanUrl';
 import type { DealStats as Deal, ManualEntry, Me, MyListingRow, ProductPage, Watch } from '@/lib/types';
 import { api, ApiFailure, money, useApi, when } from '../api';
-import { Note, useAction } from '../forms';
-import { Empty, ExtLink, Panel, ProductImage, Status, Trunc, VerdictBadge } from '../ui';
+import { Field, Note, useAction } from '../forms';
+import { usePricePoll } from '../usePricePoll';
+import { Empty, ExtLink, Loading, Panel, ProductImage, Spinner, Status, Trunc, VerdictBadge } from '../ui';
 import { safeHref } from '@/lib/http/safeHref';
 import { CheckReason } from './CheckReason';
+import { findAtLinks } from './findAt';
 import { PriceChart } from './PriceChart';
 import { WatchEditor } from './WatchEditor';
 
 /** Product detail: deal math (focal), price history, retailers, watch. */
 export function ProductView({ id }: { id: string }) {
-  const { data: p, error, loading } = useApi<ProductPage>(`/api/products/${encodeURIComponent(id)}`);
+  const { data: p, error, loading, reload } = useApi<ProductPage>(`/api/products/${encodeURIComponent(id)}`);
   const watches = useApi<Watch[]>('/api/watches');
 
-  if (loading && !p) return <div><p className="dim label" role="status">Loading…</p></div>;
+  if (loading && !p) return <div><Loading /></div>;
   if (error instanceof ApiFailure && error.code === 'not_found') return <div><h1>Not found</h1><Empty>This product doesn&apos;t exist or isn&apos;t available to you.</Empty></div>;
   if (error || !p) return <div><h1>Product</h1><Note error={error} /></div>;
 
@@ -36,11 +38,11 @@ export function ProductView({ id }: { id: string }) {
         </div>
         <div className="stack">
           <Panel title="Watch">
-            {watches.loading && !watches.data ? <p className="dim small">Loading…</p> : watches.error ? <Note error={watches.error} /> : (
+            {watches.loading && !watches.data ? <Loading small /> : watches.error ? <Note error={watches.error} /> : (
               <WatchEditor key={watch ? `w${watch.targetPriceCents}` : 'none'} productId={p.id} watch={watch} onChange={watches.reload} primary />
             )}
           </Panel>
-          <Listings product={p} />
+          <Listings product={p} reload={reload} />
         </div>
       </div>
     </div>
@@ -161,8 +163,12 @@ export function TrackManuallyButton({ listingId }: { listingId: string }) {
   );
 }
 
-function Listings({ product }: { product: ProductPage }) {
+function Listings({ product, reload }: { product: ProductPage; reload: () => Promise<void> }) {
   const { deal } = product;
+  // v0.30: a store just added waits for its first check
+  const waiting = (l: ProductPage['listings'][number]) => l.status === 'ok' && l.lastCheckedAt === null;
+  const polling = usePricePoll(product.listings.filter(waiting).map((l) => l.id).join(','), reload);
+  const act = useAction();
   // "Check again" only for its trackers or an admin; the two lookups run only when such a listing is on the page
   const retryable = product.listings.some((l) => l.status === 'unsupported' && !AMAZON_RETAILER.test(l.retailer));
   // v0.26: a page that can't be fetched can be tracked by hand instead (its trackers only)
@@ -186,16 +192,28 @@ function Listings({ product }: { product: ProductPage }) {
           {l.inStock === false && <span className="badge">out of stock</span>}
           {l.hadAffiliateTag && <span className="badge" title="Tracking or affiliate parameters removed" aria-description="Tracking or affiliate parameters removed">link cleaned</span>}
         </div>
-        <span className="dim small mono">checked {when(l.lastCheckedAt, true)}</span>
+        {waiting(l)
+          ? <span className="small muted row" style={{ gap: 6 }} aria-live="polite">{polling ? <><Spinner /> Getting the price…</> : 'Price check queued; it shows here once the store has been read.'}</span>
+          : <span className="dim small mono">checked {when(l.lastCheckedAt, true)}</span>}
         <CheckReason status={l.status} failReason={l.failReason} retailer={l.retailer} currency={product.deal.currency} />
         {l.status === 'unsupported' && !AMAZON_RETAILER.test(l.retailer) && canRecheck(l.id) && <RecheckButton listingId={l.id} />}
         {l.status !== 'ok' && tracks(l.id) && <TrackManuallyButton listingId={l.id} />}
+        {l.addedByYou && (
+          <button type="button" className="btn-link small wl-self-start" disabled={act.busy} onClick={() => void act.run(async () => {
+            await api(`/api/listings/${encodeURIComponent(l.id)}/track`, { method: 'DELETE' });
+            await reload();
+          }, 'Store removed.')}>Remove this store</button>
+        )}
       </li>
     );
   };
   return (
     <Panel title="Retailers" className="retailers">
       <ul className="list">{product.listings.map(row)}</ul>
+      <AddStore productId={product.id} onAdded={reload} />
+      <FindAt product={product} />
+      <Note error={act.error} ok={act.ok} />
+      {act.dialog}
       {product.externalHistory && (
         <p className="small" style={{ margin: '12px 0 0' }}>
           {/* v0.8: link only — never fetched or embedded. */}
@@ -203,6 +221,54 @@ function Listings({ product }: { product: ProductPage }) {
         </p>
       )}
     </Panel>
+  );
+}
+
+/** v0.30 "Add another store": the user says this link sells the same product; it's tracked and checked like any listing. */
+function AddStore({ productId, onAdded }: { productId: string; onAdded: () => Promise<void> }) {
+  const { run, busy, error, ok, dialog } = useAction();
+  return (
+    <form
+      className="stack-sm add-store"
+      onSubmit={(e) => {
+        e.preventDefault();
+        const form = e.currentTarget;
+        const url = String(new FormData(form).get('url') ?? '').trim();
+        void run(async () => {
+          await api(`/api/products/${encodeURIComponent(productId)}/listings`, { method: 'POST', body: { url } });
+          form.reset();
+          await onAdded();
+        }, 'Added. Pricekin is reading the store now.');
+      }}
+    >
+      <div className="inline-form">
+        <Field label="Add another store" name="url" type="url" inputMode="url" required placeholder="https://" hint="A link to this same product at another store." />
+        <button className="btn btn-sm" disabled={busy}>Add store</button>
+      </div>
+      <span className="hint">Only you see a store you add here. Paste the store&apos;s own product page.</span>
+      <Note error={error} ok={ok} />
+      {dialog}
+    </form>
+  );
+}
+
+/** v0.30 "Find it at": each store's own search for this product, in a new tab. Plain links: nothing is fetched. */
+function FindAt({ product }: { product: ProductPage }) {
+  const links = findAtLinks(product, product.listings.map((l) => l.retailer));
+  if (!links.length) return null;
+  return (
+    <div className="stack-sm find-at">
+      <p className="small" style={{ margin: 0 }}>
+        <span className="label">Find it at:</span>{' '}
+        {links.map((l, i) => (
+          <span key={l.name}>
+            {i > 0 && ' · '}
+            <a href={l.url} target="_blank" rel="noopener noreferrer nofollow">{l.name} ↗</a>
+          </span>
+        ))}
+      </p>
+      <span className="hint">Copy the product link from the store, then paste it above.</span>
+    </div>
   );
 }
 

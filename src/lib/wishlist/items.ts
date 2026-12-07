@@ -3,7 +3,7 @@ import { pool, query, tx, type Db } from '@/lib/db';
 import { HttpError } from '@/lib/http/errors';
 import { arr, int, nullable, obj, opt, str, url, type Infer } from '@/lib/http/validate';
 import { enqueue, enqueueItemJob } from '@/lib/notify/notify';
-import type { Contributor, FundedState, GrabState, ItemMode, ItemProduct, ItemStatus, ItemType, ItemTypeSource, MemberItem, OwnGrab, OwnerItem } from '@/lib/types';
+import type { Contributor, FailReason, FundedState, GrabState, ItemMode, ItemProduct, ItemStatus, ItemType, ItemTypeSource, ListingStatus, MemberItem, OwnGrab, OwnerItem } from '@/lib/types';
 import { notFound, uuid } from './common';
 import { ITEM_UNSHARED_JOB } from './groups';
 import { itemType, refreshItemType } from './itemType';
@@ -120,12 +120,32 @@ const OWNER_SQL = `
          case when i.status = 'active' and i.url is not null and i.product_id is null
                    and not exists (select 1 from jobs j where j.kind = '${TRACK_ITEM_JOB}' and j.payload->>'itemId' = i.id::text and j.run_at < 'infinity')
               then case when (select count(*) from listing_trackers t where t.user_id = i.owner_id) >= ${MAX_TRACKED_PER_USER} then 'track_limit' else 'untracked' end
-         end as track_note
+         end as track_note,
+         -- v0.30 price_check: pending while the link waits for its track job or its own listing's first check
+         case when i.status = 'active' and i.url is not null then
+           case when i.product_id is null then
+                  case when exists (select 1 from jobs j where j.kind = '${TRACK_ITEM_JOB}' and j.payload->>'itemId' = i.id::text and j.run_at < 'infinity') then 'pending' end
+                when ol.last_checked_at is null and ol.status in ('ok', 'error') then 'pending'
+                when ol.status is not null and not ol.priced then 'failed'
+           end
+         end as price_check,
+         ol.status as check_status, ol.fail_reason as check_reason, ol.retailer as check_retailer
     from items i
+    left join lateral (
+      select l.status, l.fail_reason, l.retailer, l.last_checked_at, exists (select 1 from price_points pp where pp.listing_id = l.id) as priced
+        from listings l where l.product_id = i.product_id and l.url = i.url limit 1) ol on true
    where i.owner_id = $1 and i.status <> 'removed'`;
 
-type OwnerRow = ItemRow & { track_note: OwnerItem['trackNote'] };
-const toOwnerItem = (r: OwnerRow, products: Map<string, ItemProduct>): OwnerItem => ({ ...fields(r, products), groupIds: r.group_ids, trackNote: r.track_note });
+type OwnerRow = ItemRow & {
+  track_note: OwnerItem['trackNote']; price_check: 'pending' | 'failed' | null;
+  check_status: ListingStatus | null; check_reason: FailReason | null; check_retailer: string | null;
+};
+/** v0.30 `priceCheck` from the owner row (exported for its unit test). */
+export const priceCheckOf = (r: Pick<OwnerRow, 'price_check' | 'check_status' | 'check_reason' | 'check_retailer'>): OwnerItem['priceCheck'] =>
+  r.price_check === 'pending' ? { state: 'pending' }
+  : r.price_check === 'failed' ? { state: 'failed', status: r.check_status!, failReason: r.check_reason, retailer: r.check_retailer! }
+  : null;
+const toOwnerItem = (r: OwnerRow, products: Map<string, ItemProduct>): OwnerItem => ({ ...fields(r, products), groupIds: r.group_ids, trackNote: r.track_note, priceCheck: priceCheckOf(r) });
 
 /**
  * The owner's own items (active + past), A1/A10: reads `items` and `item_groups` only — never

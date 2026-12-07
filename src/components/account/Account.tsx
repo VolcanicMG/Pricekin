@@ -1,9 +1,9 @@
 'use client';
 import { useMemo, useState } from 'react';
 import type { Me, MySession } from '@/lib/types';
-import { api, lastAdmin, useApi, when } from '../api';
+import { api, ApiFailure, lastAdmin, useApi, when } from '../api';
 import { ConfirmButton, Field, Note, useAction } from '../forms';
-import { Empty, Panel, Trunc } from '../ui';
+import { Empty, Loading, Panel, Trunc } from '../ui';
 import { RecoveryCodes } from '../auth/CopyButton';
 import { ThemeToggle } from '../ThemeToggle';
 import type { ThemePref } from '@/lib/theme';
@@ -12,7 +12,7 @@ import type { ThemePref } from '@/lib/theme';
 export function Account({ theme }: { theme: ThemePref }) {
   const me = useApi<Me>('/api/me');
   if (me.error) return <Note error={me.error} />;
-  if (!me.data) return <p className="muted" role="status">Loading…</p>;
+  if (!me.data) return <Loading />;
   return (
     <div className="stack">
       <h1>Account</h1>
@@ -42,7 +42,12 @@ function Profile({ me, onSaved }: { me: Me; onSaved: () => void }) {
           e.preventDefault();
           const f = new FormData(e.currentTarget);
           void run(async () => {
-            await api('/api/me', { method: 'PATCH', body: { displayName: f.get('displayName'), tz: f.get('tz') } });
+            const [bm, bd] = [String(f.get('bMonth') ?? ''), String(f.get('bDay') ?? '')];
+            if (!bm !== !bd) throw new ApiFailure('bad_request', 'Pick both the month and the day of your birthday, or neither.', 400);
+            await api('/api/me', {
+              method: 'PATCH',
+              body: { displayName: f.get('displayName'), tz: f.get('tz'), birthday: bm ? `${bm}-${bd}` : null, birthdayShared: f.get('bShared') === 'on' },
+            });
             onSaved();
           }, 'Saved.');
         }}
@@ -58,11 +63,45 @@ function Profile({ me, onSaved }: { me: Me; onSaved: () => void }) {
             {zones.map((z) => <option key={z} value={z}>{z}</option>)}
           </select>
         </div>
+        <Birthday me={me} />
         <Note error={error} ok={ok} />
         <div><button className="btn" disabled={busy}>Save profile</button></div>
       </form>
       {dialog}
     </Panel>
+  );
+}
+
+const MONTHS = Array.from({ length: 12 }, (_, i) => new Date(2000, i, 1).toLocaleDateString(undefined, { month: 'long' }));
+const DAYS_IN = [31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+
+/** v0.30 Birthday: month + day only (no year, no age), optional; and whether group members see it. */
+function Birthday({ me }: { me: Me }) {
+  const [month, setMonth] = useState(me.birthday?.slice(0, 2) ?? '');
+  const [dayV, setDay] = useState(me.birthday?.slice(3) ?? '');
+  const days = month ? DAYS_IN[Number(month) - 1]! : 31;
+  return (
+    <fieldset className="wl-fieldset stack-sm">
+      <legend className="label">Birthday (optional)</legend>
+      <div className="row" style={{ gap: 8 }}>
+        <label className="sr-only" htmlFor="f-bmonth">Birthday month</label>
+        <select id="f-bmonth" name="bMonth" className="select" value={month} onChange={(e) => { setMonth(e.target.value); if (Number(dayV) > (DAYS_IN[Number(e.target.value) - 1] ?? 31)) setDay(''); }}>
+          <option value="">Month</option>
+          {MONTHS.map((m, i) => <option key={m} value={String(i + 1).padStart(2, '0')}>{m}</option>)}
+        </select>
+        <label className="sr-only" htmlFor="f-bday">Birthday day</label>
+        <select id="f-bday" name="bDay" className="select" value={dayV} onChange={(e) => setDay(e.target.value)}>
+          <option value="">Day</option>
+          {Array.from({ length: days }, (_, i) => String(i + 1).padStart(2, '0')).map((d) => <option key={d} value={d}>{Number(d)}</option>)}
+        </select>
+        {(month || dayV) && <button type="button" className="btn btn-sm" onClick={() => { setMonth(''); setDay(''); }}>Clear</button>}
+      </div>
+      <label className="check">
+        <input type="checkbox" name="bShared" defaultChecked={me.birthday ? me.birthdayShared : true} />
+        Show my birthday to people in my groups
+      </label>
+      <span className="hint">No year is stored. It always shows on your own Gifts calendar{month === '02' && dayV === '29' ? '; in other years it shows on Feb 28' : ''}.</span>
+    </fieldset>
   );
 }
 

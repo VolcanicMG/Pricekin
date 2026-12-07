@@ -4,7 +4,7 @@ import { useState } from 'react';
 import type { ManualEntry, ManualEntryPage } from '@/lib/types';
 import { ago, api, ApiFailure, money, toCents, useApi, when } from '../api';
 import { ConfirmButton, Field, Note, useAction } from '../forms';
-import { Empty, ExtLink, Panel, Status, Trunc } from '../ui';
+import { Empty, ExtLink, Loading, Panel, Status, Trunc } from '../ui';
 import { PriceChart } from './PriceChart';
 import { DealPanel } from './ProductView';
 
@@ -18,7 +18,7 @@ export function ManualView({ id }: { id: string }) {
   const page = useApi<ManualEntryPage>(`/api/manual/${encodeURIComponent(id)}`);
   const { data: e, error, loading, reload } = page;
 
-  if (loading && !e) return <div><p className="dim label" role="status">Loading…</p></div>;
+  if (loading && !e) return <div><Loading /></div>;
   if (error instanceof ApiFailure && error.code === 'not_found') return <div><h1>Not found</h1><Empty>This entry doesn&apos;t exist or isn&apos;t yours.</Empty></div>;
   if (error || !e) return <div><h1>Manual entry</h1><Note error={error} /></div>;
 

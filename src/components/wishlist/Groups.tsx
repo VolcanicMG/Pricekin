@@ -4,7 +4,7 @@ import { useState } from 'react';
 import type { Group, MyGroupInvitation } from '@/lib/types';
 import { api, ApiFailure, useApi, when } from '../api';
 import { Note, useAction } from '../forms';
-import { Panel, Trunc } from '../ui';
+import { Loading, Panel, Trunc } from '../ui';
 import { GroupView } from './GroupView';
 
 /**
@@ -35,7 +35,7 @@ export function GroupsHub({ initial, jumpTo }: { initial: string | null; jumpTo:
     <div className="stack">
       <Invitations onJoined={joined} />
       <Note error={groups.error} />
-      {groups.loading && !groups.data && <p className="dim">Loading…</p>}
+      {groups.loading && !groups.data && <Loading />}
       {groups.data?.length === 0 ? (
         <Panel title="Create your first group" focal>
           <div className="stack-sm">

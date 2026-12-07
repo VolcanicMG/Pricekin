@@ -157,6 +157,29 @@ export function retailerOf(url: string): string {
   return new URL(url).hostname.toLowerCase().replace(/\.$/, '').replace(/^(?:www|m|smile)\./, '');
 }
 
+// second-level labels under a country TLD that belong to the suffix (amazon.co.uk, shop.com.au)
+const SLD = new Set(['co', 'com', 'net', 'org', 'gov', 'ac', 'ne', 'or', 'gr']);
+
+/**
+ * v0.30: a short store name from a link, with no fetch: the registrable-looking domain (`us.shop.xreal.com` →
+ * `xreal.com`, `www.etsy.com` → `etsy.com`, `amazon.co.uk` stays). Pure: the item form fills "Where" with it.
+ * @returns Null for anything that isn't a public-looking http(s) host (IP literal, localhost, single label).
+ */
+export function storeNameOf(raw: string): string | null {
+  let u: URL;
+  try {
+    u = new URL(raw);
+  } catch {
+    return null;
+  }
+  if (u.protocol !== 'http:' && u.protocol !== 'https:') return null;
+  const host = u.hostname.toLowerCase().replace(/\.$/, '');
+  const labels = host.split('.');
+  if (labels.length < 2 || /^[\d.]+$|^\[|:/.test(host) || /^(localhost|local|internal|lan)$/.test(labels.at(-1)!)) return null;
+  const keep = labels.length > 2 && labels.at(-1)!.length === 2 && SLD.has(labels.at(-2)!) ? 3 : 2;
+  return labels.slice(-keep).join('.').slice(0, 100);
+}
+
 const AMAZON_STORE = /(^|\.)amazon\.[a-z.]{2,6}$|^(www\.)?amzn\.com$/;
 const ASIN_PATH = /\/(?:dp|gp\/product|gp\/aw\/d)\/([A-Za-z0-9]{10})(?:[/?#]|$)/;
 /** v0.18: `listings.retailer` of an Amazon store (`retailerOf` output). Pure: the UI imports it too. */

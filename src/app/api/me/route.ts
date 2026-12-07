@@ -2,9 +2,9 @@ import { deleteAccount, getMe, updateMe } from '@/lib/auth/account';
 import { displayName } from '@/lib/auth/fields';
 import { clearSessionCookie, withCookie } from '@/lib/auth/session';
 import { route } from '@/lib/http/route';
-import { body, obj, opt, str } from '@/lib/http/validate';
+import { bool, body, nullable, obj, opt, str } from '@/lib/http/validate';
 
-const Patch = obj({ displayName: opt(displayName), tz: opt(str({ min: 1, max: 64 })) });
+const Patch = obj({ displayName: opt(displayName), tz: opt(str({ min: 1, max: 64 })), birthday: opt(nullable(str({ min: 5, max: 5 }))), birthdayShared: opt(bool()) });
 
 export const GET = route({ auth: 'user', rate: 'read', allowTotpPending: true }, async (_req, ctx) => getMe(ctx.session));
 

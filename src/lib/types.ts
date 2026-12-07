@@ -91,7 +91,13 @@ export type Me = {
   /** Last step-up (H4d); valid for 5 min. */
   stepUpAt: string | null;
   createdAt: string;
+  /** v0.30: `MM-DD` (no year) or null; `birthdayShared` shows it to fellow group members. */
+  birthday: string | null;
+  birthdayShared: boolean;
 };
+
+/** v0.30 GET /api/birthdays: the caller's own birthday and those fellow group members share. `groupId` = a group you share (for the link). */
+export type BirthdayEntry = { userId: string; displayName: string; birthday: string; mine: boolean; groupId: string | null };
 
 /** A user's own session row (GET /api/me/sessions). `id` is an opaque handle, never the token hash. */
 export type MySession = {
@@ -185,6 +191,11 @@ export type PriceChange = {
 /** v0.18 `unsupported`: never fetched (Amazon product pages) or over MAX_HTML_BYTES after repeated checks; not rechecked unless someone asks (`POST /api/listings/:id/recheck`). */
 export type ListingStatus = 'ok' | 'blocked' | 'gone' | 'error' | 'unsupported';
 
+/** v0.30 `GET /api/listings/preview`: what a pasted link's page check found, for the item form. Plain data only. */
+export type LinkPreview =
+  | { state: 'pending'; store: string | null }
+  | { state: 'failed'; store: string | null; status: ListingStatus; failReason: FailReason | null }
+  | { state: 'ready'; store: string | null; title: string; imageId: string | null; imagePending: boolean; category: string | null; priceCents: number | null; inStock: boolean | null };
 /** v0.20 `listings.fail_reason`: why the last page check failed (null after a success). */
 export type FailReason = 'blocked' | 'robots' | 'no_product' | 'too_large' | 'redirect' | 'not_found' | 'network' | 'http' | 'amazon';
 
@@ -201,7 +212,8 @@ export type ProductPage = {
   imageId: string | null;
   /** `url` is null unless the listing had a successful check and isn't gone/blocked (R1, v0.15): render the retailer as plain text. */
   /** v0.20: `failReason` = why the last page check failed. */
-  listings: { id: string; retailer: string; url: string | null; status: ListingStatus; hadAffiliateTag: boolean; currentCents: number | null; inStock: boolean | null; lastCheckedAt: string | null; failReason?: FailReason | null }[];
+  /** v0.30: `addedByYou` = a store the viewer attached ("Add another store"); they can remove it. */
+  listings: { id: string; retailer: string; url: string | null; status: ListingStatus; hadAffiliateTag: boolean; currentCents: number | null; inStock: boolean | null; lastCheckedAt: string | null; failReason?: FailReason | null; addedByYou?: true }[];
   deal: DealStats;
   /** v0.8: plain outbound link to camelcamelcamel for Amazon listings with an ASIN; never fetched. */
   externalHistory: { label: 'camelcamelcamel'; url: string } | null;
@@ -318,6 +330,12 @@ export type OwnerItem = ItemFields & {
    * `track_limit` while the owner is at the tracking cap. Null otherwise. Owner-only, never on member reads.
    */
   trackNote: 'untracked' | 'track_limit' | null;
+  /**
+   * v0.30: the item's own price check, while it matters. `pending`: a link with a queued track job or an own listing
+   * not checked yet; `failed`: its own listing was checked but has no price (status + reason for the note). Null
+   * once a price exists, or with no link. From `items`/`listings`/`jobs` only (A1), owner-only.
+   */
+  priceCheck: { state: 'pending' } | { state: 'failed'; status: ListingStatus; failReason: FailReason | null; retailer: string } | null;
 };
 
 /** The viewer's own grab on an item (view matrix row "grabber / contributor"). */

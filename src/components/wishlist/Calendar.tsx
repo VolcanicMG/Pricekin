@@ -1,10 +1,11 @@
 'use client';
 import Link from 'next/link';
 import { useEffect, useRef, useState } from 'react';
-import type { CalendarEntry, Group, ItemType } from '@/lib/types';
+import type { BirthdayEntry, CalendarEntry, Group, ItemType } from '@/lib/types';
 import { money, toCents, useApi } from '../api';
 import { Note } from '../forms';
-import { Empty, Panel, Trunc } from '../ui';
+import { Empty, Loading, Panel, Trunc } from '../ui';
+import { CellMarks, MarkLines, marksBetween, type DayMarks } from './CalendarMarks';
 import { filterEntries, monthGrid, ymd } from './giftsLogic';
 import { TypeOptions } from './ItemTypeField';
 import { day } from './util';
@@ -43,6 +44,8 @@ export function Calendar() {
   const grid = monthGrid(ym.y, ym.m);
   const cal = useApi<CalendarEntry[]>(`/api/gifts/calendar?from=${grid[0]}&to=${grid[41]}`);
   const groups = useApi<Group[]>('/api/groups');
+  const birthdays = useApi<BirthdayEntry[]>('/api/birthdays');
+  const marks = marksBetween(grid[0]!, grid[41]!, birthdays.data ?? []);
   const entries = filterEntries(cal.data ?? [], {
     type,
     groupId,
@@ -54,7 +57,7 @@ export function Calendar() {
   const monthKey = `${ym.y}-${String(ym.m + 1).padStart(2, '0')}`;
   const title = new Date(ym.y, ym.m, 1).toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
   const shift = (d: number) => setYm(({ y, m }) => ({ y: m + d < 0 ? y - 1 : m + d > 11 ? y + 1 : y, m: (m + d + 12) % 12 }));
-  const agenda = [...byDay].filter(([d]) => d.startsWith(monthKey)).sort(([a], [b]) => a.localeCompare(b));
+  const agenda = [...new Set([...byDay.keys(), ...marks.keys()])].filter((d) => d.startsWith(monthKey)).sort();
 
   return (
     <div className="stack">
@@ -99,7 +102,7 @@ export function Calendar() {
         }
       >
         <Note error={cal.error} />
-        {cal.loading && !cal.data && <p className="dim">Loading…</p>}
+        {cal.loading && !cal.data && <Loading />}
         <div className="cal-grid" role="grid" aria-label={title}>
           <div role="row" className="cal-row">
             {WEEKDAYS.map((w) => <div role="columnheader" key={w} className="cal-wd">{w}</div>)}
@@ -111,9 +114,12 @@ export function Calendar() {
                 const out = !d.startsWith(monthKey);
                 return (
                   <div role="gridcell" key={d} className={`cal-cell ${out ? 'cal-out' : ''} ${d === today ? 'cal-today' : ''}`}>
-                    <button type="button" className="cal-day" onClick={() => setOpen(d)} aria-label={`${day(d)}: ${list.length ? `${list.length} ${list.length === 1 ? 'entry' : 'entries'}` : 'nothing'}`}>
-                      <span className="mono">{Number(d.slice(8))}</span>
-                    </button>
+                    <div className="cal-head">
+                      <button type="button" className="cal-day" onClick={() => setOpen(d)} aria-label={`${day(d)}: ${list.length ? `${list.length} ${list.length === 1 ? 'entry' : 'entries'}` : 'nothing'}`}>
+                        <span className="mono">{Number(d.slice(8))}</span>
+                      </button>
+                      <CellMarks marks={marks.get(d)} />
+                    </div>
                     {list.slice(0, 2).map((e, i) => {
                       const href = entryHref(e, groupId);
                       const cls = `cal-chip cal-k-${e.kind}${e.taken ? ' cal-taken' : ''}`;
@@ -135,16 +141,17 @@ export function Calendar() {
         <div className="cal-agenda">
           {cal.data && agenda.length === 0 && <Empty>Nothing this month.</Empty>}
           <ul className="list">
-            {agenda.map(([d, list]) => (
+            {agenda.map((d) => (
               <li key={d} className="stack-sm">
                 <button type="button" className="pk-linkbtn cal-agenda-day" onClick={() => setOpen(d)}>{day(d)}</button>
-                <EntryList entries={list} groupId={groupId} />
+                <MarkLines marks={marks.get(d)} />
+                <EntryList entries={byDay.get(d) ?? []} groupId={groupId} />
               </li>
             ))}
           </ul>
         </div>
       </Panel>
-      {open && <DayDialog date={open} entries={byDay.get(open) ?? []} groupId={groupId} onClose={() => setOpen(null)} />}
+      {open && <DayDialog date={open} entries={byDay.get(open) ?? []} marks={marks.get(open)} groupId={groupId} onClose={() => setOpen(null)} />}
     </div>
   );
 }
@@ -170,7 +177,7 @@ function EntryList({ entries, groupId }: { entries: CalendarEntry[]; groupId: st
 }
 
 /** One day's entries in a modal dialog (Esc or Close returns focus to the day button). */
-function DayDialog({ date, entries, groupId, onClose }: { date: string; entries: CalendarEntry[]; groupId: string | null; onClose: () => void }) {
+function DayDialog({ date, entries, marks, groupId, onClose }: { date: string; entries: CalendarEntry[]; marks: DayMarks | undefined; groupId: string | null; onClose: () => void }) {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     if (ref.current && !ref.current.open) ref.current.showModal();
@@ -179,7 +186,8 @@ function DayDialog({ date, entries, groupId, onClose }: { date: string; entries:
     <dialog ref={ref} className="cal-dialog" aria-labelledby="cal-day-title" onClose={onClose}>
       <div className="stack-sm">
         <h2 id="cal-day-title" className="wl-title">{day(date)}</h2>
-        {entries.length ? <EntryList entries={entries} groupId={groupId} /> : <p className="muted">Nothing on this day.</p>}
+        <MarkLines marks={marks} />
+        {entries.length ? <EntryList entries={entries} groupId={groupId} /> : !marks && <p className="muted">Nothing on this day.</p>}
         <button type="button" className="btn btn-sm wl-self-start" onClick={() => ref.current?.close()}>Close</button>
       </div>
     </dialog>

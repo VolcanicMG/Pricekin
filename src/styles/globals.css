@@ -145,6 +145,23 @@ p { margin: 0 0 0.75em; }
 .dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; flex: none; }
 .dot-live { animation: pulse 2.4s ease-in-out infinite; }
 @keyframes pulse { 50% { opacity: 0.45; } }
+/* v0.30 loading feedback: one spinner, also on any button marked aria-busy (useAction sets it); still under reduced motion */
+.spinner, .btn[aria-busy='true']::after, .btn-link[aria-busy='true']::after {
+  content: ''; display: inline-block; flex: none; width: 0.9em; height: 0.9em; vertical-align: -0.1em;
+  border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: spin 0.8s linear infinite;
+}
+.btn[aria-busy='true']::after, .btn-link[aria-busy='true']::after { margin-left: 6px; }
+.btn[aria-busy='true'] { cursor: progress; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.loading { display: inline-flex; align-items: center; gap: 8px; color: var(--text-3); }
+/* v0.30 item form: "Fill in details from <store>?" strip under the Link field */
+.link-details { gap: 8px; flex-wrap: wrap; padding: 8px 10px; border: 1px dashed var(--line-2); border-radius: var(--r); font-size: 13px; }
+.link-details-note { margin: 0; }
+/* v0.30 product page: Add another store + Find it at */
+.add-store, .find-at { margin-top: 12px; }
+.add-store .inline-form { align-items: flex-end; }
+.add-store .field { flex: 1 1 220px; min-width: 0; margin: 0; }
+.find-at a { overflow-wrap: anywhere; }
 
 /* ── lists & tables ── */
 .list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
@@ -417,6 +434,21 @@ a.cal-chip:hover, .cal-entry a.cal-open:hover { text-decoration: underline; }
 .cal-text { min-width: 0; color: var(--text); }
 .cal-entry a { color: inherit; }
 .cal-dialog { width: min(480px, calc(100vw - 32px)); }
+/* v0.30 holidays + birthdays: icons top-right of a day; they wrap under each other instead of covering the number */
+.cal-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 2px; min-width: 0; }
+.cal-marks { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 1px; min-width: 0; }
+.cal-mark { position: relative; display: inline-grid; place-items: center; width: 22px; height: 22px; padding: 0; border: 1px solid transparent; border-radius: var(--r-sm); background: none; color: var(--gold-text, var(--fair-text)); cursor: help; }
+.cal-mark:hover, .cal-mark:focus-visible, .cal-mark.is-open { border-color: var(--line-2); background: var(--bg-3); }
+.cal-mark-cake, .cal-mark.cal-mark-cake { color: var(--accent-text); }
+.cal-mark-heart { color: var(--accent-text); }
+.cal-mark-badge { position: absolute; top: -4px; right: -5px; min-width: 14px; height: 14px; padding: 0 3px; border-radius: 7px; background: var(--accent); color: var(--accent-ink); font: 700 10px/14px var(--font-body); text-align: center; }
+.cal-mark::after { content: attr(data-tip); position: absolute; z-index: 5; top: calc(100% + 4px); right: 0; width: max-content; max-width: 220px; padding: 6px 8px; border: 1px solid var(--line-2); border-radius: var(--r-sm); background: var(--bg-2); color: var(--text); font: 500 12px/1.4 var(--font-body); text-align: left; white-space: pre-line; overflow-wrap: anywhere; box-shadow: 0 6px 20px rgba(0, 0, 0, 0.18); pointer-events: none; opacity: 0; visibility: hidden; }
+.cal-mark:hover::after, .cal-mark:focus-visible::after, .cal-mark.is-open::after { opacity: 1; visibility: visible; }
+.cal-cell { position: relative; }
+.cal-grid { overflow: visible; }
+.cal-k-holiday, .cal-k-birthday { background: var(--bg-3); }
+.cal-k-holiday > span:first-child, .cal-k-birthday > span:first-child { display: inline-grid; place-items: center; align-self: center; }
+@media (max-width: 1100px) { .cal-mark { width: 18px; height: 18px; } .cal-mark svg { width: 12px; height: 12px; } }
 @media (max-width: 699.98px) {
   .cal-grid { display: none; }
   .cal-agenda { display: block; }

@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react';
 import type { Notification as Notif, VapidKey } from '@/lib/types';
 import { api, ApiFailure, money, useApi, when } from '../api';
 import { Note, useAction } from '../forms';
-import { Empty, Panel } from '../ui';
+import { Empty, Loading, Panel } from '../ui';
 
 export function Notifications() {
   const notifs = useApi<Notif[]>('/api/notifications');
@@ -28,7 +28,7 @@ export function Notifications() {
       <div className="grid-2">
         <Panel title={unread ? `Inbox · ${unread} unread` : 'Inbox'}>
           <Note error={notifs.error} />
-          {notifs.loading && !notifs.data && <p className="dim">Loading…</p>}
+          {notifs.loading && !notifs.data && <Loading />}
           {notifs.data?.length === 0 && <Empty>Nothing yet.</Empty>}
           <ul className="list">
             {notifs.data?.map((n) => (
