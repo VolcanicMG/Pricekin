@@ -93,6 +93,15 @@ export async function attachProduct(db: Db, listingId: string, currentProductId:
     await query('update listings set product_id = $2 where product_id = $1', [currentProductId, match], db);
     await query('update products set merged_into = $2 where id = $1', [currentProductId, match], db);
     await query('update products set merged_into = $2 where merged_into = $1', [currentProductId, match], db);
+    // users' "another store" links follow the product they pointed at
+    await query(
+      `insert into user_store_links (user_id, product_id, listing_id, created_at)
+         select user_id, $2, listing_id, created_at from user_store_links where product_id = $1
+       on conflict do nothing`,
+      [currentProductId, match],
+      db,
+    );
+    await query('delete from user_store_links where product_id = $1', [currentProductId], db);
     return { id: match, enriched: false };
   }
   const f = fields(ex, trusted);

@@ -134,6 +134,7 @@ describe('checkListing', () => {
     const [u] = await query<{ id: string }>("insert into users (email, display_name, password_hash, status, role) values ($1, 'T', 'x', 'active', 'member') returning id", [`w${n}@t`]);
     await query('insert into watches (user_id, product_id) values ($1, $2)', [u!.id, b.productId]);
     const [item] = await query<{ id: string }>("insert into items (owner_id, product_id, title) values ($1, $2, 'i') returning id", [u!.id, b.productId]);
+    await query('insert into user_store_links (user_id, product_id, listing_id) values ($1, $2, $3)', [u!.id, b.productId, b.id]);
     await query(`insert into app_settings (key, value) values ('trusted_retailers', '["shop.test"]') on conflict (key) do update set value = excluded.value`);
     ingestDeps.extract = async () => ex({ gtin, externalId: `EB-${n}` });
     try {
@@ -146,6 +147,8 @@ describe('checkListing', () => {
     expect(old!.merged_into).toBe(real!.id);
     expect((await query<{ product_id: string }>('select product_id from watches where user_id = $1', [u!.id]))[0]!.product_id).toBe(b.productId);
     expect((await query<{ product_id: string }>('select product_id from items where id = $1', [item!.id]))[0]!.product_id).toBe(b.productId);
+    // v0.30: "another store" links follow the merge
+    expect(await query('select product_id from user_store_links where user_id = $1', [u!.id])).toEqual([{ product_id: real!.id }]);
   });
 
   it('L2-G (R-5): one price change per merge target carries productIds for every merged placeholder', async () => {
