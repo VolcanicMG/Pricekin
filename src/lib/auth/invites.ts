@@ -46,11 +46,11 @@ export const mintInvite: MintInvite = async (i, db) => {
   const token = randomBytes(32).toString('base64url');
   const [row] = await query<Row>(
     `with ins as (
-       insert into invites (token_hash, kind, group_id, created_by, email, max_uses, expires_at)
-       values ($1, $2, $3, $4, $5, $6, now() + make_interval(days => $7)) returning *)
+       insert into invites (token_hash, kind, group_id, created_by, email, max_uses, expires_at, password_hash)
+       values ($1, $2, $3, $4, $5, $6, now() + make_interval(days => $7), $8) returning *)
      select ins.*, g.name as group_name, u.display_name as creator_name
        from ins join users u on u.id = ins.created_by left join groups g on g.id = ins.group_id`,
-    [hashInvite(token), i.kind, i.groupId, i.createdBy, i.email ?? null, maxUses, ttl],
+    [hashInvite(token), i.kind, i.groupId, i.createdBy, i.email ?? null, maxUses, ttl, i.passwordHash ?? null],
     db,
   );
   return { token, row: toInviteRow(row!) };
@@ -81,11 +81,11 @@ export async function consumeInvite(token: string, db: Db): Promise<{ token_hash
 }
 
 /**
- * POST /api/invites/redeem. Signed out: describes the invite for the signup page. Signed in (active,
+ * POST /api/invites/redeem. Signed out: describes the invite for the signup page (`needsPassword` for account invites). Signed in (active,
  * enrolled) with a group invite: joins via wishlist's `joinGroup`, consuming one use.
  * @throws 400 `invalid_invite` for any unusable token (one generic answer).
  */
-export async function redeemInvite(token: string, session: Session | null): Promise<{ kind: InviteKind; groupName?: string; needsAccount: boolean }> {
+export async function redeemInvite(token: string, session: Session | null): Promise<{ kind: InviteKind; groupName?: string; needsAccount: boolean; needsPassword?: true }> {
   const [r] = await query<{ kind: InviteKind; group_id: string | null; group_name: string | null }>(
     `select i.kind, i.group_id, g.name as group_name from invites i left join groups g on g.id = i.group_id
       where i.token_hash = $1 and ${USABLE}`,
@@ -93,7 +93,8 @@ export async function redeemInvite(token: string, session: Session | null): Prom
   );
   if (!r) throw new HttpError('invalid_invite');
   const info = { kind: r.kind, ...(r.group_name ? { groupName: r.group_name } : {}) };
-  if (!session) return { ...info, needsAccount: true };
+  // v0.27: account invites ask for the admin-set password on the signup form (checked in signup, never here)
+  if (!session) return { ...info, needsAccount: true, ...(r.kind === 'account' ? { needsPassword: true as const } : {}) };
   if (session.totpPending) throw new HttpError('totp_enroll_required');
   if (r.kind !== 'group') throw new HttpError('invalid_invite');
   await tx(async (c) => {

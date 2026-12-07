@@ -40,5 +40,8 @@ describe('lastAdmin', () => {
     expect(() => lastAdmin(new ApiFailure('conflict', 'x', 409))).toThrow(/last admin/);
     const other = new ApiFailure('not_found', 'x', 404);
     expect(() => lastAdmin(other)).toThrow(other);
+    // v0.27: an owner refusal keeps the server's own reason
+    const owner = new ApiFailure('conflict', 'the owner cannot delete their account', 409);
+    expect(() => lastAdmin(owner)).toThrow(owner);
   });
 });

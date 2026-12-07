@@ -14,11 +14,11 @@ const sessions: MySession[] = [
 ];
 
 const users: AdminUserRow[] = [
-  { id: 'u1', email: 'ada@example.com', displayName: 'Ada Admin', role: 'admin', status: 'active', totpEnabled: true, createdAt: day(-90), lastSeenAt: day(0), viaInvite: null },
-  { id: 'u2', email: LONG.email, displayName: LONG.name, role: 'member', status: 'pending', totpEnabled: false, createdAt: day(-1), lastSeenAt: null, viaInvite: { kind: 'group', groupName: LONG.group, createdBy: { id: 'u3', displayName: LONG.name } } },
-  { id: 'u3', email: 'bo@example.com', displayName: 'Bo Member', role: 'member', status: 'active', totpEnabled: false, createdAt: day(-40), lastSeenAt: day(-2), viaInvite: null },
-  { id: 'u4', email: 'cy@example.com', displayName: 'Cy Suspended', role: 'member', status: 'suspended', totpEnabled: true, createdAt: day(-60), lastSeenAt: day(-30), viaInvite: null },
-  { id: 'u5', email: 'deleted+u5@invalid', displayName: 'Former member', role: 'member', status: 'deleted', totpEnabled: false, createdAt: day(-80), lastSeenAt: day(-70), viaInvite: null },
+  { id: 'u1', email: 'ada@example.com', displayName: 'Ada Admin', role: 'admin', status: 'active', totpEnabled: true, createdAt: day(-90), lastSeenAt: day(0), viaInvite: null, owner: true },
+  { id: 'u2', email: LONG.email, displayName: LONG.name, role: 'member', status: 'pending', totpEnabled: false, createdAt: day(-1), lastSeenAt: null, viaInvite: { kind: 'group', groupName: LONG.group, createdBy: { id: 'u3', displayName: LONG.name } }, owner: false },
+  { id: 'u3', email: 'bo@example.com', displayName: 'Bo Member', role: 'member', status: 'active', totpEnabled: false, createdAt: day(-40), lastSeenAt: day(-2), viaInvite: null, owner: false },
+  { id: 'u4', email: 'cy@example.com', displayName: 'Cy Suspended', role: 'member', status: 'suspended', totpEnabled: true, createdAt: day(-60), lastSeenAt: day(-30), viaInvite: null, owner: false },
+  { id: 'u5', email: 'deleted+u5@invalid', displayName: 'Former member', role: 'member', status: 'deleted', totpEnabled: false, createdAt: day(-80), lastSeenAt: day(-70), viaInvite: null, owner: false },
 ];
 
 const invites: InviteRow[] = [

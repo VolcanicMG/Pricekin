@@ -62,7 +62,8 @@ export async function completeSetup(
     await query("select pg_advisory_xact_lock(hashtext('pricekin:setup'))", [], c);
     if (!(await needsSetup(c))) throw new HttpError('not_found');
     const [u] = await query<{ id: string }>(
-      `insert into users (email, display_name, password_hash, role, status) values ($1, $2, $3, 'admin', 'active') returning id`,
+      // v0.27: the first admin is the owner (never demoted, suspended or deleted)
+      `insert into users (email, display_name, password_hash, role, status, owner) values ($1, $2, $3, 'admin', 'active', true) returning id`,
       [b.email, b.displayName, hash],
       c,
     );

@@ -47,9 +47,9 @@ export async function api<T>(path: string, init: { method?: 'GET' | 'POST' | 'PA
   return data as T;
 }
 
-/** Platform: 409 when the last active admin would delete, suspend or demote themselves. */
+/** Platform: 409 when the last active admin would delete, suspend or demote themselves (v0.27 owner refusals keep the server's text). */
 export const lastAdmin = (e: unknown): never => {
-  if (e instanceof ApiFailure && e.code === 'conflict') throw new ApiFailure('conflict', "You're the last admin. Make someone else an admin first.", 409);
+  if (e instanceof ApiFailure && e.code === 'conflict' && !/owner/.test(e.message)) throw new ApiFailure('conflict', "You're the last admin. Make someone else an admin first.", 409);
   throw e;
 };
 

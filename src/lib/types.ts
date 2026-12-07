@@ -116,6 +116,8 @@ export type AdminUserRow = {
   lastSeenAt: string | null;
   /** Which invite brought a pending user in and who minted it (approval UI). */
   viaInvite: { kind: InviteKind; groupName: string | null; createdBy: UserRef } | null;
+  /** v0.27: the instance owner (first admin): always an active admin. */
+  owner: boolean;
 };
 
 /** GET /api/admin/audit row. */
@@ -427,6 +429,8 @@ export type NotificationPayloads = {
   member_joined: { groupId: string; groupName: string; member: UserRef };
   /** To admins. */
   approval_needed: { userId: string; email: string; displayName: string };
+  /** v0.27: to every other active admin when an account invite is minted (minting needs no step-up). */
+  invite_minted: { inviteId: string; mintedBy: UserRef; maxUses: number; expiresAt: string; emailBound: boolean };
 };
 
 export type NotificationKind = keyof NotificationPayloads;
@@ -483,7 +487,7 @@ export type DbClient = import('pg').Pool | import('pg').PoolClient;
 export type CleanUrl = (url: string) => { url: string; stripped: boolean };
 /** Mint an invite (platform, `@/lib/auth/invites`). Returns the raw token once; only its hash is stored (S6). */
 export type MintInvite = (
-  i: { kind: InviteKind; groupId: string | null; createdBy: string; email?: string | null; maxUses?: number; ttlDays?: number },
+  i: { kind: InviteKind; groupId: string | null; createdBy: string; email?: string | null; maxUses?: number; ttlDays?: number; passwordHash?: string | null },
   db?: DbClient,
 ) => Promise<{ token: string; row: InviteRow }>;
 /** Revoke unrevoked invites a user minted, for one group or all (platform, `@/lib/auth/invites`). */

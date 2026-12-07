@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs';
-import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { GET as auditGET } from '@/app/api/admin/audit/route';
 import { DELETE as inviteDELETE } from '@/app/api/admin/invites/[id]/route';
 import { GET as invitesGET, POST as invitesPOST } from '@/app/api/admin/invites/route';
@@ -12,7 +12,9 @@ import { POST as resetLinkPOST } from '@/app/api/admin/users/[id]/reset-link/rou
 import { GET as userGET, PATCH as userPATCH } from '@/app/api/admin/users/[id]/route';
 import { GET as usersGET } from '@/app/api/admin/users/route';
 import { audit } from '@/lib/audit/audit';
+import { DELETE as meDELETE } from '@/app/api/me/route';
 import { mintInvite } from '@/lib/auth/invites';
+import { __setScryptCostForTests } from '@/lib/auth/password';
 import { createSession } from '@/lib/auth/session';
 import { pool, query, tx } from '@/lib/db';
 import { __resetRateLimitsForTests } from '@/lib/http/rateLimit';
@@ -68,8 +70,12 @@ async function admin() {
   return { id, cookie: await cookieFor(id) };
 }
 
+beforeAll(() => __setScryptCostForTests(10));
 beforeEach(() => __resetRateLimitsForTests());
-afterAll(() => pool.end());
+afterAll(async () => {
+  __setScryptCostForTests();
+  await pool.end();
+});
 vi.spyOn(console, 'log').mockImplementation(() => {});
 
 describe('admin gate (v0.3/H4d)', () => {
@@ -213,7 +219,7 @@ describe('users', () => {
     const a = await admin();
     const u = await mkUser();
     const c = await cookieFor(u);
-    await mintInvite({ kind: 'account', groupId: null, createdBy: u });
+    await mintInvite({ kind: 'account', groupId: null, createdBy: u, passwordHash: 'x' });
     const r = await call(userPATCH, a.cookie, { method: 'PATCH', params: { id: u }, body: { status: 'suspended' } });
     expect(await json(r)).toMatchObject({ status: 'suspended' });
     expect(await query('select 1 from sessions where user_id = $1', [u])).toHaveLength(0);
@@ -244,16 +250,79 @@ describe('users', () => {
   });
 });
 
+describe('v0.27: invite passwords, no step-up to mint, the owner', () => {
+  it('mint needs no step-up but needs a password; only an scrypt hash is stored and it is never returned or audited', async () => {
+    const id = await mkUser({ role: 'admin', totp: true });
+    const watcher = await mkUser({ role: 'admin' });
+    const suspendedAdmin = await mkUser({ role: 'admin', status: 'suspended' });
+    const noStepUp = await cookieFor(id, false);
+    expect((await call(invitesPOST, noStepUp, { method: 'POST', body: {} })).status).toBe(400);
+    expect((await call(invitesPOST, noStepUp, { method: 'POST', body: { password: 'short' } })).status).toBe(400);
+    const res = await call(invitesPOST, noStepUp, { method: 'POST', body: { password: 'secret-tulip-42' } });
+    expect(res.status).toBe(200);
+    const text = await res.text();
+    const inviteId = (JSON.parse(text) as { invite: { id: string } }).invite.id;
+    const [row] = await query<{ password_hash: string }>("select password_hash from invites where token_hash = decode($1, 'hex')", [inviteId]);
+    expect(row!.password_hash).toMatch(/^scrypt\$1\$/);
+    const list = await (await call(invitesGET, noStepUp)).text();
+    const [auditRow] = await query<{ meta: unknown }>("select meta from audit_log where action = 'invite.mint' and target = $1", [inviteId]);
+    for (const out of [text, list, JSON.stringify(auditRow)]) {
+      expect(out).not.toContain('secret-tulip-42');
+      expect(out).not.toContain('scrypt');
+      expect(out).not.toMatch(/password/i);
+    }
+    // revoking still needs a step-up
+    expect((await call(inviteDELETE, noStepUp, { method: 'DELETE', params: { id: inviteId } })).status).toBe(403);
+    // every other active admin is told (never the minter, never a suspended admin), without the password
+    const notes = await query<{ user_id: string; payload: Record<string, unknown> }>(
+      "select user_id, payload from notifications where kind = 'invite_minted' and payload->>'inviteId' = $1", [inviteId]);
+    expect(notes.map((x) => x.user_id)).toContain(watcher);
+    expect(notes.map((x) => x.user_id)).not.toContain(id);
+    expect(notes.map((x) => x.user_id)).not.toContain(suspendedAdmin);
+    expect(notes.find((x) => x.user_id === watcher)!.payload).toMatchObject({ mintedBy: { id }, maxUses: 1, emailBound: false });
+    expect(JSON.stringify(notes)).not.toContain('secret-tulip-42');
+  });
+
+  it('the owner can never be made a member, suspended or deleted, even by another stepped-up admin', async () => {
+    const owner = await mkUser({ role: 'admin', totp: true });
+    // tests share one DB: hand the owner flag to this test's admin
+    await query('update users set owner = (id = $1)', [owner]);
+    try {
+      const other = await admin();
+      for (const body of [{ role: 'member' }, { status: 'suspended' }]) {
+        const r = await call(userPATCH, other.cookie, { method: 'PATCH', params: { id: owner }, body });
+        expect(r.status).toBe(409);
+        expect((await json(r)).error).toMatchObject({ code: 'conflict', message: expect.stringMatching(/owner/) });
+      }
+      expect((await query<{ role: string; status: string }>('select role, status from users where id = $1', [owner]))[0]).toEqual({ role: 'admin', status: 'active' });
+      // no takeover through a reset link either
+      const reset = await call(resetLinkPOST, other.cookie, { method: 'POST', params: { id: owner } });
+      expect(reset.status).toBe(409);
+      expect((await json(reset)).error).toMatchObject({ message: expect.stringMatching(/reset-password/) });
+      const listed = (await (await call(usersGET, other.cookie)).json()) as { id: string; owner: boolean }[];
+      expect(listed.find((u) => u.id === owner)?.owner).toBe(true);
+      expect(listed.find((u) => u.id === other.id)?.owner).toBe(false);
+      const self = await cookieFor(owner);
+      const del = await meDELETE(new Request(`${ORIGIN}/api/me`, { method: 'DELETE', headers: { cookie: self, origin: ORIGIN, 'x-pricekin': '1', 'x-real-ip': '192.0.2.10' } }));
+      expect(del.status).toBe(409);
+      // the database refuses it too
+      await expect(query("update users set role = 'member' where id = $1", [owner])).rejects.toThrow(/users_owner_admin/);
+    } finally {
+      await query('update users set owner = false where id = $1', [owner]);
+    }
+  });
+});
+
 describe('invites, audit, secrets, push', () => {
   it('mint returns {invite, url} once; list; revoke; second revoke 404', async () => {
     const a = await admin();
-    const r = (await json(await call(invitesPOST, a.cookie, { method: 'POST', body: { maxUses: 3, ttlDays: 2 } }))) as { invite: { id: string; maxUses: number }; url: string };
+    const r = (await json(await call(invitesPOST, a.cookie, { method: 'POST', body: { maxUses: 3, ttlDays: 2, password: 'blue-kettle-9' } }))) as { invite: { id: string; maxUses: number }; url: string };
     expect(r.invite.maxUses).toBe(3);
     expect(r.url).toMatch(new RegExp(`^${ORIGIN}/invite#[\\w-]{43}$`));
     const list = (await (await call(invitesGET, a.cookie)).json()) as { id: string }[];
     expect(list.map((i) => i.id)).toContain(r.invite.id);
     expect(JSON.stringify(list)).not.toContain(r.url.split('#')[1]);
-    expect((await call(invitesPOST, a.cookie, { method: 'POST', body: { maxUses: 26 } })).status).toBe(400);
+    expect((await call(invitesPOST, a.cookie, { method: 'POST', body: { maxUses: 26, password: 'blue-kettle-9' } })).status).toBe(400);
     expect((await call(inviteDELETE, a.cookie, { method: 'DELETE', params: { id: r.invite.id } })).status).toBe(204);
     expect((await call(inviteDELETE, a.cookie, { method: 'DELETE', params: { id: r.invite.id } })).status).toBe(404);
     expect((await call(inviteDELETE, a.cookie, { method: 'DELETE', params: { id: 'zz' } })).status).toBe(404);
@@ -261,8 +330,8 @@ describe('invites, audit, secrets, push', () => {
 
   it('F7: admin invite mint is on the expensive tier (20/h per admin)', async () => {
     const a = await admin();
-    for (let i = 0; i < 20; i++) expect((await call(invitesPOST, a.cookie, { method: 'POST', body: {} })).status).toBe(200);
-    const r = await call(invitesPOST, a.cookie, { method: 'POST', body: {} });
+    for (let i = 0; i < 20; i++) expect((await call(invitesPOST, a.cookie, { method: 'POST', body: { password: 'blue-kettle-9' } })).status).toBe(200);
+    const r = await call(invitesPOST, a.cookie, { method: 'POST', body: { password: 'blue-kettle-9' } });
     expect(r.status).toBe(429);
     expect(Number(r.headers.get('retry-after'))).toBeGreaterThan(0);
   });

@@ -72,7 +72,7 @@ One box, Docker Compose: `db` (Postgres 17), `migrate` (one-shot), `app` (Next.j
    docker compose logs app | grep 'setup token'
    docker compose exec app cat /run/pricekin/setup-token   # same token
    ```
-   Open `https://prices.example.com/setup`, paste it and create the admin. A restart before setup mints a new token. Two-factor (TOTP) is optional by default; enrol it from Account, then require it for admins or everyone under Admin → Settings (recommended for admins).
+   Open `https://prices.example.com/setup`, paste it and create the admin. A restart before setup mints a new token. Two-factor (TOTP) is optional by default; enrol it from Account, then require it for admins or everyone under Admin → Settings (recommended for admins). This first admin is the **owner**: always an admin, never suspended or deleted. Without two-factor, sensitive changes ask only for your password. To add people, Admin → Invites: each account invite has a password you set; send it separately from the link, and people type it on the sign-up form (10 wrong tries revoke the invite).
 8. **Backups.** The dump holds emails, password hashes and grab identities: encrypt it, and never store it next to `secrets/app_key` (dump + key = everything).
    ```sh
    age-keygen -o ~/pricekin-backup.key    # once; keep this key offline. Prints the public key (age1...)

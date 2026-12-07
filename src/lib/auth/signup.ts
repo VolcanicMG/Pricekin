@@ -4,7 +4,8 @@ import { hmacAll } from '@/lib/crypto/secrets';
 import { query, tx, type Db } from '@/lib/db';
 import { HttpError } from '@/lib/http/errors';
 import { consumeInvite, hashInvite } from './invites';
-import { hashPassword } from './password';
+import { clearFailures, reserveAttempt } from './lockout';
+import { hashPassword, verifyPassword } from './password';
 import { rotateSession } from './session';
 import { needsSetup } from './setup';
 
@@ -16,6 +17,32 @@ const PENDING_PER_INVITER = 10;
 export const emailFingerprint = (email: string): string[] => hmacAll(`email|${email.trim().toLowerCase()}`).map((b) => b.toString('hex'));
 
 const full = () => new HttpError('conflict', 409, 'sign-ups are temporarily full, try again later');
+
+/** v0.27: wrong invite passwords before the invite is revoked. */
+export const INVITE_PASSWORD_MAX_FAILS = 10;
+
+/**
+ * v0.27: checks an account invite's password (H3/H3b). Lockout is reserved before scrypt, keyed by the invite and
+ * IP prefix (hard lock) and the invite alone (delay); a wrong password counts toward `failed_attempts` and the
+ * 10th revokes the invite (a right password resets the count). Wrong password and unusable invite give the same `invalid_invite`.
+ */
+async function checkInvitePassword(tokenHash: Buffer, stored: string, pw: string | undefined, ipPrefix: string): Promise<void> {
+  if (!pw) throw new HttpError('bad_request', 400, 'invitePassword: required');
+  const subject = `inv:${tokenHash.toString('hex')}`;
+  await reserveAttempt(subject, ipPrefix, { userId: null });
+  if (!(await verifyPassword(pw, stored))) {
+    await query(
+      `update invites set failed_attempts = failed_attempts + 1,
+              revoked_at = case when failed_attempts + 1 >= $2 then coalesce(revoked_at, now()) else revoked_at end
+        where token_hash = $1`,
+      [tokenHash, INVITE_PASSWORD_MAX_FAILS],
+    );
+    throw new HttpError('invalid_invite');
+  }
+  await clearFailures(subject, ipPrefix);
+  // others' typos on a shared multi-use invite don't add up to the revoke
+  await query('update invites set failed_attempts = 0 where token_hash = $1', [tokenHash]);
+}
 
 /** Throws 409 when a new pending account would exceed the overall or per-inviter cap. */
 async function assertPendingRoom(inviter: string | null, db?: Db): Promise<void> {
@@ -30,19 +57,23 @@ async function assertPendingRoom(inviter: string | null, db?: Db): Promise<void>
   if (r!.total >= PENDING_CAP || (inviter && r!.mine >= PENDING_PER_INVITER)) throw full();
 }
 
-type Plan = { status: 'active' | 'pending' };
+type Plan = { status: 'active' | 'pending'; invite?: { tokenHash: Buffer; passwordHash: string } };
 
 /** Cheap, non-consuming checks that decide the outcome (P8-3: all before scrypt). */
 async function plan(b: { email: string; inviteToken?: string }, db?: Db): Promise<Plan> {
   if (b.inviteToken !== undefined) {
-    const [inv] = await query<{ kind: 'account' | 'group'; email: string | null; created_by: string }>(
-      `select kind, email, created_by from invites
+    const [inv] = await query<{ token_hash: Buffer; kind: 'account' | 'group'; email: string | null; created_by: string; password_hash: string | null }>(
+      `select token_hash, kind, email, created_by, password_hash from invites
         where token_hash = $1 and revoked_at is null and expires_at > now() and uses < max_uses`,
       [hashInvite(b.inviteToken)],
       db,
     );
     if (!inv || (inv.email && inv.email.toLowerCase() !== b.email.toLowerCase())) throw new HttpError('invalid_invite');
-    if (inv.kind === 'account') return { status: 'active' };
+    if (inv.kind === 'account') {
+      // the 019 check keeps every live account invite passworded; refuse rather than trust a null
+      if (!inv.password_hash) throw new HttpError('invalid_invite');
+      return { status: 'active', invite: { tokenHash: inv.token_hash, passwordHash: inv.password_hash } };
+    }
     await assertPendingRoom(inv.created_by, db);
     return { status: 'pending' };
   }
@@ -53,7 +84,7 @@ async function plan(b: { email: string; inviteToken?: string }, db?: Db): Promis
 }
 
 /**
- * POST /api/auth/signup. Account invite → active + session; group invite → pending with
+ * POST /api/auth/signup. Account invite (+ its v0.27 password, checked before the account hash) → active + session; group invite → pending with
  * `invited_via`; no invite → `approval` mode only (pending) else `invalid_invite`. Pending caps:
  * 50 overall, 10 per inviter. Pending users never get a session.
  * No enumeration: a taken or deleted email answers `{status:'pending'}` like a fresh pending signup,
@@ -64,11 +95,12 @@ async function plan(b: { email: string; inviteToken?: string }, db?: Db): Promis
  */
 export async function signup(
   req: Request,
-  b: { email: string; displayName: string; password: string; inviteToken?: string },
+  b: { email: string; displayName: string; password: string; inviteToken?: string; invitePassword?: string },
   ctx: { ipPrefix: string },
 ): Promise<{ status: 'active' | 'pending'; cookie?: string }> {
   if (await needsSetup()) throw new HttpError('not_found');
-  await plan(b);
+  const first = await plan(b);
+  if (first.invite) await checkInvitePassword(first.invite.tokenHash, first.invite.passwordHash, b.invitePassword, ctx.ipPrefix);
   const hash = await hashPassword(b.password);
   const res = await tx(async (c) => {
     await query("select pg_advisory_xact_lock(hashtext('pricekin:signup-pending'))", [], c);

@@ -12,12 +12,12 @@ import type { AdminUserRow, InviteKind, Role, UserStatus } from '@/lib/types';
 const LIST_MAX = 500;
 
 type Row = {
-  id: string; email: string; display_name: string; role: Role; status: UserStatus; totp_enabled: boolean; created_at: Date;
+  id: string; email: string; display_name: string; role: Role; status: UserStatus; totp_enabled: boolean; created_at: Date; owner: boolean;
   last_seen: Date | null; inv_kind: InviteKind | null; group_name: string | null; inv_by: string | null; inv_by_name: string | null;
 };
 
 const SELECT = `
-  select u.id, u.email, u.display_name, u.role, u.status, u.totp_enabled, u.created_at,
+  select u.id, u.email, u.display_name, u.role, u.status, u.totp_enabled, u.created_at, u.owner,
          (select max(s.last_seen_at) from sessions s where s.user_id = u.id) as last_seen,
          i.kind as inv_kind, g.name as group_name, i.created_by as inv_by, c.display_name as inv_by_name
     from users u
@@ -35,6 +35,7 @@ const toRow = (r: Row): AdminUserRow => ({
   createdAt: r.created_at.toISOString(),
   lastSeenAt: r.last_seen?.toISOString() ?? null,
   viaInvite: r.inv_kind && r.inv_by ? { kind: r.inv_kind, groupName: r.group_name, createdBy: { id: r.inv_by, displayName: r.inv_by_name ?? '' } } : null,
+  owner: r.owner,
 });
 
 /** GET /api/admin/users: every non-deleted account, newest first (capped). */
@@ -55,7 +56,8 @@ export async function getUser(id: string): Promise<AdminUserRow> {
  * with its audit row. Approve (pending → active) joins the invite's group via wishlist's `joinGroup`;
  * pendings older than 7 days can't be approved. Suspend kills sessions and revokes the user's invites.
  * Role changes revoke the user's sessions (they sign in again; new admins must enroll TOTP).
- * Admins can't change their own status or role, and the last active admin can't be removed.
+ * Admins can't change their own status or role, the last active admin can't be removed, and (v0.27) the owner
+ * can never be made a member or suspended (409).
  * @param steppedUp Whether the session has a fresh step-up (H4d). Without one, only approving a pending user goes
  *   through; anything else is 403 `step_up_required`.
  */
@@ -71,14 +73,15 @@ export async function updateUser(
   await tx(async (c) => {
     // Same lock order as account deletion: active admins, then the target.
     const admins = await query<{ id: string }>("select id from users where role = 'admin' and status = 'active' order by id for update", [], c);
-    const [u] = await query<{ role: Role; status: UserStatus; fresh: boolean; invited_via: Buffer | null }>(
-      "select role, status, created_at > now() - interval '7 days' as fresh, invited_via from users where id = $1 and status <> 'deleted' for update",
+    const [u] = await query<{ role: Role; status: UserStatus; fresh: boolean; invited_via: Buffer | null; owner: boolean }>(
+      "select role, status, created_at > now() - interval '7 days' as fresh, invited_via, owner from users where id = $1 and status <> 'deleted' for update",
       [id],
       c,
     );
     notFoundUnless(u);
     // H4d (v0.17): approving a pending sign-up needs no step-up; checked under the row lock so the status can't change under it.
     if (!steppedUp && !(p.status === 'active' && u.status === 'pending')) throw new HttpError('step_up_required');
+    if (u.owner && (p.role === 'member' || p.status === 'suspended')) throw new HttpError('conflict', 409, 'the owner is always an admin: they cannot be made a member or suspended');
     const lastAdmin = u.role === 'admin' && u.status === 'active' && admins.length <= 1;
     const log = (action: string, meta: Record<string, unknown> = {}) => audit({ action: `admin.${action}`, actorId, ipPrefix, target: id, meta }, c);
     if (p.status === 'active') {
@@ -120,6 +123,9 @@ export async function updateUser(
  * @returns `{url}` to hand over out of band (no email in v1).
  */
 export async function issueResetLink(actorId: string, id: string, ipPrefix: string): Promise<{ url: string }> {
+  // v0.27: another admin resetting the owner's password would take the account over
+  const [t] = await query<{ owner: boolean }>('select owner from users where id = $1', [id]);
+  if (t?.owner) throw new HttpError('conflict', 409, "the owner's password can only be reset on the server: scripts/reset-password.ts");
   const token = await issueResetToken(id);
   notFoundUnless(token);
   await audit({ action: 'admin.reset_link', actorId, ipPrefix, target: id });

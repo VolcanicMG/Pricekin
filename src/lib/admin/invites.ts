@@ -1,7 +1,9 @@
 import 'server-only';
 import { audit } from '@/lib/audit/audit';
 import { inviteUrl, mintInvite } from '@/lib/auth/invites';
+import { hashPassword } from '@/lib/auth/password';
 import { query, tx } from '@/lib/db';
+import { notifyMany } from '@/lib/notify/notify';
 import { notFoundUnless } from '@/lib/http/notFound';
 import type { InviteRow } from '@/lib/types';
 
@@ -23,17 +25,25 @@ export async function listAccountInvites(): Promise<InviteRow[]> {
 }
 
 /**
- * POST /api/admin/invites (step-up on the route): mints an account invite, audited in the same tx.
+ * POST /api/admin/invites (v0.27: no step-up): mints an account invite, audited in the same tx. The invite password
+ * is stored only as an H3 scrypt hash (hashed before the tx); it is never logged, audited or returned. Every other
+ * active admin gets an `invite_minted` notification in the same tx.
  * @returns The row and the one-time `url` (token in the fragment).
  */
 export async function mintAccountInvite(
   actorId: string,
   ipPrefix: string,
-  o: { email?: string; maxUses?: number; ttlDays?: number },
+  o: { email?: string; maxUses?: number; ttlDays?: number; password: string },
 ): Promise<{ invite: InviteRow; url: string }> {
+  const passwordHash = await hashPassword(o.password);
   return tx(async (c) => {
-    const { token, row } = await mintInvite({ kind: 'account', groupId: null, createdBy: actorId, email: o.email ?? null, maxUses: o.maxUses, ttlDays: o.ttlDays }, c);
+    const { token, row } = await mintInvite({ kind: 'account', groupId: null, createdBy: actorId, email: o.email ?? null, maxUses: o.maxUses, ttlDays: o.ttlDays, passwordHash }, c);
     await audit({ action: 'invite.mint', actorId, ipPrefix, target: row.id, meta: { maxUses: row.maxUses, expiresAt: row.expiresAt, emailBound: !!o.email } }, c);
+    // v0.27: no step-up to mint, so a stolen admin cookie can't do it silently: every other active admin is told
+    const others = await query<{ id: string }>("select id from users where role = 'admin' and status = 'active' and id <> $1", [actorId], c);
+    await notifyMany(c, others.map((u) => u.id), 'invite_minted', {
+      inviteId: row.id, mintedBy: row.createdBy, maxUses: row.maxUses, expiresAt: row.expiresAt, emailBound: !!o.email,
+    });
     return { invite: row, url: inviteUrl(token) };
   });
 }

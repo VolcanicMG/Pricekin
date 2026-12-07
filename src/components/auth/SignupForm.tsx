@@ -5,8 +5,9 @@ import { Field } from '../forms';
 
 /**
  * Signup form; `inviteToken` comes from /invite. Group-invite signups land as `pending` until an admin approves.
+ * `needsInvitePassword` (v0.27 account invites) adds the admin-set invite password, checked with the signup itself.
  */
-export function SignupForm({ inviteToken, groupName }: { inviteToken?: string; groupName?: string }) {
+export function SignupForm({ inviteToken, groupName, needsInvitePassword = false }: { inviteToken?: string; groupName?: string; needsInvitePassword?: boolean }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [status, setStatus] = useState<'active' | 'pending' | null>(null);
@@ -41,17 +42,20 @@ export function SignupForm({ inviteToken, groupName }: { inviteToken?: string; g
         try {
           const r = await api<{ status: 'active' | 'pending' }>('/api/auth/signup', {
             method: 'POST',
-            body: { email: f.email, displayName: f.displayName, password: f.password, ...(inviteToken ? { inviteToken } : {}) },
+            body: { email: f.email, displayName: f.displayName, password: f.password, ...(inviteToken ? { inviteToken } : {}), ...(needsInvitePassword ? { invitePassword: f.invitePassword } : {}) },
           });
           setStatus(r.status);
         } catch (err) {
-          setError(err instanceof ApiFailure && err.code === 'invalid_invite' ? 'Signing up needs a valid invite link from an admin or group.' : errorText(err));
+          setError(err instanceof ApiFailure && err.code === 'invalid_invite'
+            ? (needsInvitePassword ? "That invite password isn't right, or the invite is no longer valid. Check it with whoever invited you." : 'Signing up needs a valid invite link from an admin or group.')
+            : err instanceof ApiFailure && (err.code === 'locked' || err.code === 'rate_limited') ? 'Too many tries. Wait a while, then try again.' : errorText(err));
         } finally {
           setBusy(false);
         }
       }}
     >
       {groupName && <p className="muted small">Joining a group from an invite: an admin approves new accounts before you can sign in.</p>}
+      {needsInvitePassword && <Field label="Invite password" name="invitePassword" type="password" autoComplete="off" required maxLength={128} hint="The password whoever invited you gave you." />}
       <Field label="Email" name="email" type="email" autoComplete="email" required />
       <Field label="Display name" name="displayName" autoComplete="nickname" required maxLength={80} />
       <Field label="Password" name="password" type="password" autoComplete="new-password" required minLength={12} hint="At least 12 characters." />

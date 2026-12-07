@@ -22,10 +22,11 @@ export function Invites() {
             const form = e.currentTarget;
             const f = new FormData(form);
             const email = String(f.get('email') ?? '').trim();
+            const password = String(f.get('invitePassword') ?? '');
             void run(async () => {
               const r = await api<{ invite: InviteRow; url: string }>('/api/admin/invites', {
                 method: 'POST',
-                body: { ...(email ? { email } : {}), maxUses: Number(f.get('maxUses')), ttlDays: Number(f.get('expiresDays')) },
+                body: { ...(email ? { email } : {}), maxUses: Number(f.get('maxUses')), ttlDays: Number(f.get('expiresDays')), password },
               });
               setMinted(r.url);
               form.reset();
@@ -34,6 +35,7 @@ export function Invites() {
           }}
         >
           <Field label="Email (optional)" name="email" type="email" autoComplete="off" hint="Only this address can use it, if set." />
+          <Field label="Invite password" name="invitePassword" autoComplete="off" required minLength={8} maxLength={128} spellCheck={false} hint="People type this before they can sign up. Send it separately from the link; it's stored hashed and can't be shown again." />
           <div className="pk-2col">
             <Field label="Max uses" name="maxUses" type="number" min={1} max={25} defaultValue={1} required className="input mono" />
             <Field label="Expires in (days)" name="expiresDays" type="number" min={1} max={14} defaultValue={7} required className="input mono" />

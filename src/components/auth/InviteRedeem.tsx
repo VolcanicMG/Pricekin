@@ -5,7 +5,7 @@ import { api, ApiFailure, errorText } from '../api';
 import { Trunc } from '../ui';
 import { SignupForm } from './SignupForm';
 
-type Redeem = { kind: 'account' | 'group'; groupName?: string; needsAccount: boolean };
+type Redeem = { kind: 'account' | 'group'; groupName?: string; needsAccount: boolean; needsPassword?: true };
 type State = { phase: 'loading' } | { phase: 'error'; text: string } | { phase: 'ok'; token: string; r: Redeem };
 
 /** /invite#token: the token rides in the fragment (never sent in a URL), is POSTed, then dropped from history. */
@@ -52,7 +52,7 @@ export function InviteRedeem() {
       ) : (
         <p className="muted">You&apos;re invited to Pricekin. Create your account.</p>
       )}
-      <SignupForm inviteToken={token} groupName={r.kind === 'group' ? (r.groupName ?? '') : undefined} />
+      <SignupForm inviteToken={token} needsInvitePassword={!!r.needsPassword} groupName={r.kind === 'group' ? (r.groupName ?? '') : undefined} />
     </div>
   );
 }

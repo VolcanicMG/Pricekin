@@ -39,7 +39,7 @@ export function Users() {
               </div>
               <div className="row" style={{ gap: 6 }}>
                 <span className={`badge ${STATUS_BADGE[u.status]}`}>{u.status}</span>
-                {u.role === 'admin' && <span className="badge badge-accent">admin</span>}
+                {u.owner ? <span className="badge badge-accent">owner</span> : u.role === 'admin' && <span className="badge badge-accent">admin</span>}
                 {u.totpEnabled && <span className="badge">2fa</span>}
               </div>
             </div>
@@ -57,7 +57,7 @@ export function Users() {
                     <ConfirmButton confirm="Reject (suspend)" disabled={busy} onConfirm={() => patch(u, { status: 'suspended' }, 'Rejected: the account is suspended.')}>Reject (suspend)</ConfirmButton>
                   </>
                 )}
-                {u.status === 'active' && (
+                {u.status === 'active' && !u.owner && (
                   <ConfirmButton confirm="Suspend now" disabled={busy} onConfirm={() => patch(u, { status: 'suspended' }, 'Suspended. Their sessions and invites were revoked.')}>Suspend</ConfirmButton>
                 )}
                 {u.status === 'suspended' && (
@@ -65,17 +65,21 @@ export function Users() {
                 )}
                 {u.status !== 'pending' && (
                   <>
-                    <button type="button" className="btn btn-sm" disabled={busy} onClick={() => patch(u, { role: u.role === 'admin' ? 'member' : 'admin' }, 'Role changed.')}>
-                      {u.role === 'admin' ? 'Make member' : 'Make admin'}
-                    </button>
-                    <button
+                    {u.owner ? (
+                      <span className="small muted">Owner: always an admin, can&apos;t be suspended; their password is reset on the server only.</span>
+                    ) : (
+                      <button type="button" className="btn btn-sm" disabled={busy} onClick={() => patch(u, { role: u.role === 'admin' ? 'member' : 'admin' }, 'Role changed.')}>
+                        {u.role === 'admin' ? 'Make member' : 'Make admin'}
+                      </button>
+                    )}
+                    {!u.owner && <button
                       type="button"
                       className="btn btn-sm"
                       disabled={busy}
                       onClick={() => run(async () => setReset({ id: u.id, ...(await api<{ url: string }>(`/api/admin/users/${encodeURIComponent(u.id)}/reset-link`, { method: 'POST' })) }))}
                     >
                       Reset link
-                    </button>
+                    </button>}
                   </>
                 )}
               </div>

@@ -48,8 +48,9 @@ export async function deleteAccount(userId: string, ipPrefix: string): Promise<v
   await tx(async (c) => {
     // Lock the active admins first (same order as admin role/status changes) so two can't both leave.
     const admins = await query<{ id: string }>("select id from users where role = 'admin' and status = 'active' order by id for update", [], c);
-    const [u] = await query<{ email: string }>("select email from users where id = $1 and status <> 'deleted' for update", [userId], c);
+    const [u] = await query<{ email: string; owner: boolean }>("select email, owner from users where id = $1 and status <> 'deleted' for update", [userId], c);
     if (!u) throw new HttpError('unauthenticated');
+    if (u.owner) throw new HttpError('conflict', 409, 'the owner cannot delete their account');
     if (admins.length === 1 && admins[0]!.id === userId) throw new HttpError('conflict', 409, 'the last admin cannot delete their account');
     await query(
       `update users set status = 'deleted', email = 'deleted+' || id || '@invalid', display_name = 'Former member',

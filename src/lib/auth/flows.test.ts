@@ -23,7 +23,7 @@ import { pool, query, tx } from '@/lib/db';
 import { __resetRateLimitsForTests } from '@/lib/http/rateLimit';
 import { issueResetToken } from './account';
 import { assertUserUnchanged } from './stepup';
-import { mintInvite } from './invites';
+import { hashInvite, mintInvite } from './invites';
 import { __setScryptCostForTests, hashPassword } from './password';
 import { createSession } from './session';
 import { ensureSetupToken } from './setup';
@@ -32,6 +32,7 @@ import { base32Decode, currentStep, hotp } from './totp';
 
 const ORIGIN = process.env.APP_ORIGIN!;
 const PW = 'violet-tram-41-orbit';
+const INVITE_PW = 'garden-gnome-77';
 let ipN = 0;
 let ip = '';
 
@@ -108,8 +109,8 @@ describe('first run (Access model)', () => {
       setupPOST(rq({ token, email: 'two@admin.test', displayName: 'Two', password: PW })),
     ]);
     expect([a.status, b.status].sort()).toEqual([200, 404]);
-    const admins = await query<{ role: string; status: string }>('select role, status from users');
-    expect(admins).toEqual([{ role: 'admin', status: 'active' }]);
+    const admins = await query<{ role: string; status: string; owner: boolean }>('select role, status, owner from users');
+    expect(admins).toEqual([{ role: 'admin', status: 'active', owner: true }]); // v0.27: the first admin is the owner
     expect(existsSync(file)).toBe(false);
     expect(await (await setupStatusGET(get())).json()).toEqual({ needsSetup: false });
 
@@ -340,13 +341,13 @@ describe('signup + invites (Access model)', () => {
     await setMode('invite_only');
     const admin = await mkUser({ role: 'admin' });
     expect(await code(await signupPOST(rq({ email: fresh(), displayName: 'N', password: PW })))).toBe('invalid_invite');
-    const { token } = await mintInvite({ kind: 'account', groupId: null, createdBy: admin.id });
+    const { token } = await mintInvite({ kind: 'account', groupId: null, createdBy: admin.id, passwordHash: await hashPassword(INVITE_PW) });
     const redeem = await redeemPOST(rq({ token }));
-    expect(await redeem.json()).toEqual({ kind: 'account', needsAccount: true });
-    const res = await signupPOST(rq({ email: fresh(), displayName: 'New', password: PW, inviteToken: token }));
+    expect(await redeem.json()).toEqual({ kind: 'account', needsAccount: true, needsPassword: true });
+    const res = await signupPOST(rq({ email: fresh(), displayName: 'New', password: PW, inviteToken: token, invitePassword: INVITE_PW }));
     expect(await res.clone().json()).toEqual({ status: 'active' });
     expect((await meGET(get(cookieOf(res)))).status).toBe(200);
-    expect(await code(await signupPOST(rq({ email: fresh(), displayName: 'N', password: PW, inviteToken: token })))).toBe('invalid_invite');
+    expect(await code(await signupPOST(rq({ email: fresh(), displayName: 'N', password: PW, inviteToken: token, invitePassword: INVITE_PW })))).toBe('invalid_invite');
     expect(await code(await redeemPOST(rq({ token })))).toBe('invalid_invite');
     expect(await code(await signupPOST(rq({ email: fresh(), displayName: 'N', password: 'password1234', inviteToken: token })))).toBe('bad_request');
   });
@@ -395,6 +396,52 @@ describe('signup + invites (Access model)', () => {
     await query("update users set created_at = now() - interval '8 days' where status = 'pending' and email like 'p1.%'");
     expect(await (await signupPOST(rq({ email: fresh(), displayName: 'N', password: PW }))).json()).toEqual({ status: 'pending' });
     await setMode('invite_only');
+  });
+});
+
+describe('v0.27 invite passwords', () => {
+  async function accountInvite() {
+    const admin = await mkUser({ role: 'admin' });
+    return (await mintInvite({ kind: 'account', groupId: null, createdBy: admin.id, maxUses: 3, passwordHash: await hashPassword(INVITE_PW) })).token;
+  }
+  const signupWith = (token: string, invitePassword?: string) =>
+    signupPOST(rq({ email: fresh(), displayName: 'New', password: PW, inviteToken: token, ...(invitePassword === undefined ? {} : { invitePassword }) }));
+
+  it('missing → 400; wrong → generic invalid_invite and the invite stays usable; right → active account', async () => {
+    await setMode('invite_only');
+    const token = await accountInvite();
+    expect(await code(await signupWith(token))).toBe('bad_request');
+    expect(await code(await signupWith(token, 'nope-nope-nope'))).toBe('invalid_invite');
+    const [inv] = await query<{ uses: number; failed_attempts: number; revoked_at: Date | null }>(
+      'select uses, failed_attempts, revoked_at from invites where token_hash = $1', [hashInvite(token)]);
+    expect(inv).toEqual({ uses: 0, failed_attempts: 1, revoked_at: null });
+    const ok = await signupWith(token, INVITE_PW);
+    expect(await ok.clone().json()).toEqual({ status: 'active' });
+    expect((await meGET(get(cookieOf(ok)))).status).toBe(200);
+    // the right password resets the wrong-password count and clears this invite's lockout counters
+    expect((await query<{ failed_attempts: number }>('select failed_attempts from invites where token_hash = $1', [hashInvite(token)]))[0]!.failed_attempts).toBe(0);
+    expect(await query('select 1 from login_throttle where key like $1', [`%inv:${hashInvite(token).toString('hex')}%`])).toHaveLength(0);
+  });
+
+  it('wrong passwords lock out like logins (H3b), and the 10th wrong one revokes the invite', async () => {
+    const token = await accountInvite();
+    for (let i = 0; i < 5; i++) expect(await code(await signupWith(token, `wrong-${i}-guess`))).toBe('invalid_invite');
+    // hard lock for this invite + IP prefix, even with the right password
+    expect((await signupWith(token, INVITE_PW)).status).toBe(423);
+    await query('update invites set failed_attempts = 9 where token_hash = $1', [hashInvite(token)]);
+    await query('delete from login_throttle where key like $1', [`%inv:${hashInvite(token).toString('hex')}%`]);
+    expect(await code(await signupWith(token, 'one-more-guess'))).toBe('invalid_invite');
+    expect((await query<{ revoked: boolean }>('select revoked_at is not null as revoked from invites where token_hash = $1', [hashInvite(token)]))[0]!.revoked).toBe(true);
+    expect(await code(await signupWith(token, INVITE_PW))).toBe('invalid_invite');
+  });
+
+  it('an account invite with no password is never redeemable, and the database refuses a live one', async () => {
+    const admin = await mkUser({ role: 'admin' });
+    await expect(mintInvite({ kind: 'account', groupId: null, createdBy: admin.id })).rejects.toThrow(/invites_account_password/);
+    // group invites carry no password (their sign-ups are pending admin approval)
+    const [g] = await query<{ id: string }>("insert into groups (name, created_by) values ('NoPw', $1) returning id", [admin.id]);
+    const { token } = await mintInvite({ kind: 'group', groupId: g!.id, createdBy: admin.id });
+    expect(await (await redeemPOST(rq({ token }))).json()).toEqual({ kind: 'group', groupName: 'NoPw', needsAccount: true });
   });
 });
 
@@ -490,9 +537,9 @@ describe('/api/me', () => {
     expect(row).toEqual({ status: 'deleted', email: `deleted+${u.id}@invalid`, display_name: 'Former member', password_hash: null, totp_secret_enc: null, recovery_codes_hash: null });
     expect((await query('select 1 from sessions where user_id = $1', [u.id])).length).toBe(0);
     expect((await loginPOST(rq({ email: u.email, password: PW }))).status).toBe(401);
-    const { token } = await mintInvite({ kind: 'account', groupId: null, createdBy: admin.id });
+    const { token } = await mintInvite({ kind: 'account', groupId: null, createdBy: admin.id, passwordHash: await hashPassword(INVITE_PW) });
     // Same answer as a fresh pending signup (no enumeration), the use is spent, and no account appears.
-    const back = await signupPOST(rq({ email: u.email.toUpperCase(), displayName: 'Back', password: PW, inviteToken: token }));
+    const back = await signupPOST(rq({ email: u.email.toUpperCase(), displayName: 'Back', password: PW, inviteToken: token, invitePassword: INVITE_PW }));
     expect(await back.json()).toEqual({ status: 'pending' });
     expect(await query('select 1 from users where email = $1', [u.email])).toHaveLength(0);
     const [audited] = await query<{ meta: Record<string, unknown> }>("select meta from audit_log where action = 'user.delete' and target = $1", [u.id]);
@@ -563,7 +610,7 @@ describe('review fixes (round 1) + P11-1', () => {
   });
 
   it('#6: the last active admin cannot delete their account', async () => {
-    await query("update users set role = 'member' where role = 'admin'");
+    await query("update users set owner = false, role = 'member' where role = 'admin'");
     const a = await mkUser({ role: 'admin' });
     await query('update users set totp_enabled = true where id = $1', [a.id]);
     const s = await createSession(a.id);

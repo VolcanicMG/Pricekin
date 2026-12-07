@@ -77,6 +77,12 @@ function Body({ n }: { n: Notif }) {
       return <span><strong>{n.payload.member.displayName}</strong> joined <Link prefetch={false} href={`/gifts?view=groups&group=${encodeURIComponent(n.payload.groupId)}`}>{n.payload.groupName}</Link></span>;
     case 'approval_needed':
       return <span><strong>{n.payload.displayName}</strong> ({n.payload.email}) is waiting for approval. <Link prefetch={false} href="/admin/users">Review</Link></span>;
+    case 'invite_minted':
+      return (
+        <span>
+          <strong>{n.payload.mintedBy.displayName}</strong> created an account invite ({n.payload.maxUses} use{n.payload.maxUses === 1 ? '' : 's'}{n.payload.emailBound ? ', one email only' : ''}, expires {when(n.payload.expiresAt)}). Not expected? <Link prefetch={false} href="/admin/invites">Revoke it in Invites</Link>
+        </span>
+      );
   }
 }
 

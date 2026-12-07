@@ -1,7 +1,8 @@
 'use client';
 import Link from 'next/link';
 import { useRef, useState, type ReactNode } from 'react';
-import { api, ApiFailure, errorText } from './api';
+import type { Me } from '@/lib/types';
+import { api, ApiFailure, errorText, useApi } from './api';
 
 /**
  * Inline error/success note with a live region so screen readers hear it. With `retry`, a
@@ -71,9 +72,11 @@ export function useAction() {
   return { run, busy, error, ok, dialog, setError };
 }
 
-/** Password + TOTP confirmation (POST /api/auth/step-up), valid 5 minutes. */
+/** Password (+ TOTP only when enrolled, v0.27) confirmation (POST /api/auth/step-up), valid 5 minutes. */
 function StepUpDialog({ onDone, onCancel }: { onDone: () => Promise<void>; onCancel: () => void }) {
   const ref = useRef<HTMLDialogElement>(null);
+  const me = useApi<Me>('/api/me');
+  const totp = !!me.data?.totpEnabled;
   const [error, setError] = useState<unknown>();
   const [busy, setBusy] = useState(false);
   return (
@@ -104,13 +107,13 @@ function StepUpDialog({ onDone, onCancel }: { onDone: () => Promise<void>; onCan
         }}
       >
         <h2 id="stepup-title">Confirm it&apos;s you</h2>
-        <p className="muted small">Sensitive changes need your password and an authenticator code. Valid for 5 minutes.</p>
+        <p className="muted small">Sensitive changes need your password{totp ? ' and an authenticator code' : ''}. Valid for 5 minutes.</p>
         <Field label="Password" name="password" type="password" autoComplete="current-password" required autoFocus />
-        <Field label="Authenticator code" name="totp" hint="Leave empty if you haven't set up two-factor." inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} className="input input-mono" />
-        <Note error={error} />
+        {totp && <Field label="Authenticator code" name="totp" hint="Or one of your recovery codes." inputMode="numeric" autoComplete="one-time-code" required maxLength={32} className="input input-mono" />}
+        <Note error={error ?? me.error} />
         <div className="row" style={{ justifyContent: 'flex-end' }}>
           <button type="button" className="btn" onClick={() => { ref.current?.close(); onCancel(); }}>Cancel</button>
-          <button className="btn btn-primary" disabled={busy}>Confirm</button>
+          <button className="btn btn-primary" disabled={busy || !me.data}>Confirm</button>
         </div>
       </form>
     </dialog>
@@ -135,7 +138,7 @@ function StepUpPrompt({ retry }: { retry: () => unknown }) {
   const [open, setOpen] = useState(false);
   return (
     <div role="alert" className="note stack-sm">
-      <span>This page needs you to confirm your password and authenticator code.</span>
+      <span>This page needs you to confirm your password.</span>
       <button type="button" className="btn btn-primary btn-sm" style={{ alignSelf: 'flex-start' }} onClick={() => setOpen(true)}>Confirm it&apos;s you</button>
       {open && <StepUpDialog onDone={async () => { setOpen(false); await retry(); }} onCancel={() => setOpen(false)} />}
     </div>
