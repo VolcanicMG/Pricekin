@@ -16,11 +16,18 @@ type Latest = { status: string; age_days: number; product_id: string; listing_id
 
 /**
  * Deal stats for many products as seen by `viewerId`, in a constant 4 queries (A7: listings created by others count
- * only once 30 days old, unless the viewer created or tracks them). Never reads grabs or watches.
+ * only once 30 days old, unless the viewer created or tracks them). v0.30: plus the stores the viewer linked to a
+ * product ("Add another store"), for that viewer only. Never reads grabs or watches.
  * `current` = cheapest in-stock latest price across visible ok listings, else cheapest out-of-stock.
  */
 export async function getDealStatsBatch(productIds: string[], viewerId: string): Promise<Map<string, DealStats>> {
-  return statsBatch(productIds, { key: 'l.product_id', where: visibleListing('$2'), params: [viewerId] });
+  return statsBatch(productIds, {
+    source: `select l.product_id, l.id as listing_id from listings l where l.product_id = any($1::uuid[]) and ${visibleListing('$2')}
+             union
+             select s.product_id, s.listing_id from user_store_links s join listings l on l.id = s.listing_id
+              where s.user_id = $2::uuid and s.product_id = any($1::uuid[]) and ${visibleListing('$2')}`,
+    params: [viewerId],
+  });
 }
 
 /**
@@ -29,35 +36,37 @@ export async function getDealStatsBatch(productIds: string[], viewerId: string):
  * the viewer can see (`productsFor`).
  */
 export async function getListingStatsBatch(listingIds: string[]): Promise<Map<string, DealStats>> {
-  return statsBatch(listingIds, { key: 'l.id', where: 'true', params: [] });
+  return statsBatch(listingIds, { source: 'select l.id as product_id, l.id as listing_id from listings l where l.id = any($1::uuid[])', params: [] });
 }
 
-/** Shared body: `key` groups listings (per product, or per listing); `where` + `params` ($2…) scope them. */
-async function statsBatch(productIds: string[], scope: { key: 'l.product_id' | 'l.id'; where: string; params: unknown[] }): Promise<Map<string, DealStats>> {
+/**
+ * Shared body: `source` is SQL yielding `(product_id, listing_id)` pairs (the key each listing counts under; a listing
+ * may count for several keys), with `$1` = the keys and `params` from `$2`.
+ */
+async function statsBatch(productIds: string[], scope: { source: string; params: unknown[] }): Promise<Map<string, DealStats>> {
   const out = new Map<string, DealStats>();
   if (!productIds.length) return out;
   const [cur] = await query<{ value: unknown }>("select value from app_settings where key = 'currency'");
   const currency = typeof cur?.value === 'string' && cur.value ? cur.value : 'USD';
 
   const params = [productIds, ...scope.params];
-  const visible = `${scope.key} = any($1::uuid[]) and ${scope.where}`;
+  const from = `(${scope.source}) k join listings l on l.id = k.listing_id join price_points pp on pp.listing_id = l.id`;
   const latest = await query<Latest>(
-    `select distinct on (l.id) l.status, extract(epoch from now() - pp.observed_at) / 86400 as age_days, ${scope.key} as product_id, l.id as listing_id, l.retailer, pp.price_cents, pp.in_stock, pp.list_price_cents
-       from listings l join price_points pp on pp.listing_id = l.id
-      where ${visible} and ${PRICEABLE(`$${params.length + 1}`)}
-      order by l.id, pp.observed_at desc`,
+    `select distinct on (k.product_id, l.id) l.status, extract(epoch from now() - pp.observed_at) / 86400 as age_days, k.product_id, l.id as listing_id, l.retailer, pp.price_cents, pp.in_stock, pp.list_price_cents
+       from ${from}
+      where ${PRICEABLE(`$${params.length + 1}`)}
+      order by k.product_id, l.id, pp.observed_at desc`,
     [...params, T.staleErrorDays],
   );
   const series = await query<{ product_id: string; day: Date; cents: number }>(
-    `select ${scope.key} as product_id, date_trunc('day', pp.observed_at, 'UTC') as day, min(pp.price_cents)::int as cents
-       from price_points pp join listings l on l.id = pp.listing_id
-      where ${visible} and pp.in_stock and pp.observed_at >= now() - interval '365 days'
+    `select k.product_id, date_trunc('day', pp.observed_at, 'UTC') as day, min(pp.price_cents)::int as cents
+       from ${from}
+      where pp.in_stock and pp.observed_at >= now() - interval '365 days'
       group by 1, 2 order by 2`,
     params,
   );
   const firsts = await query<{ product_id: string; first: Date }>(
-    `select ${scope.key} as product_id, min(pp.observed_at) as first from price_points pp join listings l on l.id = pp.listing_id
-      where ${visible} group by 1`,
+    `select k.product_id, min(pp.observed_at) as first from ${from} group by 1`,
     params,
   );
 

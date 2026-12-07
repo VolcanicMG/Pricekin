@@ -31,13 +31,16 @@ export function imageJob(fetch: ImageFetch): JobHandler {
 
 /** catalog job handlers, keyed by `jobs.kind`. The fetch is bound lazily so importing this stays cheap. */
 export const jobs: JobHandlers = {
-  'catalog.image_sweep': async (_payload, signal) => void (await sweepOrphanImages({ signal })),
-  // v0.30: a pasted link's page check, now (the item form polls readPreview for the result)
+  'catalog.image_sweep': async (_payload, signal) => {
+    await (await import('./preview')).sweepPreviews();
+    await sweepOrphanImages({ signal });
+  },
+  // v0.30: one fresh read of a pasted link for the item form (readPreview serves the result)
   'catalog.preview': async (payload, signal) => {
-    const id = (payload as { listingId?: unknown } | null)?.listingId;
+    const id = (payload as { previewId?: unknown } | null)?.previewId;
     if (typeof id !== 'string' || !UUID.test(id)) throw new Error('catalog.preview: bad payload');
-    const { checkListing } = await import('./check');
-    await checkListing(id, signal);
+    const [{ runPreview }, { ingestDeps, politeImageFetch }] = await Promise.all([import('./preview'), import('./deps')]);
+    await runPreview(id, signal, { extract: ingestDeps.extract, imageFetch: politeImageFetch });
   },
   'catalog.image': async (payload, signal) => {
     const { politeImageFetch } = await import('./deps');

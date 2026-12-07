@@ -69,7 +69,7 @@ export function useLinkDetails(formRef: RefObject<HTMLFormElement | null>, initi
       }
       if (ac.signal.aborted) return;
       if (p.state === 'pending') return setSt({ s: 'failed', host, reason: "Couldn't read that page in time. Fill it in yourself; Pricekin keeps trying for the price once you add it." });
-      if (p.state === 'failed') return setSt({ s: 'failed', host, reason: failReasonText(p.status, p.failReason, host) ?? "Couldn't read that page." });
+      if (p.state === 'failed') return setSt({ s: 'failed', host, reason: `${failReasonText('error', p.failReason, host) ?? "Couldn't read that page."} Fill it in yourself.` });
       const form = formRef.current;
       const filled: Filled[] = [];
       const put = (name: Filled['name'], label: string, value: string | null | undefined, ok: (cur: string) => boolean) => {
@@ -125,7 +125,7 @@ export function useLinkDetails(formRef: RefObject<HTMLFormElement | null>, initi
       case 'loading':
         return (
           <div className="link-details row" aria-live="polite" aria-busy="true">
-            <span className="loading grow" style={{ minWidth: 0 }}><Spinner /> <span className="trunc">Getting details from {st.host}…</span></span>
+            <span className="loading grow" style={{ minWidth: 0 }}><Spinner /> <Trunc text={`Getting details from ${st.host}…`} /></span>
             <button type="button" className="btn btn-sm" onClick={() => { abort.current?.abort(); setSt({ s: 'idle' }); }}>Cancel</button>
           </div>
         );

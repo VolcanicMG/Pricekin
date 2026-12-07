@@ -52,6 +52,8 @@ async function footprint(id: string) {
     grabNotes: await n("grabs where user_id = $1 and (private_note <> '' or note <> '')"),
     asksWaitingOnThem: await n('reveal_requests where grabber_id = $1 and answer is null'),
     birthday: await n('users where id = $1 and (birthday is not null or birthday_shared)'),
+    storeLinks: await n('user_store_links where user_id = $1'),
+    previews: await n('link_previews where user_id = $1'),
   };
 }
 
@@ -99,6 +101,8 @@ async function populated() {
   await query("insert into push_subscriptions (user_id, endpoint, keys) values ($1, $2, '{}')", [victim.id, `https://fcm.googleapis.com/${victim.id}`]);
   await query("insert into known_prefixes (user_id, ip_prefix) values ($1, '192.0.2.0/24')", [victim.id]);
   await query("update users set birthday = '03-04', birthday_shared = true where id = $1", [victim.id]);
+  await query('insert into user_store_links (user_id, product_id, listing_id) values ($1, $2, $3)', [victim.id, p!.id, l!.id]);
+  await query("insert into link_previews (user_id, url) values ($1, 'https://shop.example.com/x')", [victim.id]);
   return { victim, friend, third, g: g.id as string, own: own.id as string, gift: gift.id as string, vicAsk: vicAsk.requestId as string, waiting: waiting.requestId as string, vicEmail, listing: l!.id };
 }
 

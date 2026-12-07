@@ -6,6 +6,8 @@ export const MAX_TRACKED_PER_USER = 200;
 export const TRACK_LIMIT_MESSAGE = `You're tracking ${MAX_TRACKED_PER_USER} items, the limit. Untrack one to add more.`;
 /** New listings one user may create per day (untracking can't be used to churn the table). */
 export const MAX_NEW_LISTINGS_PER_USER_DAY = 50;
+/** v0.30: item-form link previews one user may ask for per day (each is one page read). */
+export const MAX_PREVIEWS_PER_USER_DAY = 100;
 /** Global cap on listings that have at least one tracker. */
 export const MAX_LISTINGS_GLOBAL = 5000;
 

@@ -94,6 +94,9 @@ export async function eraseAccount(userId: string, actorId: string, ipPrefix: st
   await query('delete from known_prefixes where user_id = $1', [userId], c);
   // v0.29: tracked pages (the shared listing and its price history stay in the catalog)
   await query('delete from listing_trackers where user_id = $1', [userId], c);
+  // v0.30: their "Add another store" links and link previews
+  await query('delete from user_store_links where user_id = $1', [userId], c);
+  await query('delete from link_previews where user_id = $1', [userId], c);
   await revokeInvitesBy({ createdBy: userId }, c);
   await removeAllItemsForUser(userId, c);
   await leaveAllGroups(userId, c);

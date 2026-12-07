@@ -4,7 +4,7 @@ import { HttpError } from '@/lib/http/errors';
 import { AMAZON_RETAILER, amazonAsin, camelUrlForAsin, vouchedUrl } from '@/lib/ingest/cleanUrl';
 import type { FailReason, ListingStatus, PriceHistory, ProductPage } from '@/lib/types';
 import { getDealStats, resolveProductId } from './stats';
-import { visibleListing } from './visibility';
+import { listingOnProduct, visibleListing } from './visibility';
 
 const ASIN = /^[A-Z0-9]{10}$/;
 
@@ -42,10 +42,10 @@ export async function getProductPage(requested: string, viewerId: string): Promi
   const ls = await query<{ id: string; retailer: string; url: string; external_id: string | null; status: ListingStatus; had_affiliate_tag: boolean; price_cents: number | null; in_stock: boolean | null; last_checked_at: Date | null; fail_reason: FailReason | null; has_page_price: boolean; added_by_you: boolean }>(
     `select l.id, l.retailer, l.url, l.external_id, l.status, l.had_affiliate_tag, pp.price_cents, pp.in_stock, l.last_checked_at, l.fail_reason,
             exists (select 1 from price_points x where x.listing_id = l.id) as has_page_price,
-            (l.user_attached and l.created_by = $2::uuid) as added_by_you
+            exists (select 1 from user_store_links s where s.user_id = $2::uuid and s.product_id = $1::uuid and s.listing_id = l.id) as added_by_you
        from listings l left join lateral (
          select price_cents, in_stock from price_points where listing_id = l.id order by observed_at desc limit 1) pp on true
-      where l.product_id = $1 and ${visibleListing('$2')} order by l.retailer, l.created_at, l.id`,
+      where ${listingOnProduct('$1', '$2')} and ${visibleListing('$2')} order by l.retailer, l.created_at, l.id`,
     [id, viewerId],
   );
   return {
@@ -71,7 +71,7 @@ export async function getPriceHistory(requested: string, days: number, viewerId:
   const rows = await query<{ listing_id: string; at: Date; cents: number }>(
     `select pp.listing_id, pp.observed_at as at, pp.price_cents as cents
        from price_points pp join listings l on l.id = pp.listing_id
-      where l.product_id = $1 and ${visibleListing('$3')} and pp.observed_at >= now() - make_interval(days => $2::int)
+      where ${listingOnProduct('$1', '$3')} and ${visibleListing('$3')} and pp.observed_at >= now() - make_interval(days => $2::int)
       order by pp.observed_at, pp.listing_id limit 20000`,
     [id, days, viewerId],
   );

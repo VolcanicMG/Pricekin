@@ -194,7 +194,7 @@ export type ListingStatus = 'ok' | 'blocked' | 'gone' | 'error' | 'unsupported';
 /** v0.30 `GET /api/listings/preview`: what a pasted link's page check found, for the item form. Plain data only. */
 export type LinkPreview =
   | { state: 'pending'; store: string | null }
-  | { state: 'failed'; store: string | null; status: ListingStatus; failReason: FailReason | null }
+  | { state: 'failed'; store: string | null; failReason: FailReason | null }
   | { state: 'ready'; store: string | null; title: string; imageId: string | null; imagePending: boolean; category: string | null; priceCents: number | null; inStock: boolean | null };
 /** v0.20 `listings.fail_reason`: why the last page check failed (null after a success). */
 export type FailReason = 'blocked' | 'robots' | 'no_product' | 'too_large' | 'redirect' | 'not_found' | 'network' | 'http' | 'amazon';
