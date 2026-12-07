@@ -1,11 +1,12 @@
 'use client';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import { AMAZON_RETAILER } from '@/lib/ingest/cleanUrl';
-import type { MyListingRow, Watch } from '@/lib/types';
-import { api, ApiFailure, errorText, money, useApi, when } from '../api';
-import { ConfirmButton, Note, useAction } from '../forms';
-import { Empty, ExtLink, Panel, Status } from '../ui';
+import type { ManualEntry, MyListingRow, Watch } from '@/lib/types';
+import { ago, api, ApiFailure, errorText, money, toCents, useApi, when } from '../api';
+import { ConfirmButton, Field, Note, useAction } from '../forms';
+import { Empty, ExtLink, Panel, Status, Trunc } from '../ui';
 import { CheckReason } from './CheckReason';
 import { ListingStatus, RecheckButton } from './ProductView';
 import { WatchEditor } from './WatchEditor';
@@ -24,7 +25,9 @@ export function TrackingView() {
   const [done, setDone] = useState<Tracked | null>(null);
   const [err, setErr] = useState<unknown>();
   const [busy, setBusy] = useState(false);
+  const [adding, setAdding] = useState(false);
   const listings = useApi<MyListingRow[]>('/api/listings?mine');
+  const manual = useApi<ManualEntry[]>('/api/manual');
   const watches = useApi<Watch[]>('/api/watches');
   const act = useAction();
   const row = done ? listings.data?.find((l) => l.listingId === done.listingId) : undefined;
@@ -65,6 +68,10 @@ export function TrackingView() {
           <button className="btn btn-primary" disabled={busy}>{busy ? 'Tracking…' : 'Track'}</button>
         </div>
         <span className="hint">Paste a product page. Pricekin checks its price in the background and keeps the history.</span>
+        <span className="row small" style={{ gap: 8 }}>
+          <span className="muted">Can&apos;t paste a link, or the store isn&apos;t supported?</span>
+          <button type="button" className="btn btn-sm" aria-expanded={adding} aria-controls="manual-add" onClick={() => setAdding((a) => !a)}>Add manually</button>
+        </span>
         {err instanceof ApiFailure && err.code === 'track_limit' ? <Note error={err} /> : err !== undefined && <p role="alert" className="note note-error">{trackError(err)}</p>}
         {done && (
           <div role="status" className="note note-ok stack-sm" style={{ gap: 4 }}>
@@ -78,10 +85,12 @@ export function TrackingView() {
         )}
       </form>
 
+      {adding && <ManualAdd onCancel={() => setAdding(false)} />}
+
       <div className="grid-2">
         <Panel title="My tracked listings">
-          {listings.error ? <Note error={listings.error} /> : !listings.data ? <p className="dim small">Loading…</p> : listings.data.length === 0 ? (
-            <Empty>Nothing tracked yet. Paste a product link above.</Empty>
+          {listings.error ? <Note error={listings.error} /> : !listings.data ? <p className="dim small">Loading…</p> : listings.data.length === 0 && !manual.data?.length ? (
+            <Empty>Nothing tracked yet. Paste a product link above, or add something manually.</Empty>
           ) : (
             <ul className="list">
               {listings.data.map((l) => (
@@ -105,8 +114,23 @@ export function TrackingView() {
                   <CheckReason status={l.status} failReason={l.failReason} retailer={l.retailer} />
                 </li>
               ))}
+              {manual.data?.map((m) => (
+                <li key={m.id} className="stack-sm" style={{ gap: 4 }}>
+                  <div className="row-between" style={{ flexWrap: 'nowrap' }}>
+                    <Link prefetch={false} href={`/manual/${m.id}`} className="trunc grow" title={m.title}>{m.title}</Link>
+                    <span className="mono nowrap" style={{ flex: 'none' }}>{money(m.current?.cents)}</span>
+                  </div>
+                  <div className="row small" style={{ gap: 8, minWidth: 0 }}>
+                    <span className="badge">Manual</span>
+                    {m.store && <Trunc text={m.store} className="muted" />}
+                    <span className="dim mono nowrap">{m.current ? `updated ${ago(m.current.observedAt)}` : 'no price yet'}</span>
+                    {m.targetReached && <Status label="Target reached" tone="buy" />}
+                  </div>
+                </li>
+              ))}
             </ul>
           )}
+          <Note error={manual.error} />
           <Note error={act.error} ok={act.ok} />
           {act.dialog}
         </Panel>
@@ -133,5 +157,43 @@ export function TrackingView() {
         </Panel>
       </div>
     </div>
+  );
+}
+
+/** v0.26 "Add manually": something Pricekin can't check (in-store, unsupported shop, no link). Opens its page on save. */
+function ManualAdd({ onCancel }: { onCancel: () => void }) {
+  const router = useRouter();
+  const { run, busy, error, setError } = useAction();
+  return (
+    <form
+      id="manual-add"
+      className="panel stack-sm"
+      aria-labelledby="manual-add-h"
+      onSubmit={(e) => {
+        e.preventDefault();
+        const f = new FormData(e.currentTarget);
+        const s = (k: string) => String(f.get(k) ?? '').trim();
+        const cents = s('price') ? toCents(s('price')) : null;
+        if (s('price') && cents === null) return setError(new ApiFailure('bad_request', 'Enter the price like 249.99.', 400));
+        void run(async () => {
+          const m = await api<ManualEntry>('/api/manual', { method: 'POST', body: { title: s('title'), store: s('store'), url: s('url') || null, ...(cents !== null ? { price: { cents } } : {}) } });
+          router.push(`/manual/${encodeURIComponent(m.id)}`);
+        });
+      }}
+    >
+      <h2 id="manual-add-h" className="label" style={{ margin: 0 }}>Add manually</h2>
+      <span className="hint">You enter the price yourself and keep it up to date. Only you can see it.</span>
+      <Field id="manual-title" label="What is it?" name="title" required maxLength={300} placeholder="Cast iron skillet, 12 in" />
+      <div className="row wl-pair">
+        <Field id="manual-store" label="Store" name="store" maxLength={100} placeholder="Costco, Etsy seller…" />
+        <Field id="manual-price" label="Price now (optional)" name="price" inputMode="decimal" className="input input-mono" placeholder="49.99" />
+      </div>
+      <Field id="manual-url" label="Link (optional)" name="url" type="url" inputMode="url" placeholder="https://" />
+      <div className="row">
+        <button className="btn btn-primary" disabled={busy}>Add</button>
+        <button type="button" className="btn" onClick={onCancel}>Cancel</button>
+      </div>
+      <Note error={error} />
+    </form>
   );
 }

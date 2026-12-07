@@ -4,7 +4,7 @@ import { api, money, toCents, useApi, when } from '../api';
 import { Field, Note, useAction } from '../forms';
 import { Empty, ExtLink, Panel, Trunc } from '../ui';
 import { committed } from './giftsLogic';
-import { day, groupBy } from './util';
+import { day, estimateText, groupBy } from './util';
 
 type Check = 'reserved' | 'bought' | 'wrapped';
 const CHECK_BODY: Record<Check, { state: 'reserved' | 'bought'; wrapped: boolean }> = {
@@ -63,9 +63,10 @@ function CheckRow({ g: { grab, item }, asks, onChange }: { g: MyGrab; asks: Reve
         </span>
         <span className="row" style={{ gap: 6, flex: 'none' }}>
           {!active && <span className="badge">{item.status}</span>}
-          {item.mode === 'group' ? <span className="mono small">{money(grab.amountCents)}</span> : item.product && <span className="mono small">{money(item.product.cents)}</span>}
+          {item.mode === 'group' ? <span className="mono small">{money(grab.amountCents)}</span> : item.product?.cents != null ? <span className="mono small">{money(item.product.cents)}</span> : item.manualPrice && <span className="mono small">≈ {money(item.manualPrice.cents)}</span>}
         </span>
       </div>
+      {item.mode === 'solo' && item.product?.cents == null && item.manualPrice && <p className="small dim ai-hint" style={{ margin: 0 }}>{estimateText(item.manualPrice)}</p>}
       <fieldset className="wl-fieldset seg" disabled={busy || item.status === 'removed'}>
         <legend className="sr-only">Checklist for {item.title}</legend>
         {(['reserved', 'bought', 'wrapped'] as const).map((c) => (

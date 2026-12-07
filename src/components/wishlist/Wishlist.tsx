@@ -2,11 +2,11 @@
 import Link from 'next/link';
 import { useState } from 'react';
 import type { Group, ItemType, Notification as Notif, Occasion, OwnerItem } from '@/lib/types';
-import { api, money, useApi } from '../api';
+import { api, ApiFailure, money, toCents, useApi } from '../api';
 import { ConfirmButton, Field, Note, useAction } from '../forms';
 import { AmazonNote, Empty, ExtLink, Panel, ProductImage, Trunc, VerdictBadge } from '../ui';
 import { TypeOptions, typeLabel } from './ItemTypeField';
-import { day, groupBy, itemDomId, today, useJumpToItem } from './util';
+import { day, estimateText, groupBy, itemDomId, today, useJumpToItem } from './util';
 
 type Ctx = { occ: Occasion[]; grp: Group[]; reloadOcc: () => void };
 type PastNotif = Extract<Notif, { kind: 'occasion_past' }>;
@@ -113,6 +113,7 @@ function OwnerItemRow({ item, ctx, onChange }: { item: OwnerItem; ctx: Ctx; onCh
             <VerdictBadge verdict={item.product.verdict} />
           </>
         )}
+        {item.product?.cents == null && item.manualPrice && <span className="muted ai-hint">{estimateText(item.manualPrice, 'your')}</span>}
         {item.url && <ExtLink url={item.url}>Store link ↗</ExtLink>}
         {item.productId && <Link prefetch={false} href={`/products/${encodeURIComponent(item.productId)}`}>Price history</Link>}
       </div>
@@ -149,6 +150,19 @@ function OwnerItemRow({ item, ctx, onChange }: { item: OwnerItem; ctx: Ctx; onCh
   );
 }
 
+/**
+ * v0.26: the `manualPrice` body part, only when the typed estimate or store changed (so its date stays honest).
+ * @throws ApiFailure on an unreadable amount.
+ */
+function manualPriceChange(item: OwnerItem | undefined, amount: string, store: string): { manualPrice?: { cents: number; store: string | null } | null } {
+  const cents = amount ? toCents(amount) : null;
+  if (amount && cents === null) throw new ApiFailure('bad_request', 'Enter your price like 24.99.', 400);
+  const cur = item?.manualPrice ?? null;
+  if (cents === null) return cur ? { manualPrice: null } : {};
+  if (cur && cur.cents === cents && (cur.store ?? '') === store) return {};
+  return { manualPrice: { cents, store: store || null } };
+}
+
 /** Add (no `item`) or edit form. No gift type: givers choose solo or group (v0.12). The occasion and its date are set here. */
 function ItemForm({ item, ctx, onSaved, onCancel }: { item?: OwnerItem; ctx: Ctx; onSaved: (saved: OwnerItem) => void; onCancel?: () => void }) {
   const { run, busy, error, ok, dialog } = useAction();
@@ -182,6 +196,7 @@ function ItemForm({ item, ctx, onSaved, onCancel }: { item?: OwnerItem; ctx: Ctx
             occasionId,
             groupIds: picked,
             ...(str('type') ? { type: str('type') } : item?.typeSource === 'owner' ? { type: null } : {}),
+            ...manualPriceChange(item, str('estimate'), str('estimateStore')),
           };
           saved = await api<OwnerItem>(item ? `/api/items/${item.id}` : '/api/items', { method: item ? 'PATCH' : 'POST', body });
         }, item ? null : 'Added.');
@@ -201,6 +216,10 @@ function ItemForm({ item, ctx, onSaved, onCancel }: { item?: OwnerItem; ctx: Ctx
       <div className="field">
         <label className="label" htmlFor={`${p}-notes`}>Notes</label>
         <textarea id={`${p}-notes`} className="textarea" name="notes" maxLength={2000} defaultValue={item?.notes} placeholder="Size, colour, anything that helps" />
+      </div>
+      <div className="row wl-pair">
+        <Field id={`${p}-estimate`} label="Your price (optional)" name="estimate" inputMode="decimal" className="input input-mono" defaultValue={item?.manualPrice ? (item.manualPrice.cents / 100).toFixed(2) : ''} hint="For things Pricekin can't check. Givers see it as your estimate." />
+        <Field id={`${p}-estimate-store`} label="Where" name="estimateStore" maxLength={100} placeholder="Craft fair" defaultValue={item?.manualPrice?.store ?? ''} />
       </div>
       <div className="row wl-pair">
         <div className="field grow">

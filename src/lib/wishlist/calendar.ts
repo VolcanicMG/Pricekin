@@ -72,7 +72,7 @@ export function buildCalendar(input: CalendarInput, from: string, to: string): C
     const o = i.occasionId ? occ.get(i.occasionId) : undefined;
     if (!o) continue;
     const date = o.onDate.slice(0, 10);
-    add({ date, kind: 'for_date', title: i.title, itemId: i.id, productId: i.productId, mine: true, occasion: o.name, type: i.type, priceCents: i.product?.cents ?? null });
+    add({ date, kind: 'for_date', title: i.title, itemId: i.id, productId: i.productId, mine: true, occasion: o.name, type: i.type, priceCents: i.product?.cents ?? i.manualPrice?.cents ?? null });
     archive(`own:${o.id}`, { date: addDays(date, 1), kind: 'archive', title: o.name, mine: true, occasion: o.name, note: 'Items on this occasion move to Past.' });
   }
   const memberById = new Map(input.member.map((i) => [i.id, i]));
@@ -80,7 +80,7 @@ export function buildCalendar(input: CalendarInput, from: string, to: string): C
     if (i.status !== 'active' || !i.occasion) continue;
     const date = i.occasion.onDate.slice(0, 10);
     const base = { owner: i.owner, occasion: i.occasion.name, groupIds: i.groupIds };
-    add({ ...base, date, kind: 'for_date', title: i.title, itemId: i.id, productId: i.productId, type: i.type, priceCents: i.product?.cents ?? null, taken: isTaken(i) });
+    add({ ...base, date, kind: 'for_date', title: i.title, itemId: i.id, productId: i.productId, type: i.type, priceCents: i.product?.cents ?? i.manualPrice?.cents ?? null, taken: isTaken(i) });
     archive(`m:${i.owner.id}:${i.occasion.name}:${date}`, { ...base, date: addDays(date, 1), kind: 'archive', title: i.occasion.name, note: 'Items on this occasion move to Past.' });
   }
   for (const { grab, item } of input.grabs) {
@@ -93,7 +93,7 @@ export function buildCalendar(input: CalendarInput, from: string, to: string): C
       owner: item.owner,
       occasion: item.occasion.name,
       type: memberById.get(item.id)?.type ?? null,
-      priceCents: item.product?.cents ?? null,
+      priceCents: item.product?.cents ?? item.manualPrice?.cents ?? null,
       groupIds: item.groupIds,
       note: `Buy by ${BUY_BY_DAYS} days before ${item.occasion.name}.`,
     });
@@ -118,7 +118,7 @@ export function buildCalendar(input: CalendarInput, from: string, to: string): C
         mine: i.mine,
         owner: i.mine ? null : m.owner,
         type: i.x.type,
-        priceCents: i.x.product?.cents ?? null,
+        priceCents: i.x.product?.cents ?? i.x.manualPrice?.cents ?? null,
         groupIds: i.mine ? [] : m.groupIds,
         taken: !i.mine && isTaken(m),
         note: note!,

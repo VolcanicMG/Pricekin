@@ -122,6 +122,19 @@ export function toCents(s: string): number | null {
   return Math.round(Number(t) * 100);
 }
 
+/** Relative time in the viewer's locale ("3 days ago", "yesterday"); falls back to the date after a year. */
+export function ago(iso: string, now = Date.now()): string {
+  const s = Math.round((Date.parse(iso) - now) / 1000);
+  const rtf = new Intl.RelativeTimeFormat(undefined, { numeric: 'auto' });
+  const a = Math.abs(s);
+  if (a < 60) return rtf.format(0, 'second');
+  if (a < 3600) return rtf.format(Math.round(s / 60), 'minute');
+  if (a < 86_400) return rtf.format(Math.round(s / 3600), 'hour');
+  if (a < 30 * 86_400) return rtf.format(Math.round(s / 86_400), 'day');
+  if (a < 365 * 86_400) return rtf.format(Math.round(s / (30 * 86_400)), 'month');
+  return when(iso);
+}
+
 /** Short date (or date+time) in the viewer's locale. */
 export function when(iso: string | null | undefined, withTime = false): string {
   if (!iso) return '—';

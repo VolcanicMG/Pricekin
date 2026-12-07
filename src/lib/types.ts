@@ -236,7 +236,31 @@ export type MyListingRow = {
   failReason?: FailReason | null;
 };
 
+/** v0.26 one price the user typed for a manual entry. */
+export type ManualPrice = { observedAt: string; cents: number; inStock: boolean; listCents: number | null; note: string };
+
+/** v0.26 GET /api/manual row: something the user prices by hand. Private to its owner; never in the shared catalog. */
+export type ManualEntry = {
+  id: string;
+  title: string;
+  store: string;
+  url: string | null;
+  notes: string;
+  targetPriceCents: number | null;
+  createdAt: string;
+  /** The latest price entered, or null. */
+  current: ManualPrice | null;
+  /** True when `current` is at or under the target. */
+  targetReached: boolean;
+};
+
+/** v0.26 GET /api/manual/:id: the entry, its prices (newest first, ≤2000) and deal stats over those prices only. */
+export type ManualEntryPage = ManualEntry & { prices: ManualPrice[]; deal: DealStats };
+
 // ───────────── wishlist ─────────────
+
+/** v0.26 the owner's own price estimate on a wishlist item (owner → givers; never grab-derived). */
+export type ItemManualPrice = { cents: number; store: string | null; updatedAt: string };
 
 /** GET /api/watches row. Explicit watches only; implicit grabber watches are never shown (price alerts). */
 export type Watch = { productId: string; title: string; imageId: string | null; targetPriceCents: number | null; armed: boolean; createdAt: string };
@@ -280,6 +304,8 @@ type ItemFields = {
   typeSource: ItemTypeSource | null;
   /** Null when the item has no linked product. */
   product: ItemProduct | null;
+  /** v0.26: the owner's typed price (shown when there's no tracked price), or null. */
+  manualPrice: ItemManualPrice | null;
 };
 
 /**
@@ -339,7 +365,7 @@ export type MyGrab = {
   item: {
     id: string; title: string; url: string | null; owner: UserRef; mode: ItemMode; status: ItemStatus; occasion: Pick<Occasion, 'id' | 'name' | 'onDate'> | null;
     /** v0.16: the viewer's groups the item is shared to (budget totals), and its product's price. */
-    groupIds: string[]; product: ItemProduct | null;
+    groupIds: string[]; product: ItemProduct | null; manualPrice: ItemManualPrice | null;
   };
 };
 

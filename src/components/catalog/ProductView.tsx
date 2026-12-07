@@ -1,6 +1,7 @@
 'use client';
+import { useRouter } from 'next/navigation';
 import { AMAZON_RETAILER } from '@/lib/ingest/cleanUrl';
-import type { DealStats as Deal, Me, MyListingRow, ProductPage, Watch } from '@/lib/types';
+import type { DealStats as Deal, ManualEntry, Me, MyListingRow, ProductPage, Watch } from '@/lib/types';
 import { api, ApiFailure, money, useApi, when } from '../api';
 import { Note, useAction } from '../forms';
 import { Empty, ExtLink, Panel, ProductImage, Status, Trunc, VerdictBadge } from '../ui';
@@ -46,7 +47,8 @@ export function ProductView({ id }: { id: string }) {
   );
 }
 
-function DealPanel({ deal }: { deal: Deal }) {
+/** Deal verdict panel. `manual` (v0.26): the stats come from prices the user typed, and the copy says so. */
+export function DealPanel({ deal, manual = false }: { deal: Deal; manual?: boolean }) {
   const cur = deal.currency;
   const c = deal.current;
   const off = c && deal.listCents && deal.listCents > c.cents ? Math.round((1 - c.cents / deal.listCents) * 100) : null;
@@ -70,7 +72,10 @@ function DealPanel({ deal }: { deal: Deal }) {
           </div>
         </div>
 
-        {deal.verdict === 'unknown' && <p className="muted small" style={{ margin: 0 }}>Not enough history yet. Pricekin needs a few weeks of prices before it calls a deal; it keeps checking in the background.</p>}
+        {manual && <p className="small" style={{ margin: 0 }}><span className="badge">Manual</span> Based on prices you entered. Pricekin doesn&apos;t check this one.</p>}
+        {deal.verdict === 'unknown' && (manual
+          ? <p className="muted small" style={{ margin: 0 }}>Not enough history yet. Add the price each time you see it; after a few weeks of prices Pricekin can call a deal.</p>
+          : <p className="muted small" style={{ margin: 0 }}>Not enough history yet. Pricekin needs a few weeks of prices before it calls a deal; it keeps checking in the background.</p>)}
 
         {deal.fakeSale?.flagged && <p className="note note-error small" style={{ margin: 0 }}><strong>Suspicious discount.</strong> {deal.fakeSale.reason ?? 'The advertised “was” price doesn’t match the history we’ve seen.'}</p>}
 
@@ -81,7 +86,7 @@ function DealPanel({ deal }: { deal: Deal }) {
           </div>
         )}
 
-        <HowScored />
+        <HowScored manual={manual} />
 
         {deal.percentile365 !== null && (
           <div className="stack-sm" style={{ gap: 6 }}>
@@ -138,12 +143,33 @@ export function RecheckButton({ listingId, onDone }: { listingId: string; onDone
   );
 }
 
+/**
+ * v0.26 "Track this manually instead": a private manual entry prefilled from this listing (title, link, store, last
+ * price). The shared listing is left as it is.
+ */
+export function TrackManuallyButton({ listingId }: { listingId: string }) {
+  const router = useRouter();
+  const { run, busy, error } = useAction();
+  return (
+    <span className="row" style={{ gap: 6 }}>
+      <button type="button" className="btn btn-sm" disabled={busy} onClick={() => void run(async () => {
+        const e = await api<ManualEntry>('/api/manual', { method: 'POST', body: { fromListingId: listingId } });
+        router.push(`/manual/${encodeURIComponent(e.id)}`);
+      })}>Track this manually instead</button>
+      <Note error={error} />
+    </span>
+  );
+}
+
 function Listings({ product }: { product: ProductPage }) {
   const { deal } = product;
   // "Check again" only for its trackers or an admin; the two lookups run only when such a listing is on the page
   const retryable = product.listings.some((l) => l.status === 'unsupported' && !AMAZON_RETAILER.test(l.retailer));
+  // v0.26: a page that can't be fetched can be tracked by hand instead (its trackers only)
+  const failing = product.listings.some((l) => l.status !== 'ok');
   const me = useApi<Me>(retryable ? '/api/me' : null);
-  const mine = useApi<MyListingRow[]>(retryable ? '/api/listings?mine' : null);
+  const mine = useApi<MyListingRow[]>(retryable || failing ? '/api/listings?mine' : null);
+  const tracks = (id: string) => !!mine.data?.some((m) => m.listingId === id);
   const canRecheck = (id: string) => me.data?.role === 'admin' || !!mine.data?.some((m) => m.listingId === id);
   const row = (l: ProductPage['listings'][number]) => {
     const cheaper = deal.current && deal.otherRetailers.some((o) => o.listingId === l.id && o.cents < deal.current!.cents);
@@ -163,6 +189,7 @@ function Listings({ product }: { product: ProductPage }) {
         <span className="dim small mono">checked {when(l.lastCheckedAt, true)}</span>
         <CheckReason status={l.status} failReason={l.failReason} retailer={l.retailer} currency={product.deal.currency} />
         {l.status === 'unsupported' && !AMAZON_RETAILER.test(l.retailer) && canRecheck(l.id) && <RecheckButton listingId={l.id} />}
+        {l.status !== 'ok' && tracks(l.id) && <TrackManuallyButton listingId={l.id} />}
       </li>
     );
   };
@@ -180,12 +207,14 @@ function Listings({ product }: { product: ProductPage }) {
 }
 
 /** Plain-language summary of docs/deal-score.md (the reasons above are its verbatim strings). */
-function HowScored() {
+function HowScored({ manual }: { manual: boolean }) {
   return (
     <details className="small muted how-scored">
       <summary className="label">How is this scored?</summary>
       <div className="stack-sm" style={{ marginTop: 8 }}>
-        <p>Pricekin looks at the cheapest in-stock price per day across the stores it tracks for this product.</p>
+        {manual
+          ? <p>Pricekin looks at the cheapest in-stock price per day among the prices you entered. Only your prices count; there are no other stores to compare.</p>
+          : <p>Pricekin looks at the cheapest in-stock price per day across the stores it tracks for this product.</p>}
         <p><strong>With 30+ days of history:</strong> <em>Good price</em> when today is within 3% of the window low or cheaper than 85% of the year&apos;s prices; <em>Wait</em> when it&apos;s pricier than 60% of them; otherwise <em>Fair</em>.</p>
         <p><strong>With less history:</strong> it leans on the list price and other stores. Another store 5% cheaper means <em>Wait</em>; a 20%+ discount nobody beats means <em>Good price</em>. Often it honestly says <em>Not enough data</em>.</p>
         <p>Another store 5% cheaper, or being out of stock, never rates above <em>Fair</em>. A discount off an inflated list price is flagged.</p>

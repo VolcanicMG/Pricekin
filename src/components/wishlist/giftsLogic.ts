@@ -27,7 +27,7 @@ export function rowStatus(r: GroupRow): RowStatus {
   return i.funded === 'bought' ? 'group_bought' : i.funded === 'funded' ? 'group_funded' : 'group_open';
 }
 
-const price = (r: GroupRow) => r.item.product?.cents ?? null;
+const price = (r: GroupRow) => r.item.product?.cents ?? r.item.manualPrice?.cents ?? null;
 const due = (r: GroupRow, ownDue: Map<string, string>) => (r.mine ? ownDue.get(r.item.id) : r.item.occasion?.onDate) ?? null;
 const memberName = (r: GroupRow) => (r.mine ? r.ownerName : r.item.owner.displayName);
 const memberId = (r: GroupRow) => (r.mine ? null : r.item.owner.id);
@@ -108,7 +108,7 @@ export function committed(grabs: MyGrab[], groupId: string): { cents: number; un
   let unknown = 0;
   for (const { grab, item } of grabs) {
     if (item.status === 'removed' || !item.groupIds.includes(groupId)) continue;
-    const c = item.mode === 'group' ? grab.amountCents : (item.product?.cents ?? null);
+    const c = item.mode === 'group' ? grab.amountCents : (item.product?.cents ?? item.manualPrice?.cents ?? null);
     if (c === null) unknown++;
     else cents += c;
   }

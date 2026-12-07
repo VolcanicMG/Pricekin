@@ -2,3 +2,4 @@
 export { joinGroup, leaveAllGroups } from '@/lib/wishlist/groups';
 export { removeAllItemsForUser } from '@/lib/wishlist/items';
 export { CATEGORIES } from '@/lib/wishlist/categories';
+export { deleteManualForUser } from '@/lib/manual/entries';

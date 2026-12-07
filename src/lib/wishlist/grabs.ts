@@ -188,12 +188,15 @@ export async function myGrabs(userId: string): Promise<MyGrab[]> {
       image_id: string | null;
       listing_id: string | null;
       group_ids: string[];
+      price_cents: number | null;
+      price_store: string | null;
+      price_updated_at: Date | null;
     }
   >(
     `select g.id, g.state, g.amount_cents, g.note, g.created_at, g.updated_at, g.wrapped, g.private_note,
             i.id as item_id, i.title, i.url, i.owner_id, ou.display_name as owner_name, g.mode, i.status,
             o.id as occasion_id, o.name as occasion_name, o.on_date::text as on_date,
-            i.product_id, (select p.image_id from products p where p.id = i.product_id) as image_id,
+            i.product_id, i.price_cents, i.price_store, i.price_updated_at, (select p.image_id from products p where p.id = i.product_id) as image_id,
             (select l.id from listings l where l.product_id = i.product_id and l.url = i.url limit 1) as listing_id,
             array(select ig.group_id::text from item_groups ig join group_members gm on gm.group_id = ig.group_id and gm.user_id = $1
                    where ig.item_id = i.id order by 1) as group_ids
@@ -218,6 +221,7 @@ export async function myGrabs(userId: string): Promise<MyGrab[]> {
       occasion: r.occasion_id ? { id: r.occasion_id, name: r.occasion_name!, onDate: r.on_date! } : null,
       groupIds: r.group_ids,
       product: products.get(r.item_id) ?? null,
+      manualPrice: r.price_cents === null ? null : { cents: r.price_cents, store: r.price_store, updatedAt: r.price_updated_at!.toISOString() },
     },
   }));
 }

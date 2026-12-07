@@ -29,6 +29,8 @@ function ownerReads(itemId: string, groupId: string, productId: string): string[
     '/api/reveals?asked',
     '/api/reveals?mine',
     '/api/budgets',
+    // v0.26: manual entries (private, never grab-derived).
+    '/api/manual',
   ].filter((p) => has('GET', p));
 }
 
@@ -58,6 +60,8 @@ describe('A1 owner reads are identical for 0, 1, N grabs', () => {
       // An occasion so the item shows on the owner's calendar (for date + archive date).
       const [o] = await query<{ id: string }>(`insert into occasions (owner_id, name, on_date) values ($1, 'Birthday', current_date + 60) returning id`, [owner.id]);
       await query('update items set occasion_id = $2 where id = $1', [id, o!.id]);
+      // v0.26: the owner's own price estimate is in the snapshot too (owner → givers only).
+      await query("update items set price_cents = 1999, price_store = 'Market', price_updated_at = now() where id = $1", [id]);
       // An explicit watch by the owner so /api/watches has a row whose stats could leak.
       await query('insert into watches (user_id, product_id, target_price_cents) values ($1, $2, 1000)', [owner.id, productId]);
       const paths = ownerReads(id, g, productId);

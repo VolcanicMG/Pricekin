@@ -4,6 +4,13 @@ Self-hosted price tracker that shows, with visible math, whether a price is good
 
 Design and rules: [`docs/teamup/pricekin.md`](docs/teamup/pricekin.md).
 
+## Features
+
+- **Track a link:** paste a product page; Pricekin checks its price in the background, keeps the history and scores the deal.
+- **Manual entries:** for things Pricekin can't check (unsupported or blocked stores, in-store or local items, no link), add the item by hand with its store, link, notes and target, and enter the price whenever you see it. Same chart and deal math, over your own prices only. Private to you: manual data never enters the shared catalog. A tracked page that can't be fetched offers "Track this manually instead". No photo upload yet.
+- **Watches and alerts:** a target price (or any drop) on a tracked product, with notifications and web push.
+- **Wishlists and gifts:** family/friend groups, anonymous grabs, group gifts, occasions, a calendar and a shopping list with budgets. Owners can put their own price estimate on an item Pricekin doesn't track; givers see it as the owner's estimate.
+
 ## Dev quickstart
 
 Needs Node ≥22, Docker, and `guard` (depguard) for installs.

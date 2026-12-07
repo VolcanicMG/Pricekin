@@ -1,7 +1,7 @@
 import { ApiFailure } from '../api';
 import type { MyListingRow, PriceHistory } from '@/lib/types';
 import { LONG, type FixtureRoute } from './types';
-import type { ProductPage, Watch } from '@/lib/types';
+import type { DealStats, ManualEntry, ManualEntryPage, ManualPrice, ProductPage, Watch } from '@/lib/types';
 
 const DAY = 86_400_000;
 const NOW = Date.now();
@@ -144,6 +144,31 @@ let mine: MyListingRow[] = PRODUCTS.p1!.listings.slice(0, 2).concat(PRODUCTS.p1!
   return { listingId: l.id, productId: p.id, title: p.title, retailer: l.retailer, url: l.url, status: l.status, currentCents: l.currentCents, trackedAt: iso(40 * DAY), lastCheckedAt: l.lastCheckedAt, failReason: l.failReason };
 });
 
+// v0.26 manual entries: one with a long title/store and a reached target, one without any price yet.
+const mp = (daysAgo: number, cents: number, note = ''): ManualPrice => ({ observedAt: iso(daysAgo * DAY), cents, inStock: true, listCents: null, note });
+let manual: ManualEntryPage[] = [
+  { id: 'm1', title: LONG.title, store: LONG.store, url: LONG.url, notes: 'In-store only. Ask for the floor model.', targetPriceCents: 25_000, createdAt: iso(40 * DAY), prices: [mp(1, 24_999, 'Weekend flyer'), mp(12, 27_999), mp(38, 29_999)], current: null, targetReached: false, deal: null as unknown as DealStats },
+  { id: 'm2', title: 'Hand-thrown ceramic mug', store: 'Etsy seller', url: null, notes: '', targetPriceCents: null, createdAt: iso(2 * DAY), prices: [], current: null, targetReached: false, deal: null as unknown as DealStats },
+];
+function manualPage(e: ManualEntryPage): ManualEntryPage {
+  const current = e.prices[0] ?? null;
+  const deal: DealStats = {
+    productId: e.id, currency: 'USD', current: current && { cents: current.cents, retailer: e.store || 'Manual', listingId: e.id, inStock: current.inStock }, listCents: null,
+    windows: current ? [{ days: 30, lowCents: 24_999, medianCents: 27_999, highCents: 27_999, points: 2 }] : [], percentile365: null, fakeSale: null, otherRetailers: [], seasonal: null,
+    verdict: 'unknown', historyDays: current ? 38 : 0, reasons: current ? ['Only 38 days of price history so far, so the verdict leans on the list price and other retailers.'] : ['No price has been recorded for this product yet.'],
+  };
+  return { ...e, current, targetReached: !!current && e.targetPriceCents !== null && current.cents <= e.targetPriceCents, deal };
+}
+const manualRow = (e: ManualEntryPage): ManualEntry => {
+  const p = manualPage(e);
+  return { id: p.id, title: p.title, store: p.store, url: p.url, notes: p.notes, targetPriceCents: p.targetPriceCents, createdAt: p.createdAt, current: p.current, targetReached: p.targetReached };
+};
+function manualOr404(id: string): ManualEntryPage {
+  const e = manual.find((x) => x.id === id);
+  if (!e) throw new ApiFailure('not_found', 'Not found.', 404);
+  return e;
+}
+
 function product(id: string): ProductPage {
   const p = PRODUCTS[id];
   if (!p) throw new ApiFailure('not_found', 'Not found.', 404);
@@ -184,4 +209,47 @@ export const routes: FixtureRoute[] = [
     },
   },
   { method: 'DELETE', path: /^\/api\/watches\/(?<id>[^/]+)$/, handle: ({ params }) => void (watches = watches.filter((w) => w.productId !== params.id)) },
+  { method: 'GET', path: /^\/api\/manual$/, handle: () => manual.map(manualRow) },
+  {
+    method: 'POST', path: /^\/api\/manual$/,
+    handle: ({ body }) => {
+      const b = body as { title?: string; store?: string; url?: string | null; notes?: string; targetPriceCents?: number | null; price?: { cents: number }; fromListingId?: string };
+      const from = b.fromListingId ? mine.find((l) => l.listingId === b.fromListingId) : undefined;
+      const e: ManualEntryPage = {
+        id: `m${manual.length + 1}`, title: b.title ?? from?.title ?? 'Untitled', store: b.store ?? from?.retailer ?? '', url: b.url ?? from?.url ?? null, notes: b.notes ?? '',
+        targetPriceCents: b.targetPriceCents ?? null, createdAt: iso(0), prices: b.price ? [mp(0, b.price.cents)] : from?.currentCents != null ? [mp(0, from.currentCents)] : [],
+        current: null, targetReached: false, deal: null as unknown as DealStats,
+      };
+      manual = [...manual, e];
+      return manualRow(e);
+    },
+  },
+  { method: 'GET', path: /^\/api\/manual\/(?<id>[^/]+)$/, handle: ({ params }) => manualPage(manualOr404(params.id!)) },
+  {
+    method: 'PATCH', path: /^\/api\/manual\/(?<id>[^/]+)$/,
+    handle: ({ params, body }) => {
+      const e = { ...manualOr404(params.id!), ...(body as object) };
+      manual = manual.map((x) => (x.id === e.id ? e : x));
+      return manualRow(e);
+    },
+  },
+  { method: 'DELETE', path: /^\/api\/manual\/(?<id>[^/]+)$/, handle: ({ params }) => void (manual = manual.filter((x) => x.id !== params.id)) },
+  {
+    method: 'POST', path: /^\/api\/manual\/(?<id>[^/]+)\/prices$/,
+    handle: ({ params, body }) => {
+      const b = body as { cents: number; inStock?: boolean; listCents?: number | null; note?: string; observedAt?: string };
+      const e = manualOr404(params.id!);
+      const p: ManualPrice = { observedAt: b.observedAt ?? iso(0), cents: b.cents, inStock: b.inStock ?? true, listCents: b.listCents ?? null, note: b.note ?? '' };
+      const next = { ...e, prices: [...e.prices, p].sort((a, c) => c.observedAt.localeCompare(a.observedAt)) };
+      manual = manual.map((x) => (x.id === e.id ? next : x));
+      return manualRow(next);
+    },
+  },
+  {
+    method: 'DELETE', path: /^\/api\/manual\/(?<id>[^/]+)\/prices$/,
+    handle: ({ params, query }) => {
+      const e = manualOr404(params.id!);
+      manual = manual.map((x) => (x.id === e.id ? { ...e, prices: e.prices.filter((p) => p.observedAt !== query.get('at')) } : x));
+    },
+  },
 ];

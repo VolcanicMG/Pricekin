@@ -7,7 +7,7 @@ import { ConfirmButton, Field, Note, useAction } from '../forms';
 import { AmazonNote, Empty, ExtLink, Panel, ProductImage, Trunc, VerdictBadge } from '../ui';
 import { filterRows, rowStatus, sortRows, SORTS, type GroupRow, type RowStatus, type SortKey, type StatusFilter } from './giftsLogic';
 import { TypeOptions } from './ItemTypeField';
-import { A9_NOTE, day, groupBy, isNotFound, itemDomId, today, useJumpToItem } from './util';
+import { A9_NOTE, day, estimateText, groupBy, isNotFound, itemDomId, today, useJumpToItem } from './util';
 import { amazonUnread, camelUrlFor } from '@/lib/ingest/cleanUrl';
 
 type Layout = 'member' | 'all';
@@ -183,8 +183,10 @@ const isTaken = (i: MemberItem) => (i.mode === 'solo' ? i.claim !== 'none' : i.f
  * The item's price and deal verdict, or a quiet hint for why there isn't one: an Amazon link Pricekin doesn't read
  * (v0.22: other store or currency, not a `/dp/` page) is "Price unavailable"; Amazon links add a history link.
  */
-function PriceLine({ item, link = false }: { item: Pick<OwnerItem, 'url' | 'product'>; link?: boolean }) {
+function PriceLine({ item, link = false, mine = false }: { item: Pick<OwnerItem, 'url' | 'product' | 'manualPrice'>; link?: boolean; mine?: boolean }) {
   if (item.product?.cents != null) return <span className="row ai-price"><span className="mono">{money(item.product.cents)}</span>{item.product.verdict !== 'unknown' && <VerdictBadge verdict={item.product.verdict} />}</span>;
+  // v0.26: the owner's own estimate when nothing is tracked
+  if (item.manualPrice) return <span className="small muted ai-hint">{estimateText(item.manualPrice, mine ? 'your' : "owner's")}</span>;
   const camel = item.url ? camelUrlFor(item.url) : null;
   const unread = !!item.url && amazonUnread(item.url, 'USD');
   const hint = !item.url ? 'No store link yet' : unread ? 'Price unavailable' : 'Checking price…';
@@ -387,7 +389,7 @@ function AllItemsRow({ r, due, askCtx, onChange }: { r: GroupRow; due: string | 
       </td>
       <td data-label="Member"><Trunc text={r.mine ? `${r.ownerName} (you)` : r.item.owner.displayName} /></td>
       <td data-label="Price">
-        <PriceLine item={i} link />
+        <PriceLine item={i} link mine={r.mine} />
       </td>
       <td data-label="Due" className="mono">{due ? day(due) : '—'}</td>
       <td data-label="Status">{s === 'mine' ? <span className="badge">Your item</span> : <span className={`badge claim ${STATUS_CLASS[s] ?? ''}`}>{STATUS_LABEL[s]}</span>}</td>

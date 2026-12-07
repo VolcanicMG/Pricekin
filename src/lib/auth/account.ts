@@ -13,7 +13,7 @@ import { createSession, revokeAllSessions } from './session';
 import { emailFingerprint } from './signup';
 import { assertUserUnchanged, verifyCredentials } from './stepup';
 import { confirmEnrollment, newRecoveryCodes, startEnrollment } from './totp';
-import { leaveAllGroups, removeAllItemsForUser } from './seams';
+import { deleteManualForUser, leaveAllGroups, removeAllItemsForUser } from './seams';
 
 const RESET_TTL_S = 24 * 3600;
 let zones: Set<string> | null = null;
@@ -63,6 +63,7 @@ export async function deleteAccount(userId: string, ipPrefix: string): Promise<v
     await revokeInvitesBy({ createdBy: userId }, c);
     await removeAllItemsForUser(userId, c);
     await leaveAllGroups(userId, c);
+    await deleteManualForUser(userId, c);
     await audit({ action: 'user.delete', actorId: userId, ipPrefix, target: userId, meta: { emailFp: emailFingerprint(u.email)[0] } }, c);
   });
   await unlockUser(userId);

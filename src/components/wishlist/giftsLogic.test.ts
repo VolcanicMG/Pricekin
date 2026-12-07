@@ -3,7 +3,7 @@ import type { CalendarEntry, MemberItem, MyGrab, OwnerItem } from '@/lib/types';
 import { committed, filterEntries, filterRows, monthGrid, rowStatus, sortRows, type GroupRow, type RowFilters } from './giftsLogic';
 
 const T = '2026-11-01T00:00:00.000Z';
-const base = { url: null, notes: '', productId: null, occasionId: null, status: 'active' as const, pastAt: null, typeSource: null, groupIds: ['g1'] };
+const base = { url: null, notes: '', productId: null, occasionId: null, status: 'active' as const, pastAt: null, typeSource: null, groupIds: ['g1'], manualPrice: null };
 const ana = { id: 'u-ana', displayName: 'Ana' };
 const bo = { id: 'u-bo', displayName: 'Bo' };
 const m = (id: string, o: Record<string, unknown>): GroupRow =>
@@ -69,8 +69,21 @@ describe('calendar helpers', () => {
   it('committed: solo counts price, group counts the pledge', () => {
     const grab = (mode: 'solo' | 'group', amount: number | null, cents: number | null, groupIds = ['g1']): MyGrab => ({
       grab: { id: 'x', state: 'reserved', amountCents: amount, note: '', createdAt: T, updatedAt: T, wrapped: false, privateNote: '' },
-      item: { id: 'i', title: 't', url: null, owner: ana, mode, status: 'active', occasion: null, groupIds, product: cents === null ? null : p(cents) },
+      item: { id: 'i', title: 't', url: null, owner: ana, mode, status: 'active', occasion: null, groupIds, product: cents === null ? null : p(cents), manualPrice: null },
     });
     expect(committed([grab('solo', null, 3000), grab('group', 1500, 9000), grab('solo', null, null), grab('solo', null, 100, ['g2'])], 'g1')).toEqual({ cents: 4500, unknown: 1 });
+  });
+
+  it('v0.26: the owner\'s manual price stands in when nothing is tracked; a tracked price wins', () => {
+    const mp = { cents: 2500, store: 'Craft fair', updatedAt: T };
+    const g = (product: number | null): MyGrab => ({
+      grab: { id: 'x', state: 'reserved', amountCents: null, note: '', createdAt: T, updatedAt: T, wrapped: false, privateNote: '' },
+      item: { id: 'i', title: 't', url: null, owner: ana, mode: 'solo', status: 'active', occasion: null, groupIds: ['g1'], product: product === null ? null : p(product), manualPrice: mp },
+    });
+    expect(committed([g(null), g(1000)], 'g1')).toEqual({ cents: 3500, unknown: 0 });
+    const budget = { minCents: 2000, maxCents: 3000 };
+    const est = m('z', { manualPrice: mp });
+    expect(filterRows([est], { status: 'all', memberId: null, type: null, budget }).length).toBe(1);
+    expect(filterRows([m('y', {})], { status: 'all', memberId: null, type: null, budget }).length).toBe(0);
   });
 });

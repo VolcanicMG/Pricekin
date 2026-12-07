@@ -1,6 +1,6 @@
 'use client';
 import { useState } from 'react';
-import type { PriceHistory, ProductPage } from '@/lib/types';
+import type { DealStats, PriceHistory } from '@/lib/types';
 import { money, useApi, when } from '../api';
 import { Note } from '../forms';
 
@@ -14,15 +14,22 @@ const STYLES = [
   { color: 'var(--text-3)', dash: '2 4' },
 ];
 
+/** What the chart needs: the deal (currency, best listing, windows) and the series' names. */
+type ChartSource = { id: string; deal: DealStats; listings: { id: string; retailer: string }[] };
+
 /**
- * Hand-rolled step-line price history. The SVG stretches (`preserveAspectRatio="none"` +
+ * Hand-rolled step-line price history. With `points` (v0.26 manual entries) it charts those instead of fetching
+ * the product's history.
+ The SVG stretches (`preserveAspectRatio="none"` +
  * non-scaling strokes); all text and markers are HTML positioned in % so they stay legible at any width.
  */
-export function PriceChart({ product }: { product: ProductPage }) {
+export function PriceChart({ product, points }: { product: ChartSource; points?: PriceHistory['points'] }) {
   const [days, setDays] = useState<(typeof RANGES)[number]>(90);
   const [cursor, setCursor] = useState<number | null>(null);
   const [now] = useState(() => Date.now());
-  const { data, error, loading } = useApi<PriceHistory>(`/api/products/${encodeURIComponent(product.id)}/history?days=${days}`);
+  const fetched = useApi<PriceHistory>(points ? null : `/api/products/${encodeURIComponent(product.id)}/history?days=${days}`);
+  const { error, loading } = fetched;
+  const data = points ? { points: points.filter((p) => Date.parse(p.at) >= now - days * DAY) } : fetched.data;
   const { deal, listings } = product;
   const cur = deal.currency;
 

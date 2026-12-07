@@ -17,14 +17,14 @@ const groups: Group[] = [
   { id: 'g-work', name: 'Work friends', myRole: 'member', memberCount: 1, createdAt: T },
 ];
 
-const base = { notes: '', priority: 3, productId: null, occasionId: null, status: 'active' as const, createdAt: T, pastAt: null, type: null, typeSource: null, product: null };
+const base = { notes: '', priority: 3, productId: null, occasionId: null, status: 'active' as const, createdAt: T, pastAt: null, type: null, typeSource: null, product: null, manualPrice: null };
 const prod = (cents: number, verdict: 'buy' | 'fair' | 'wait' | 'unknown' = 'fair') => ({ imageId: null, cents, verdict });
 
 // A1: owner items carry item fields only.
 const ownerItems: OwnerItem[] = ([
   { ...base, id: 'i-1', title: LONG.title, url: LONG.url, notes: 'Black, not silver. The over-ear ones, not the earbuds.', priority: 5, productId: 'p-1', occasionId: 'o-xmas', groupIds: ['g-fam', 'g-work'], type: 'headphones', typeSource: 'product', product: prod(27999, 'buy') },
   { ...base, id: 'i-2', title: 'Smart speaker for the kitchen', url: 'https://www.amazon.com/Echo-Dot-5th-Gen/dp/B09B8V1LZ3', productId: 'p-amz', occasionId: 'o-long', groupIds: ['g-fam'], type: 'electronics', typeSource: 'rules', product: { imageId: 'img-amz', cents: 7999, verdict: 'fair' as const } },
-  { ...base, id: 'i-3', title: 'Wool socks', url: null, priority: 1, groupIds: [], type: 'clothing', typeSource: 'owner' },
+  { ...base, id: 'i-3', title: 'Wool socks', url: null, priority: 1, groupIds: [], type: 'clothing', typeSource: 'owner', manualPrice: { cents: 1899, store: LONG.store, updatedAt: T } },
   { ...base, id: 'i-6', title: LONG.title, url: 'https://www.crutchfield.com/p_158WH1KM6B/Sony-WH-1000XM6-Black.html', priority: 2, groupIds: ['g-fam'], trackNote: 'track_limit' },
   { ...base, id: 'i-7', title: 'Reading lamp', url: 'https://www.target.com/p/brass-reading-lamp/-/A-90210', priority: 2, groupIds: ['g-work'], trackNote: 'untracked' },
   { ...base, id: 'i-4', title: 'Plant stand', url: null, occasionId: 'o-past', status: 'past', pastAt: T, groupIds: ['g-fam'] },
@@ -34,7 +34,7 @@ const ownerItems: OwnerItem[] = ([
 const grab = (g: Partial<OwnGrab>): OwnGrab => ({ id: 'gr-1', state: 'reserved', amountCents: null, note: '', createdAt: T, updatedAt: T, wrapped: false, privateNote: '', ...g });
 const mbase = {
   url: null, notes: '', priority: 3, productId: null, occasionId: 'o-m', status: 'active' as const, createdAt: T, pastAt: null, groupIds: ['g-fam'],
-  type: null, typeSource: null, product: null, occasion: { name: 'Christmas', onDate: '2026-12-25' },
+  type: null, typeSource: null, product: null, manualPrice: null, occasion: { name: 'Christmas', onDate: '2026-12-25' },
 };
 
 // Every view-matrix variant, plus long owner/title strings.
@@ -57,16 +57,16 @@ const memberItems: MemberItem[] = [
   { ...mbase, id: 'm-10', owner: ana, title: 'Linen apron', mode: 'solo', targetCents: null, viewer: 'member', claim: 'none' },
   { ...mbase, id: 'm-11', owner: ana, title: 'Brass reading lamp', url: 'https://www.target.com/p/brass-reading-lamp/-/A-90210', mode: 'solo', targetCents: null, viewer: 'member', claim: 'none' },
   { ...mbase, id: 'm-12', owner: ana, title: 'Kettle', url: 'https://www.amazon.co.uk/dp/B07YQ2RHRB', mode: 'solo', targetCents: null, viewer: 'member', claim: 'bought' },
-  { ...mbase, id: 'm-13', owner: ana, title: 'Candle set', mode: 'solo', targetCents: null, viewer: 'member', claim: 'none' },
+  { ...mbase, id: 'm-13', owner: ana, title: 'Candle set', manualPrice: { cents: 2450, store: LONG.store, updatedAt: T }, mode: 'solo', targetCents: null, viewer: 'member', claim: 'none' },
   { ...mbase, id: 'm-14', owner: ana, title: 'Tea sampler', mode: 'solo', targetCents: null, viewer: 'member', claim: 'none' },
 ];
 
 const myGrabs: MyGrab[] = [
-  { grab: grab({ id: 'gr-4', note: 'Check REI sale first', privateNote: 'Size M, the green one' }), item: { id: 'm-4', title: 'Rain jacket', url: LONG.url, owner: ana, mode: 'solo', status: 'active', occasion: { id: 'o-xmas', name: 'Christmas', onDate: '2026-12-25' }, groupIds: ['g-fam'], product: prod(12900) } },
-  { grab: grab({ id: 'gr-6', amountCents: 10000 }), item: { id: 'm-6', title: LONG.title, url: null, owner: max, mode: 'group', status: 'active', occasion: { id: 'o-long', name: LONG.occasion, onDate: '2027-03-14' }, groupIds: ['g-fam'], product: null } },
-  { grab: grab({ id: 'gr-9', state: 'bought', wrapped: true }), item: { id: 'm-9', title: 'Scarf', url: null, owner: ana, mode: 'solo', status: 'active', occasion: { id: 'o-xmas', name: 'Christmas', onDate: '2026-12-25' }, groupIds: ['g-fam', 'g-work'], product: prod(3900) } },
-  { grab: grab({ id: 'gr-7', state: 'bought' }), item: { id: 'm-7', title: 'Bike lights', url: null, owner: ana, mode: 'solo', status: 'removed', occasion: null, groupIds: [], product: null } },
-  { grab: grab({ id: 'gr-8', state: 'bought' }), item: { id: 'm-8', title: 'Candles', url: null, owner: max, mode: 'solo', status: 'past', occasion: { id: 'o-past', name: 'Housewarming', onDate: '2026-10-01' }, groupIds: ['g-fam'], product: null } },
+  { grab: grab({ id: 'gr-4', note: 'Check REI sale first', privateNote: 'Size M, the green one' }), item: { id: 'm-4', title: 'Rain jacket', url: LONG.url, owner: ana, mode: 'solo', status: 'active', occasion: { id: 'o-xmas', name: 'Christmas', onDate: '2026-12-25' }, groupIds: ['g-fam'], product: prod(12900), manualPrice: null } },
+  { grab: grab({ id: 'gr-6', amountCents: 10000 }), item: { id: 'm-6', title: LONG.title, url: null, owner: max, mode: 'group', status: 'active', occasion: { id: 'o-long', name: LONG.occasion, onDate: '2027-03-14' }, groupIds: ['g-fam'], product: null, manualPrice: null } },
+  { grab: grab({ id: 'gr-9', state: 'bought', wrapped: true }), item: { id: 'm-9', title: 'Scarf', url: null, owner: ana, mode: 'solo', status: 'active', occasion: { id: 'o-xmas', name: 'Christmas', onDate: '2026-12-25' }, groupIds: ['g-fam', 'g-work'], product: prod(3900), manualPrice: { cents: 4200, store: 'Farmers market', updatedAt: T } } },
+  { grab: grab({ id: 'gr-7', state: 'bought' }), item: { id: 'm-7', title: 'Bike lights', url: null, owner: ana, mode: 'solo', status: 'removed', occasion: null, groupIds: [], product: null, manualPrice: null } },
+  { grab: grab({ id: 'gr-8', state: 'bought' }), item: { id: 'm-8', title: 'Candles', url: null, owner: max, mode: 'solo', status: 'past', occasion: { id: 'o-past', name: 'Housewarming', onDate: '2026-10-01' }, groupIds: ['g-fam'], product: null, manualPrice: null } },
 ];
 
 // v0.16: asks put to me as a solo grabber (with the asker), and my own asks (names only once accepted).

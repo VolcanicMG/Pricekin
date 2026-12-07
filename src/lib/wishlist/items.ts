@@ -16,6 +16,9 @@ export const TRACK_ITEM_JOB = 'wishlist.track_item';
 
 const MAX_GROUPS = 50;
 
+/** v0.26 the owner's typed price estimate; `null` clears it. */
+const manualPriceBody = opt(nullable(obj({ cents: int({ min: 0, max: 1_000_000_000 }), store: opt(nullable(str({ max: 100 }))) })));
+
 /** POST /api/items body. No gift type or goal: those are the givers' choice (v0.12). */
 export const createItemBody = obj({
   title: str({ min: 1, max: 300 }),
@@ -25,6 +28,7 @@ export const createItemBody = obj({
   occasionId: opt(nullable(uuid())),
   groupIds: opt(arr(uuid(), { max: MAX_GROUPS })),
   type: opt(nullable(itemType())),
+  manualPrice: manualPriceBody,
 });
 
 /** PATCH /api/items/:id body. `groupIds` replaces the share set. `type: null` hands the type back to the guess layers. */
@@ -36,6 +40,7 @@ export const updateItemBody = obj({
   occasionId: opt(nullable(uuid())),
   groupIds: opt(arr(uuid(), { max: MAX_GROUPS })),
   type: opt(nullable(itemType())),
+  manualPrice: manualPriceBody,
 });
 
 /** POST /api/items/:id/relist body (optional). Default occasion: kept if yearly, else none. */
@@ -57,10 +62,14 @@ type ItemRow = {
   image_id: string | null;
   listing_id: string | null;
   group_ids: string[];
+  price_cents: number | null;
+  price_store: string | null;
+  price_updated_at: Date | null;
 };
 
 // listing_id: the item's own listing (its product + its cleaned URL), the v0.18 A7 exception in `productsFor`
 const ITEM_COLS = `i.id, i.title, i.url, i.notes, i.priority, i.product_id, i.occasion_id, i.status, i.created_at, i.past_at, i.type, i.type_source,
+                   i.price_cents, i.price_store, i.price_updated_at,
                    (select p.image_id from products p where p.id = i.product_id) as image_id,
                    (select l.id from listings l where l.product_id = i.product_id and l.url = i.url limit 1) as listing_id`;
 
@@ -98,6 +107,7 @@ const fields = (r: ItemRow, products: Map<string, ItemProduct>) => ({
   type: r.type,
   typeSource: r.type_source,
   product: products.get(r.id) ?? null,
+  manualPrice: r.price_cents === null ? null : { cents: r.price_cents, store: r.price_store, updatedAt: r.price_updated_at!.toISOString() },
 });
 
 // ───────────── owner reads (A1: never touch grabs) ─────────────
@@ -299,9 +309,9 @@ export async function createItem(ownerId: string, input: Infer<typeof createItem
     await assertMyOccasion(ownerId, input.occasionId, c);
     await assertMyGroups(ownerId, groupIds, c);
     const [row] = await query<{ id: string }>(
-      `insert into items (owner_id, title, url, notes, priority, occasion_id, type, type_source)
-       values ($1, $2, $3, $4, $5, $6, $7, case when $7::text is null then null else 'owner' end) returning id`,
-      [ownerId, input.title, u.url ?? null, input.notes ?? '', input.priority ?? 0, input.occasionId ?? null, input.type ?? null],
+      `insert into items (owner_id, title, url, notes, priority, occasion_id, type, type_source, price_cents, price_store, price_updated_at)
+       values ($1, $2, $3, $4, $5, $6, $7, case when $7::text is null then null else 'owner' end, $8, $9, case when $8::int is null then null else now() end) returning id`,
+      [ownerId, input.title, u.url ?? null, input.notes ?? '', input.priority ?? 0, input.occasionId ?? null, input.type ?? null, input.manualPrice?.cents ?? null, input.manualPrice?.store ?? null],
       c,
     );
     const id = row!.id;
@@ -341,6 +351,8 @@ export async function updateItem(ownerId: string, itemId: string, p: Infer<typeo
     if (urlChanged) set.push(['url', u.url], ['product_id', null]);
     if (p.type) set.push(['type', p.type], ['type_source', 'owner']);
     else if (p.type === null) set.push(['type', null], ['type_source', null]);
+    if (p.manualPrice) set.push(['price_cents', p.manualPrice.cents], ['price_store', p.manualPrice.store ?? null], ['price_updated_at', new Date()]);
+    else if (p.manualPrice === null) set.push(['price_cents', null], ['price_store', null], ['price_updated_at', null]);
     if (set.length) {
       await query(`update items set ${set.map(([col], i) => `${col} = $${i + 2}`).join(', ')} where id = $1`, [itemId, ...set.map(([, v]) => v)], c);
     }
@@ -395,8 +407,8 @@ export async function relistItem(ownerId: string, itemId: string, b: Infer<typeo
     if (cur.status !== 'past') throw new HttpError('conflict', 409, 'only past items can be re-listed');
     await assertMyOccasion(ownerId, b.occasionId, c);
     const [row] = await query<{ id: string }>(
-      `insert into items (owner_id, product_id, title, url, notes, priority, type, type_source, occasion_id)
-       select i.owner_id, i.product_id, i.title, i.url, i.notes, i.priority, i.type, i.type_source,
+      `insert into items (owner_id, product_id, title, url, notes, priority, type, type_source, price_cents, price_store, price_updated_at, occasion_id)
+       select i.owner_id, i.product_id, i.title, i.url, i.notes, i.priority, i.type, i.type_source, i.price_cents, i.price_store, i.price_updated_at,
               case when $3::boolean then $4::uuid
                    else (select o.id from occasions o where o.id = i.occasion_id and o.recurs = 'yearly') end
          from items i where i.id = $1 and i.owner_id = $2

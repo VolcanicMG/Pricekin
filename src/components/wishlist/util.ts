@@ -1,5 +1,6 @@
 import { useEffect } from 'react';
-import { ApiFailure } from '../api';
+import type { ItemManualPrice } from '@/lib/types';
+import { ApiFailure, money, when } from '../api';
 
 /** Date-only (`YYYY-MM-DD…`) in the viewer's locale, without the UTC-midnight off-by-one. */
 export function day(iso: string): string {
@@ -25,6 +26,10 @@ export function groupBy<T>(rows: T[], key: (r: T) => string): [string, T[]][] {
 export const isNotFound = (e: unknown) => e instanceof ApiFailure && e.status === 404;
 
 export const A9_NOTE = "Grabs are hidden from the owner. They aren't hidden from whoever runs this server.";
+
+/** v0.26: an owner's typed price, e.g. "≈ $45.00 at Craft fair (owner's estimate, Dec 6, 2026)". */
+export const estimateText = (p: ItemManualPrice, whose = "owner's"): string =>
+  `≈ ${money(p.cents)}${p.store ? ` at ${p.store}` : ''} (${whose} estimate, ${when(p.updatedAt)})`;
 
 /** DOM id of an item's card or row, the target of `?item=` links. */
 export const itemDomId = (id: string) => `item-${id}`;

@@ -37,7 +37,12 @@ function seed() {
   sql(`insert into notifications (user_id, kind, payload) values
     ('${userId}', 'price_drop', jsonb_build_object('productId', '${productId}', 'title', '${longTitle}', 'retailer', '${'s'.repeat(50)}.example.com', 'cents', 123456789, 'previousCents', 234567890)),
     ('${userId}', 'member_joined', jsonb_build_object('groupId', '${groupId}', 'groupName', '${'Ǥ'.repeat(100)}', 'member', jsonb_build_object('id', '${other}', 'displayName', '${LONG_WORD}')))`);
-  return { token, groupId, productId };
+  // v0.26: a manual entry with the longest title/store and prices, and an owner's estimate on a member's item.
+  const manualId = first(sql(`insert into manual_entries (user_id, title, store, url, notes, target_price_cents) values ('${userId}', '${longTitle}', '${'S'.repeat(100)}', 'https://shop.example.com/${'m'.repeat(300)}', '${longNotes}', 99999999) returning id`));
+  sql(`insert into manual_prices (entry_id, observed_at, price_cents, in_stock, list_price_cents, note)
+       select '${manualId}', now() - (d || ' days')::interval, 123456789 + d * 1000000, d % 5 <> 0, 345678901, '${'N'.repeat(200)}' from generate_series(0, 40, 4) d`);
+  sql(`update items set price_cents = 123456789, price_store = '${'S'.repeat(100)}', price_updated_at = now() where owner_id = '${other}'`);
+  return { token, groupId, productId, manualId };
 }
 
 const stable = async (page: Page, path: string) => {
@@ -60,10 +65,10 @@ for (const colorScheme of SCHEMES) {
       });
 
       test('signed-in pages and the nav drawer', async ({ page }) => {
-        const { token, groupId, productId } = seed();
+        const { token, groupId, productId, manualId } = seed();
         await signIn(page, token);
         const paths = [
-          '/tracking', `/products/${productId}`, '/gifts?view=calendar', '/gifts?view=mine', `/gifts?view=groups&group=${groupId}`, '/gifts?view=shopping',
+          '/tracking', `/products/${productId}`, `/manual/${manualId}`, '/gifts?view=calendar', '/gifts?view=mine', `/gifts?view=groups&group=${groupId}`, '/gifts?view=shopping',
           '/notifications', '/account', '/admin', '/admin/users', '/admin/invites', '/admin/settings', '/admin/integrations', '/admin/ai', '/admin/audit',
         ];
         for (const path of paths) {
@@ -100,3 +105,36 @@ for (const colorScheme of SCHEMES) {
     });
   }
 }
+
+// v0.26 manual entries: add one by hand at phone width, update its price, see it in the tracking list.
+test.describe('390px manual entry flow', () => {
+  test.use({ viewport: { width: 390, height: 800 }, hasTouch: true });
+
+  test('add manually, update the price, target reached', async ({ page }) => {
+    const { token } = seedUser();
+    await signIn(page, token);
+    await stable(page, '/tracking');
+    await page.getByRole('button', { name: 'Add manually' }).click();
+    await page.getByLabel('What is it?').fill(`Farmers market honey ${uniq()}`);
+    await page.getByLabel('Store').fill('Saturday farmers market');
+    await page.getByLabel('Price now (optional)').fill('12.50');
+    await page.getByRole('button', { name: 'Add', exact: true }).click();
+    await expect(page).toHaveURL(/\/manual\/[0-9a-f-]{36}$/);
+    await expect(page.getByText('Based on prices you entered.')).toBeVisible();
+
+    await page.getByLabel('Target price').fill('11');
+    await page.getByRole('button', { name: 'Save', exact: true }).click();
+    await expect(page.getByText('Not reached yet')).toBeVisible();
+    await page.getByLabel('Price', { exact: true }).fill('10.99');
+    await page.getByRole('button', { name: 'Save price' }).click();
+    await expect(page.getByText('Target reached')).toBeVisible();
+    await expect(page.getByRole('region', { name: 'Prices you entered' }).getByRole('listitem')).toHaveCount(2);
+    await noOverflow(page);
+    await tapTargetsOk(page);
+
+    await stable(page, '/tracking');
+    await expect(page.getByText('Manual', { exact: true }).first()).toBeVisible();
+    await expect(page.getByText('Saturday farmers market')).toBeVisible();
+    await noOverflow(page);
+  });
+});
