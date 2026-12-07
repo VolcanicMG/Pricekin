@@ -15,6 +15,14 @@
       "reason": "Windows-only spawn injection; cross-spawn is dev-only via eslint and we build/run on Linux. Fixed in 7.1.1+, which clears the 14d cooldown 2026-12-13: bump to 7.1.2 then and drop this.",
       "expires": "2026-12-14",
       "added": "2026-12-06"
+    },
+    "advisory:minimatch@10.2.6:GHSA-c859-jr93-m5j4": {
+      "reason": "accepted 2026-12-07 via guard check --confirm",
+      "added": "2026-12-07"
+    },
+    "advisory:minimatch@10.2.6:GHSA-g3hv-75wg-m249": {
+      "reason": "accepted 2026-12-07 via guard check --confirm",
+      "added": "2026-12-07"
     }
   }
 }
