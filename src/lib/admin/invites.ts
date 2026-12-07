@@ -35,7 +35,7 @@ export async function mintAccountInvite(
   ipPrefix: string,
   o: { email?: string; maxUses?: number; ttlDays?: number; password: string },
 ): Promise<{ invite: InviteRow; url: string }> {
-  const passwordHash = await hashPassword(o.password);
+  const passwordHash = await hashPassword(o.password.trim());
   return tx(async (c) => {
     const { token, row } = await mintInvite({ kind: 'account', groupId: null, createdBy: actorId, email: o.email ?? null, maxUses: o.maxUses, ttlDays: o.ttlDays, passwordHash }, c);
     await audit({ action: 'invite.mint', actorId, ipPrefix, target: row.id, meta: { maxUses: row.maxUses, expiresAt: row.expiresAt, emailBound: !!o.email } }, c);

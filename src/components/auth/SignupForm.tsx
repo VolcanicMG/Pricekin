@@ -55,7 +55,7 @@ export function SignupForm({ inviteToken, groupName, needsInvitePassword = false
       }}
     >
       {groupName && <p className="muted small">Joining a group from an invite: an admin approves new accounts before you can sign in.</p>}
-      {needsInvitePassword && <Field label="Invite password" name="invitePassword" type="password" autoComplete="off" required maxLength={128} hint="The password whoever invited you gave you." />}
+      {needsInvitePassword && <Field label="Invite password" name="invitePassword" type="text" autoComplete="one-time-code" autoCapitalize="none" autoCorrect="off" spellCheck={false} required maxLength={128} hint="The password whoever invited you gave you." />}
       <Field label="Email" name="email" type="email" autoComplete="email" required />
       <Field label="Display name" name="displayName" autoComplete="nickname" required maxLength={80} />
       <Field label="Password" name="password" type="password" autoComplete="new-password" required minLength={12} hint="At least 12 characters." />

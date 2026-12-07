@@ -423,6 +423,12 @@ describe('v0.27 invite passwords', () => {
     expect(await query('select 1 from login_throttle where key like $1', [`%inv:${hashInvite(token).toString('hex')}%`])).toHaveLength(0);
   });
 
+  it('pasted edge whitespace is ignored, and several people can use one invite in a row', async () => {
+    await setMode('invite_only');
+    const token = await accountInvite();
+    for (const pw of [`  ${INVITE_PW}\n`, INVITE_PW, `${INVITE_PW} `]) expect(await (await signupWith(token, pw)).clone().json()).toEqual({ status: 'active' });
+  });
+
   it('wrong passwords lock out like logins (H3b), and the 10th wrong one revokes the invite', async () => {
     const token = await accountInvite();
     for (let i = 0; i < 5; i++) expect(await code(await signupWith(token, `wrong-${i}-guess`))).toBe('invalid_invite');

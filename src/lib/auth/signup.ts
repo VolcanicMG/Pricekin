@@ -26,7 +26,9 @@ export const INVITE_PASSWORD_MAX_FAILS = 10;
  * IP prefix (hard lock) and the invite alone (delay); a wrong password counts toward `failed_attempts` and the
  * 10th revokes the invite (a right password resets the count). Wrong password and unusable invite give the same `invalid_invite`.
  */
-async function checkInvitePassword(tokenHash: Buffer, stored: string, pw: string | undefined, ipPrefix: string): Promise<void> {
+async function checkInvitePassword(tokenHash: Buffer, stored: string, raw: string | undefined, ipPrefix: string): Promise<void> {
+  // shared out of band and pasted, so edge whitespace isn't part of it (trimmed at mint too)
+  const pw = raw?.trim();
   if (!pw) throw new HttpError('bad_request', 400, 'invitePassword: required');
   const subject = `inv:${tokenHash.toString('hex')}`;
   await reserveAttempt(subject, ipPrefix, { userId: null });
