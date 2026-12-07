@@ -2,7 +2,7 @@
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import type { Notification } from '@/lib/types';
-import { getShared } from './api';
+import { api, getShared, NOTIFS_CHANGED } from './api';
 
 /** Unread notification count. Polls every 60 s while the tab is visible; call once per page and pass the count down. */
 export function useUnread(): number {
@@ -15,9 +15,21 @@ export function useUnread(): number {
         .then((n) => live && setUnread(n.filter((x) => !x.readAt).length))
         .catch(() => {});
     };
+    // a fresh request, not the shared in-flight one, so a read made just now is reflected
+    const refresh = () => {
+      if (document.visibilityState !== 'visible') return;
+      api<Notification[]>('/api/notifications').then((n) => live && setUnread(n.filter((x) => !x.readAt).length)).catch(() => {});
+    };
     load();
     const t = setInterval(load, 60_000);
-    return () => { live = false; clearInterval(t); };
+    window.addEventListener(NOTIFS_CHANGED, refresh);
+    document.addEventListener('visibilitychange', refresh);
+    return () => {
+      live = false;
+      clearInterval(t);
+      window.removeEventListener(NOTIFS_CHANGED, refresh);
+      document.removeEventListener('visibilitychange', refresh);
+    };
   }, []);
   return unread;
 }

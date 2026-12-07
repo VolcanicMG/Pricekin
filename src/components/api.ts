@@ -17,6 +17,10 @@ const FIXTURES = process.env.NODE_ENV !== 'production' && process.env.NEXT_PUBLI
  * @returns The parsed body (undefined for 204).
  * @throws ApiFailure with the server's error code.
  */
+/** Window event fired after any successful change to notifications (read, answered, removed); the bell listens. */
+export const NOTIFS_CHANGED = 'pk-notifications-changed';
+const NOTIF_PATHS = /^\/api\/(notifications|group-invitations|reveals)(\/|\?|$)/;
+
 export async function api<T>(path: string, init: { method?: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE'; body?: unknown } = {}): Promise<T> {
   const method = init.method ?? 'GET';
   if (FIXTURES) {
@@ -33,6 +37,7 @@ export async function api<T>(path: string, init: { method?: 'GET' | 'POST' | 'PA
     },
     body: init.body === undefined ? undefined : JSON.stringify(init.body),
   });
+  if (res.ok && method !== 'GET' && NOTIF_PATHS.test(path) && typeof window !== 'undefined') window.dispatchEvent(new Event(NOTIFS_CHANGED));
   if (res.status === 204) return undefined as T;
   const data = await res.json().catch(() => null);
   if (!res.ok) {
