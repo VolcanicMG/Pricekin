@@ -193,13 +193,16 @@ describe('v0.29 admin deletes a user', () => {
     expect(await query('select 1 from sessions where user_id = $1', [v.id])).toEqual([]);
     expect(await query("select 1 from users where email = $1 and status <> 'deleted'", [e])).toEqual([]);
     // approval mode would create a pending account for a fresh email; this one answers the same but creates nothing
+    // restore the exact prior setting: later test files rely on the migrated default
+    const prior = await query<{ value: unknown }>("select value from app_settings where key = 'registration_mode'");
     await query("insert into app_settings (key, value) values ('registration_mode', '\"approval\"') on conflict (key) do update set value = excluded.value");
     try {
       const r = await call(signupRoute.POST, null, { body: { email: e, displayName: 'Back', password: 'a long enough password 123' } });
       expect(r.json).toEqual({ status: 'pending' });
       expect(await query("select 1 from users where email = $1 and status <> 'deleted'", [e])).toEqual([]);
     } finally {
-      await query("delete from app_settings where key = 'registration_mode'");
+      if (prior[0]) await query("update app_settings set value = $1 where key = 'registration_mode'", [JSON.stringify(prior[0].value)]);
+      else await query("delete from app_settings where key = 'registration_mode'");
     }
   });
 });
