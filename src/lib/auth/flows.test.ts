@@ -2,7 +2,6 @@ import { mkdtempSync, readFileSync, statSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { GET as secretsGET } from '@/app/api/admin/secrets/route';
 import { PATCH as settingsPATCH } from '@/app/api/admin/settings/route';
 import { POST as redeemPOST } from '@/app/api/invites/redeem/route';
 import { POST as loginPOST } from '@/app/api/auth/login/route';
@@ -324,9 +323,8 @@ describe('TOTP policy (v0.13)', () => {
   it('step-up: password-only without TOTP (admin routes work); an enrolled user still needs the code with the policy off', async () => {
     const a = await mkUser({ role: 'admin' });
     const c = await signIn(a.email);
-    expect(await code(await secretsGET(get(c)))).toBe('step_up_required');
+    expect(await code(await settingsPATCH(rq({ registrationMode: 'invite_only' }, c, 'PATCH')))).toBe('step_up_required');
     const up = cookieOf(await stepUpPOST(rq({ password: PW }, c)));
-    expect((await secretsGET(get(up))).status).toBe(200);
     expect((await settingsPATCH(rq({ registrationMode: 'invite_only' }, up, 'PATCH'))).status).toBe(200);
     const m = await mkUser();
     const { cookie } = await enroll(await signIn(m.email));

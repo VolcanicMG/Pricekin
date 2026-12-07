@@ -6,7 +6,7 @@ import { enqueue, enqueueItemJob } from '@/lib/notify/notify';
 import type { Contributor, FundedState, GrabState, ItemMode, ItemProduct, ItemStatus, ItemType, ItemTypeSource, MemberItem, OwnGrab, OwnerItem } from '@/lib/types';
 import { notFound, uuid } from './common';
 import { ITEM_UNSHARED_JOB } from './groups';
-import { itemType, queueAiItemType, refreshItemType } from './itemType';
+import { itemType, refreshItemType } from './itemType';
 import { cleanUrl, getDealStatsBatch, getListingStatsBatch, isRedirectLink, MAX_TRACKED_PER_USER, REDIRECT_LINK_MESSAGE } from './seams';
 
 /** Job: tell grabbers an item they grabbed was removed (A3). Payload `{ itemIds }`. */
@@ -317,7 +317,6 @@ export async function createItem(ownerId: string, input: Infer<typeof createItem
     const id = row!.id;
     if (!input.type) {
       await refreshItemType(id, c);
-      await queueAiItemType(id, c);
     }
     if (groupIds.length) await query('insert into item_groups (item_id, group_id) select $1, unnest($2::uuid[])', [id, groupIds], c);
     if (u.url) await enqueue(c, TRACK_ITEM_JOB, { itemId: id });
@@ -359,7 +358,6 @@ export async function updateItem(ownerId: string, itemId: string, p: Infer<typeo
     // A new title or link (or a cleared owner choice) re-runs the guess layers; an owner's type stays.
     if (p.type === null || p.title !== undefined || urlChanged) {
       await refreshItemType(itemId, c);
-      await queueAiItemType(itemId, c);
     }
     // re-sending the same unlinked URL retries the link (e.g. after the tracking limit, v0.18)
     if (u.url && (urlChanged || cur.product_id === null)) await enqueue(c, TRACK_ITEM_JOB, { itemId });

@@ -49,6 +49,23 @@ export async function createGroup(userId: string, name: string): Promise<GroupDe
   });
 }
 
+/** Which group invitations `dropInvitations` deletes. */
+export type InvitationSelector = { id: string } | { groupId: string; invitedBy?: string } | { invitedBy: string } | { userOrInviter: string };
+
+/**
+ * v0.28: deletes the selected group invitations and their `group_invited` notifications. Every invitation delete
+ * goes through here (answer, cancel, leave/remove/demote, suspension, group and account deletion).
+ */
+export async function dropInvitations(sel: InvitationSelector, c: Db): Promise<void> {
+  const [where, params] =
+    'id' in sel ? ['id = $1', [sel.id]]
+    : 'userOrInviter' in sel ? ['user_id = $1 or invited_by = $1', [sel.userOrInviter]]
+    : 'groupId' in sel ? (sel.invitedBy ? ['group_id = $1 and invited_by = $2', [sel.groupId, sel.invitedBy]] : ['group_id = $1', [sel.groupId]])
+    : ['invited_by = $1', [sel.invitedBy]];
+  const gone = await query<{ id: string }>(`delete from group_invitations where ${where} returning id`, params, c);
+  if (gone.length) await query("delete from notifications where kind = 'group_invited' and payload->>'invitationId' = any($1::text[])", [gone.map((r) => r.id)], c);
+}
+
 /** Throws 404 unless `userId` is an admin of the group (non-members and members alike, H9). */
 async function requireAdmin(userId: string, groupId: string, db: Db): Promise<void> {
   const [row] = await query(`select 1 from group_members where group_id = $1 and user_id = $2 and role = 'admin'`, [groupId, userId], db);
@@ -72,6 +89,7 @@ export async function deleteGroup(userId: string, groupId: string): Promise<void
   await tx(async (c) => {
     await requireAdmin(userId, groupId, c);
     const items = await query<{ item_id: string }>('select item_id from item_groups where group_id = $1', [groupId], c);
+    await dropInvitations({ groupId }, c);
     await query('delete from groups where id = $1', [groupId], c);
     await enqueueItemJob(c, ITEM_UNSHARED_JOB, items.map((r) => r.item_id));
   });
@@ -124,13 +142,16 @@ export async function removeMember(actorId: string, groupId: string, targetId: s
     );
     await enqueueItemJob(c, ITEM_UNSHARED_JOB, unshared.map((r) => r.item_id));
     await revokeInvitesBy({ createdBy: targetId, groupId }, c);
+    await dropInvitations({ groupId, invitedBy: targetId }, c);
     const [left] = await query<{ n: number; admins: number }>(
       `select count(*)::int as n, count(*) filter (where role = 'admin')::int as admins from group_members where group_id = $1`,
       [groupId],
       c,
     );
-    if (!left!.n) await query('delete from groups where id = $1', [groupId], c);
-    else if (!left!.admins) {
+    if (!left!.n) {
+      await dropInvitations({ groupId }, c);
+      await query('delete from groups where id = $1', [groupId], c);
+    } else if (!left!.admins) {
       await query(
         `update group_members set role = 'admin'
           where (group_id, user_id) = (select group_id, user_id from group_members where group_id = $1 order by joined_at, user_id limit 1)`,
@@ -143,7 +164,7 @@ export async function removeMember(actorId: string, groupId: string, targetId: s
   else await tx(run);
 }
 
-/** Changes a member's role (group admins only). Demoting the last admin is a 409. */
+/** Changes a member's role (group admins only). Demoting the last admin is a 409; a demoted admin's pending invitations go. */
 export async function setMemberRole(actorId: string, groupId: string, targetId: string, role: Role): Promise<GroupDetail> {
   return tx(async (c) => {
     await requireAdmin(actorId, groupId, c);
@@ -155,12 +176,15 @@ export async function setMemberRole(actorId: string, groupId: string, targetId: 
       c,
     );
     if (!admins) throw new HttpError('conflict', 409, 'a group needs at least one admin');
+    if (role !== 'admin') await dropInvitations({ groupId, invitedBy: targetId }, c);
     return getGroup(actorId, groupId, c);
   });
 }
 
-/** Account deletion (v0.3): leaves every group through the normal leave path, in the caller's transaction. */
+/** Account deletion (v0.3): leaves every group through the normal leave path (and drops v0.28 invitations), in the caller's transaction. */
 export async function leaveAllGroups(userId: string, db: Db): Promise<void> {
+  // v0.28: pending invitations to or from them go too
+  await dropInvitations({ userOrInviter: userId }, db);
   const groups = await query<{ group_id: string }>('select group_id from group_members where user_id = $1 order by group_id', [userId], db);
   for (const g of groups) await removeMember(userId, g.group_id, userId, db);
 }

@@ -69,7 +69,7 @@ for (const colorScheme of SCHEMES) {
         await signIn(page, token);
         const paths = [
           '/tracking', `/products/${productId}`, `/manual/${manualId}`, '/gifts?view=calendar', '/gifts?view=mine', `/gifts?view=groups&group=${groupId}`, '/gifts?view=shopping',
-          '/notifications', '/account', '/admin', '/admin/users', '/admin/invites', '/admin/settings', '/admin/integrations', '/admin/ai', '/admin/audit',
+          '/notifications', '/account', '/admin', '/admin/users', '/admin/invites', '/admin/settings', '/admin/integrations', '/admin/audit',
         ];
         for (const path of paths) {
           await stable(page, path);

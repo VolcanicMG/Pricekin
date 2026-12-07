@@ -1,7 +1,7 @@
 'use client';
 import Link from 'next/link';
-import { useState, type ReactNode } from 'react';
-import type { GroupDetail, InviteRow, ItemType, Me, MemberItem, Occasion, OwnerItem, RevealAsk } from '@/lib/types';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import type { GroupDetail, GroupInvitation, InvitableUser, InviteRow, InviteUserResult, ItemType, Me, MemberItem, Occasion, OwnerItem, RevealAsk } from '@/lib/types';
 import { api, ApiFailure, money, toCents, useApi, when } from '../api';
 import { ConfirmButton, Field, Note, useAction } from '../forms';
 import { AmazonNote, Empty, ExtLink, Panel, ProductImage, Trunc, VerdictBadge } from '../ui';
@@ -20,8 +20,11 @@ export function GroupView({ id, jumpTo = null, onLeft }: { id: string; jumpTo?: 
   const asks = useApi<RevealAsk[]>('/api/reveals?asked');
   const me = useApi<Me>('/api/me');
   const [layout, setLayout] = useState<Layout>('member');
+  const [inviting, setInviting] = useState(false);
   const { run, busy, error, dialog } = useAction();
   const g = detail.data;
+  // v0.28: pending invitations of existing accounts (group admins only; the request is skipped for members)
+  const pending = useApi<GroupInvitation[]>(g?.myRole === 'admin' ? `/api/groups/${gid}/invitations` : null);
   const reload = () => {
     void items.reload();
     void asks.reload();
@@ -39,18 +42,25 @@ export function GroupView({ id, jumpTo = null, onLeft }: { id: string; jumpTo?: 
 
   return (
     <div className="stack">
-      <div className="row-between">
-        <Trunc as="h2" text={g.name} className="grow wl-title" />
-        <ConfirmButton confirm="Leave group" disabled={busy} onConfirm={() => void run(() => api(`/api/groups/${gid}/members/me`, { method: 'DELETE' })).then((ok) => ok && onLeft())}>
-          Leave
-        </ConfirmButton>
+      <div className="group-head">
+        <div className="group-title">
+          <Trunc as="h2" text={g.name} className="wl-title" />
+          <span className="small dim nowrap">{g.members.length} {g.members.length === 1 ? 'member' : 'members'}</span>
+        </div>
+        <div className="seg" role="group" aria-label="Layout">
+          <button type="button" className="btn btn-sm" aria-pressed={layout === 'member'} onClick={() => setLayout('member')}>By member</button>
+          <button type="button" className="btn btn-sm" aria-pressed={layout === 'all'} onClick={() => setLayout('all')}>All items</button>
+        </div>
+        <div className="row group-actions">
+          {admin && <button type="button" className="btn btn-sm btn-primary" onClick={() => setInviting(true)}>Invite</button>}
+          <ConfirmButton confirm="Leave group" disabled={busy} onConfirm={() => void run(() => api(`/api/groups/${gid}/members/me`, { method: 'DELETE' })).then((ok) => ok && onLeft())}>
+            Leave
+          </ConfirmButton>
+        </div>
       </div>
       <Note error={error} />
       {dialog}
-      <div className="seg" role="group" aria-label="Layout">
-        <button type="button" className="btn btn-sm" aria-pressed={layout === 'member'} onClick={() => setLayout('member')}>By member</button>
-        <button type="button" className="btn btn-sm" aria-pressed={layout === 'all'} onClick={() => setLayout('all')}>All items</button>
-      </div>
+      {inviting && <InviteDialog gid={gid} name={g.name} instanceAdmin={me.data?.role === 'admin'} onInvited={() => void pending.reload()} onClose={() => setInviting(false)} />}
       {layout === 'all' && <AllItems groupId={id} members={g.members} items={items.data} error={items.error} me={me.data} askCtx={askCtx} onChange={reload} />}
       <div className="grid-2">
         {layout === 'member' && (
@@ -67,7 +77,10 @@ export function GroupView({ id, jumpTo = null, onLeft }: { id: string; jumpTo?: 
         </Panel>
         )}
         <div className="stack">
-          <Panel title={`Members · ${g.members.length}`}>
+          <Panel title={`Members · ${g.members.length}`} actions={admin ? <button type="button" className="btn btn-sm" onClick={() => setInviting(true)}>Invite someone</button> : undefined}>
+            {admin && g.members.length === 1 && !pending.data?.length && (
+              <p className="note small" style={{ margin: '0 0 8px' }}>Just you so far. <button type="button" className="btn-link" onClick={() => setInviting(true)}>Invite family</button></p>
+            )}
             <ul className="list">
               {g.members.map((m) => (
                 <li key={m.userId} className="row-between">
@@ -82,6 +95,17 @@ export function GroupView({ id, jumpTo = null, onLeft }: { id: string; jumpTo?: 
                   )}
                 </li>
               ))}
+              {pending.data?.map((p) => (
+                <li key={p.id} className="row-between">
+                  <span className="grow" style={{ minWidth: 0 }}>
+                    <Trunc as="strong" text={p.email} />
+                    <span className="small dim">Invited {when(p.createdAt)}</span>
+                  </span>
+                  <ConfirmButton confirm="Cancel invitation" disabled={busy} onConfirm={() => void run(() => api(`/api/groups/${gid}/invitations/${encodeURIComponent(p.id)}`, { method: 'DELETE' })).then((ok) => { if (ok) void pending.reload(); })}>
+                    Cancel
+                  </ConfirmButton>
+                </li>
+              ))}
             </ul>
           </Panel>
           {admin && <AdminTools gid={gid} name={g.name} onChange={() => void detail.reload()} />}
@@ -93,27 +117,98 @@ export function GroupView({ id, jumpTo = null, onLeft }: { id: string; jumpTo?: 
 
 function AdminTools({ gid, name, onChange }: { gid: string; name: string; onChange: () => void }) {
   const rename = useAction();
-  const invite = useAction();
+  return (
+    <Panel title="Group settings">
+      <form
+        className="stack-sm"
+        onSubmit={async (e) => {
+          e.preventDefault();
+          const n = String(new FormData(e.currentTarget).get('name') ?? '').trim();
+          if (await rename.run(() => api(`/api/groups/${gid}`, { method: 'PATCH', body: { name: n } }), 'Renamed.')) onChange();
+        }}
+      >
+        <Field label="Group name" name="name" required maxLength={100} defaultValue={name} />
+        <Note error={rename.error} ok={rename.ok} />
+        <button className="btn btn-sm wl-self-start" disabled={rename.busy}>Rename</button>
+        {rename.dialog}
+      </form>
+    </Panel>
+  );
+}
+
+/**
+ * v0.28 "Invite to <group>": (1) someone with an account, by exact email (instance admins pick from active users);
+ * they get a notification to accept or decline. (2) Someone new: an invite link (uses + expiry), shown once.
+ */
+function InviteDialog({ gid, name, instanceAdmin, onInvited, onClose }: { gid: string; name: string; instanceAdmin: boolean; onInvited: () => void; onClose: () => void }) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    if (ref.current && !ref.current.open) ref.current.showModal();
+  }, []);
+  const people = useApi<InvitableUser[]>(instanceAdmin ? `/api/groups/${gid}/invitable` : null);
+  const person = useAction();
+  const link = useAction();
+  const [result, setResult] = useState<string | null>(null);
   const [url, setUrl] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+
   return (
-    <Panel title="Admin">
+    <dialog ref={ref} className="form-dialog" aria-labelledby="invite-title" onClose={onClose}>
       <div className="stack">
-        <form
-          className="stack-sm"
-          onSubmit={async (e) => {
-            e.preventDefault();
-            const n = String(new FormData(e.currentTarget).get('name') ?? '').trim();
-            if (await rename.run(() => api(`/api/groups/${gid}`, { method: 'PATCH', body: { name: n } }), 'Renamed.')) onChange();
-          }}
-        >
-          <Field label="Group name" name="name" required maxLength={120} defaultValue={name} />
-          <Note error={rename.error} ok={rename.ok} />
-          <button className="btn btn-sm wl-self-start" disabled={rename.busy}>Rename</button>
-          {rename.dialog}
-        </form>
-        <div className="stack-sm">
-          <p className="small muted">Invite links are single-use. New people need an admin to approve their account.</p>
+        <div className="row-between" style={{ flexWrap: 'nowrap' }}>
+          <h2 id="invite-title" className="wl-title trunc" title={`Invite to ${name}`} style={{ margin: 0 }}>Invite to {name}</h2>
+          <button type="button" className="btn btn-sm" onClick={() => ref.current?.close()}>Close</button>
+        </div>
+
+        <section className="stack-sm" aria-labelledby="invite-person">
+          <h3 id="invite-person" className="label" style={{ margin: 0 }}>Someone who already uses Pricekin</h3>
+          <p className="small muted" style={{ margin: 0 }}>If they have a Pricekin account, they get an invitation to accept. We won&apos;t say whether they do.</p>
+          <form
+            className="inline-form"
+            onSubmit={(e) => {
+              e.preventDefault();
+              const f = new FormData(e.currentTarget);
+              const form = e.currentTarget;
+              const picked = String(f.get('userId') ?? '');
+              const email = String(f.get('email') ?? '').trim();
+              setResult(null);
+              void person.run(async () => {
+                await api<InviteUserResult>(`/api/groups/${gid}/invitations`, { method: 'POST', body: picked ? { userId: picked } : { email } });
+                setResult(picked ? 'Invitation sent.' : `Sent to ${email}.`);
+                form.reset();
+                onInvited();
+                void people.reload();
+              });
+            }}
+          >
+            {instanceAdmin && people.data && people.data.length > 0 ? (
+              <>
+                <label className="sr-only" htmlFor="invite-user">Person</label>
+                <select id="invite-user" name="userId" className="select grow" required defaultValue="">
+                  <option value="" disabled>Choose someone…</option>
+                  {people.data.map((u) => <option key={u.id} value={u.id}>{u.displayName} ({u.email})</option>)}
+                </select>
+              </>
+            ) : (
+              <>
+                <label className="sr-only" htmlFor="invite-email">Their email</label>
+                <input id="invite-email" name="email" type="email" className="input grow" required autoComplete="off" placeholder="Their email address" />
+              </>
+            )}
+            <button className="btn btn-primary" disabled={person.busy}>Send invitation</button>
+          </form>
+          {result && (
+            <p role="status" className="note note-ok" style={{ margin: 0, overflowWrap: 'anywhere' }}>
+              {result} If they have a Pricekin account, they&apos;ll get an invitation to accept. No account? Send them an invite link instead (below).
+            </p>
+          )}
+          <Note error={person.error} />
+          {person.dialog}
+        </section>
+
+        <section className="stack-sm" aria-labelledby="invite-link">
+          <h3 id="invite-link" className="label" style={{ margin: 0 }}>Someone new</h3>
+          <p className="small muted" style={{ margin: 0 }}>For people without an account. They sign up from the link and join once an admin approves the account. Anyone with the link can use it, so send it only to them.</p>
           {url ? (
             <>
               <Field label="Invite link (shown once)" name="invite" readOnly value={url} className="input mono" data-testid="invite-link" onFocus={(e) => e.currentTarget.select()} />
@@ -122,20 +217,34 @@ function AdminTools({ gid, name, onChange }: { gid: string; name: string; onChan
               </button>
             </>
           ) : (
-            <button
-              type="button"
-              className="btn btn-sm wl-self-start"
-              disabled={invite.busy}
-              onClick={() => void invite.run(async () => setUrl((await api<{ invite: InviteRow; url: string }>(`/api/groups/${gid}/invites`, { method: 'POST', body: {} })).url))}
+            <form
+              className="inline-form"
+              onSubmit={(e) => {
+                e.preventDefault();
+                const f = new FormData(e.currentTarget);
+                void link.run(async () => setUrl((await api<{ invite: InviteRow; url: string }>(`/api/groups/${gid}/invites`, { method: 'POST', body: { maxUses: Number(f.get('uses')), ttlDays: Number(f.get('days')) } })).url));
+              }}
             >
-              Create invite link
-            </button>
+              <label className="sr-only" htmlFor="invite-uses">Uses</label>
+              <select id="invite-uses" name="uses" className="select" defaultValue="1">
+                <option value="1">One person</option>
+                <option value="3">Up to 3 people</option>
+                <option value="10">Up to 10 people</option>
+              </select>
+              <label className="sr-only" htmlFor="invite-days">Expires</label>
+              <select id="invite-days" name="days" className="select" defaultValue="7">
+                <option value="1">Expires in 1 day</option>
+                <option value="7">Expires in 7 days</option>
+                <option value="14">Expires in 14 days</option>
+              </select>
+              <button className="btn" disabled={link.busy}>Create invite link</button>
+            </form>
           )}
-          <Note error={invite.error} />
-          {invite.dialog}
-        </div>
+          <Note error={link.error} />
+          {link.dialog}
+        </section>
       </div>
-    </Panel>
+    </dialog>
   );
 }
 

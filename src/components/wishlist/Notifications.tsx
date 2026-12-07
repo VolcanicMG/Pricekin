@@ -77,6 +77,8 @@ function Body({ n }: { n: Notif }) {
       return <span><strong>{n.payload.member.displayName}</strong> joined <Link prefetch={false} href={`/gifts?view=groups&group=${encodeURIComponent(n.payload.groupId)}`}>{n.payload.groupName}</Link></span>;
     case 'approval_needed':
       return <span><strong>{n.payload.displayName}</strong> ({n.payload.email}) is waiting for approval. <Link prefetch={false} href="/admin/users">Review</Link></span>;
+    case 'group_invited':
+      return <GroupInviteAnswer n={n} />;
     case 'invite_minted':
       return (
         <span>
@@ -84,6 +86,39 @@ function Body({ n }: { n: Notif }) {
         </span>
       );
   }
+}
+
+/** v0.28: a group admin invited you; accept (join) or decline right here. A withdrawn invitation (404) says so instead of erroring. */
+function GroupInviteAnswer({ n }: { n: Extract<Notif, { kind: 'group_invited' }> }) {
+  const [done, setDone] = useState<'accept' | 'decline' | 'gone' | null>(null);
+  const { run, busy, error, dialog } = useAction();
+  const post = (answer: 'accept' | 'decline') =>
+    void run(async () => {
+      try {
+        await api(`/api/group-invitations/${encodeURIComponent(n.payload.invitationId)}`, { method: 'POST', body: { answer } });
+        setDone(answer);
+      } catch (e) {
+        if (e instanceof ApiFailure && e.status === 404) setDone('gone');
+        else throw e;
+      }
+    });
+  return (
+    <span className="stack-sm wl-gap0">
+      <span><strong>{n.payload.invitedBy.displayName}</strong> invited you to join <strong>{n.payload.groupName}</strong>.</span>
+      {done ? (
+        <span className="small muted">
+          {done === 'accept' ? <>You joined. <Link prefetch={false} href={`/gifts?view=groups&group=${encodeURIComponent(n.payload.groupId)}`}>Open the group</Link></> : done === 'gone' ? 'This invitation is no longer available.' : 'Declined.'}
+        </span>
+      ) : (
+        <span className="row">
+          <button type="button" className="btn btn-sm btn-primary" disabled={busy} onClick={() => post('accept')}>Accept</button>
+          <button type="button" className="btn btn-sm" disabled={busy} onClick={() => post('decline')}>Decline</button>
+        </span>
+      )}
+      <Note error={error} />
+      {dialog}
+    </span>
+  );
 }
 
 /** v0.16 A2: a fellow member asked who's getting something you reserved; answer right here. */

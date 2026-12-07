@@ -7,17 +7,16 @@ import * as itemsRoute from '@/app/api/items/route';
 import * as itemRoute from '@/app/api/items/[id]/route';
 import { pool, query } from '@/lib/db';
 import { joinGroup } from './groups';
-import { guessType, refreshItemType, resolveType, setItemTypeIfUnset } from './itemType';
+import { guessType, refreshItemType, resolveType } from './itemType';
 import { call, user } from './testkit';
 
 afterAll(() => pool.end());
 
 describe('item type resolution (v0.16)', () => {
-  it('layers: owner > product > rules > ai > null', () => {
+  it('layers: owner > product > rules > null (v0.28: no AI layer)', () => {
     expect(resolveType({ owner: 'books', productCategory: 'tv', title: 'OLED TV' })).toEqual({ type: 'books', source: 'owner' });
     expect(resolveType({ productCategory: 'tv', title: 'a laptop' })).toEqual({ type: 'tv', source: 'product' });
     expect(resolveType({ productCategory: 'Electronics > TVs', title: 'a laptop' })).toEqual({ type: 'laptops', source: 'rules' });
-    expect(resolveType({ title: 'Something nice', ai: 'toys' })).toEqual({ type: 'toys', source: 'ai' });
     expect(resolveType({ title: 'Something nice' })).toEqual({ type: null, source: null });
     expect(guessType('Wireless earbuds')).toBe('headphones');
   });
@@ -40,13 +39,12 @@ describe('item type resolution (v0.16)', () => {
     expect((await call(itemRoute.GET, owner, { params: { id: a.id } })).json).toMatchObject({ type: 'toys', typeSource: 'product' });
   });
 
-  it('setItemTypeIfUnset fills only an unset type', async () => {
+  it('v0.28: an untyped item stays untyped (nothing is queued to guess it)', async () => {
     const owner = await user();
     const { json: a } = await call(itemsRoute.POST, owner, { body: { title: 'Something nice' } });
-    expect(a.type).toBeNull();
-    expect(await setItemTypeIfUnset(a.id, 'toys', 'ai')).toBe(true);
-    expect(await setItemTypeIfUnset(a.id, 'books', 'ai')).toBe(false);
-    expect((await call(itemRoute.GET, owner, { params: { id: a.id } })).json).toMatchObject({ type: 'toys', typeSource: 'ai' });
+    expect([a.type, a.typeSource]).toEqual([null, null]);
+    expect(await query("select 1 from jobs where kind = 'wishlist.ai_item_type'")).toEqual([]);
+    await expect(query("update items set type = 'toys', type_source = 'ai' where id = $1", [a.id])).rejects.toThrow(/items_type_source_check/);
   });
 });
 

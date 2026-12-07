@@ -4,12 +4,14 @@ Self-hosted price tracker that shows, with visible math, whether a price is good
 
 Design and rules: [`docs/teamup/pricekin.md`](docs/teamup/pricekin.md).
 
+What changed in each version, in plain words: [`docs/whats-new.md`](docs/whats-new.md) (also under **What's new** at the bottom of the sidebar). The app version is `package.json` `version`; bump it and add a `docs/whats-new.md` entry together (a test checks they match). No AI: Pricekin never calls an AI service.
+
 ## Features
 
 - **Track a link:** paste a product page; Pricekin checks its price in the background, keeps the history and scores the deal.
 - **Manual entries:** for things Pricekin can't check (unsupported or blocked stores, in-store or local items, no link), add the item by hand with its store, link, notes and target, and enter the price whenever you see it. Same chart and deal math, over your own prices only. Private to you: manual data never enters the shared catalog. A tracked page that can't be fetched offers "Track this manually instead". No photo upload yet.
 - **Watches and alerts:** a target price (or any drop) on a tracked product, with notifications and web push.
-- **Wishlists and gifts:** family/friend groups, anonymous grabs, group gifts, occasions, a calendar and a shopping list with budgets. Owners can put their own price estimate on an item Pricekin doesn't track; givers see it as the owner's estimate.
+- **Wishlists and gifts:** family/friend groups (invite people who already have an account from the group page; they accept or decline; or send an invite link), anonymous grabs, group gifts, occasions, a calendar and a shopping list with budgets. Owners can put their own price estimate on an item Pricekin doesn't track; givers see it as the owner's estimate.
 
 ## Dev quickstart
 
@@ -102,7 +104,6 @@ One box, Docker Compose: `db` (Postgres 17), `migrate` (one-shot), `app` (Next.j
 - **Amazon is read only from its product pages, at most every 12 hours, and only while it serves them.** Pricekin reads `/dp/<ASIN>` pages on amazon.com, .ca, .co.uk, .com.au, .de, .fr, .it and .es (whichever matches the instance currency) like any other public page: robots.txt honoured, Pricekin's own user agent, no affiliate tag (it is stripped from every pasted link). It takes only the buy-box price; when the page is ambiguous (a price block and the buy-box data disagree, or the price is in another currency) it records no price rather than a wrong one. Any other Amazon link (search, cart, other Amazon stores) is saved but never checked. Amazon decides whether to answer automated requests: if it shows its robot check, Pricekin doesn't solve or retry around it; the listing is marked *blocked* ("Amazon showed a robot check") and Pricekin stops checking that page. Links on other sites that redirect into Amazon are never followed. Amazon's page layout changes without notice, so prices can stop until the reader is updated. Items and product pages keep a [camelcamelcamel](https://camelcamelcamel.com) link for Amazon's price history. Stores that answer 403/429 end up *blocked*. Page requests send standard `Accept`, `Accept-Language` and `Accept-Encoding` headers with Pricekin's own user agent, nothing browser-like; Walmart answers those (its price comes from the page's own `__NEXT_DATA__` item, matched to the `/ip/<id>`).
 - **Pages Pricekin can't read are checked less, not forever.** A page over 2 MB (3 MB for Amazon) is marked *unsupported* after 3 failed checks; its tracker or an admin can press "Check again". A page without a readable schema.org Product (it may be a bot wall) keeps retrying with backoff, at most once a day.
 - **Short and redirect links can't be tracked.** `amzn.to`, `bit.ly`, `google.com/url?…` and affiliate click-trackers are refused; paste the store's own product link. This applies to wishlist item links too. A tracked page that later redirects to a short link or an affiliate-tagged URL is marked gone. A store link becomes clickable only after its first successful price check, and stops being clickable once the listing is gone or blocked.
-- **AI is optional and untested against live providers.** It only guesses wishlist item types (Admin → AI); it stays off until an admin configures a provider and turns it on.
 - **A delivered push notification can't be recalled.** Deleting or un-grabbing later doesn't remove what a device already shows.
 - **Single Next process + single worker.** Rate limits are in-memory; running more than one Next process needs a shared store.
 - **Everyone behind one IP shares the edge rate limit.** nginx allows 10 requests/s per IP prefix with a burst of 100, so a household on one home connection can load pages together; a single scripted client from that IP gets the same allowance.

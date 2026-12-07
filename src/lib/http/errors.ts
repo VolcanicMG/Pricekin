@@ -19,7 +19,6 @@ const DEFAULT_STATUS: Record<ErrorCode, number> = {
   claim_changed: 409,
   // v0.18: the user is at MAX_TRACKED_PER_USER; the UI links to the tracked list.
   track_limit: 409,
-  ai_unavailable: 503,
   internal: 500,
 };
 

@@ -99,6 +99,8 @@ export function pushText(n: KindPayload): string {
       return 'A new account is waiting for approval';
     case 'invite_minted':
       return cap(`${n.payload.mintedBy.displayName} created an account invite`);
+    case 'group_invited':
+      return cap(`${n.payload.invitedBy.displayName} invited you to ${n.payload.groupName}`);
   }
 }
 

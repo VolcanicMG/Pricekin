@@ -5,7 +5,6 @@ const TABS = [
   ['invites', 'Invites'],
   ['settings', 'Settings'],
   ['integrations', 'Integrations'],
-  ['ai', 'AI'],
   ['audit', 'Audit'],
 ].map(([slug, label]) => ({ href: `/admin/${slug}`, label: label! }));
 

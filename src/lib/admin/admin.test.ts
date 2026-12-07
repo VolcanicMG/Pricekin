@@ -5,8 +5,6 @@ import { DELETE as inviteDELETE } from '@/app/api/admin/invites/[id]/route';
 import { GET as invitesGET, POST as invitesPOST } from '@/app/api/admin/invites/route';
 import { POST as pushRotatePOST } from '@/app/api/admin/push/rotate/route';
 import { DELETE as pushDELETE, GET as pushGET, POST as pushPOST } from '@/app/api/admin/push/route';
-import { DELETE as secretDELETE, PUT as secretPUT } from '@/app/api/admin/secrets/[name]/route';
-import { GET as secretsGET } from '@/app/api/admin/secrets/route';
 import { GET as settingsGET, PATCH as settingsPATCH } from '@/app/api/admin/settings/route';
 import { POST as resetLinkPOST } from '@/app/api/admin/users/[id]/reset-link/route';
 import { GET as userGET, PATCH as userPATCH } from '@/app/api/admin/users/[id]/route';
@@ -18,9 +16,6 @@ import { __setScryptCostForTests } from '@/lib/auth/password';
 import { createSession } from '@/lib/auth/session';
 import { pool, query, tx } from '@/lib/db';
 import { __resetRateLimitsForTests } from '@/lib/http/rateLimit';
-import { GET as aiModelsGET } from '@/app/api/admin/ai/models/route';
-import { GET as aiGET } from '@/app/api/admin/ai/route';
-import { POST as aiTestPOST } from '@/app/api/admin/ai/test/route';
 import { vapidPublicKey } from '@/lib/notify/push';
 import { listAudit } from './auditLog';
 import { normalizeRetailer } from './settings';
@@ -81,7 +76,7 @@ vi.spyOn(console, 'log').mockImplementation(() => {});
 describe('admin gate (v0.3/H4d)', () => {
   it('404 for members, TOTP only when the policy says so (v0.13), step_up_required on mutations', async () => {
     const member = await cookieFor(await mkUser());
-    for (const h of [settingsGET, usersGET, invitesGET, auditGET, secretsGET, pushGET]) expect((await call(h, member)).status).toBe(404);
+    for (const h of [settingsGET, usersGET, invitesGET, auditGET, pushGET]) expect((await call(h, member)).status).toBe(404);
     const noTotp = await cookieFor(await mkUser({ role: 'admin' }));
     expect((await call(settingsGET, noTotp)).status).toBe(200);
     try {
@@ -97,12 +92,6 @@ describe('admin gate (v0.3/H4d)', () => {
     expect((await call(settingsGET, fresh)).status).toBe(200);
     const r = await call(settingsPATCH, fresh, { method: 'PATCH', body: { registrationMode: 'approval' } });
     expect((await json(r)).error).toMatchObject({ code: 'step_up_required' });
-    // N4: secret/AI reads and the AI test are admin + stepUp too.
-    for (const [h, method] of [[secretsGET, 'GET'], [aiGET, 'GET'], [aiModelsGET, 'GET'], [aiTestPOST, 'POST']] as const) {
-      const res = await call(h as Handler, fresh, { method });
-      expect(res.status).toBe(403);
-      expect((await json(res)).error).toMatchObject({ code: 'step_up_required' });
-    }
   });
 });
 
@@ -368,20 +357,6 @@ describe('invites, audit, secrets, push', () => {
       before = p.nextCursor;
     }
     expect(seen).toHaveLength(3);
-  });
-
-  it('secrets: status only; PUT/DELETE ai_key with step-up, audited without the value; other names 404', async () => {
-    const a = await admin();
-    const put = await call(secretPUT, a.cookie, { method: 'PUT', params: { name: 'ai_key' }, body: { value: 'sk-admin-secret-value' } });
-    expect(put.status).toBe(204);
-    const status = await (await call(secretsGET, a.cookie)).text();
-    expect(status).not.toContain('sk-admin-secret-value');
-    expect(JSON.parse(status)).toContainEqual(expect.objectContaining({ name: 'ai_key', configured: true, source: 'db' }));
-    const rows = await query<{ ip_prefix: string }>("select ip_prefix from audit_log where action = 'secret.set' and actor_id = $1", [a.id]);
-    expect(rows).toEqual([{ ip_prefix: '192.0.2.10/32' }]);
-    expect(JSON.stringify(await query('select meta from audit_log where actor_id = $1', [a.id]))).not.toContain('sk-admin');
-    expect((await call(secretPUT, a.cookie, { method: 'PUT', params: { name: 'vapid_private_key' }, body: { value: 'x' } })).status).toBe(404);
-    expect((await call(secretDELETE, a.cookie, { method: 'DELETE', params: { name: 'ai_key' } })).status).toBe(204);
   });
 
   it('push: enable is idempotent, rotate makes a new pair, off keeps the pair and on reuses it (v0.18)', async () => {

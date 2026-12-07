@@ -31,8 +31,7 @@ const MAX_TIMEOUT_MS = 10_000;
 const MAX_BYTES = 2 * 1024 * 1024;
 const NEVER_HEADERS = new Set(['cookie', 'proxy-authorization', 'host', 'user-agent']);
 const CRED_HEADERS = new Set(['authorization', 'x-api-key', 'crypto-key', 'x-subscription-token']);
-// S1b: the only hosts that may receive caller credentials (https, default port).
-const AI_HOSTS = new Set(['api.anthropic.com', 'api.openai.com']);
+// S1b: the only hosts that may receive caller credentials (https, default port): N1 push services.
 const PUSH_HOSTS = new Set(['fcm.googleapis.com', 'updates.push.services.mozilla.com']);
 const PUSH_SUFFIXES = ['.push.apple.com', '.notify.windows.com'];
 const REDIRECTS = new Set([301, 302, 303, 307, 308]);
@@ -186,9 +185,8 @@ export function isPushHost(url: string | URL): boolean {
 }
 
 /**
- * S1b: which caller credential headers may go to this hop. AI hosts get `authorization`/`x-api-key`;
- * N1 push hosts get only `authorization: vapid …` and `crypto-key`; anything else, or any
- * cross-origin hop, gets none.
+ * S1b: which caller credential headers may go to this hop. N1 push hosts get only `authorization: vapid …`
+ * and `crypto-key`; anything else (v0.28: AI hosts are gone), or any cross-origin hop, gets none.
  * @param hop the URL about to be requested
  * @param first the caller's original URL
  * @param creds lower-cased credential headers the caller supplied
@@ -196,10 +194,7 @@ export function isPushHost(url: string | URL): boolean {
 export function credentialsFor(hop: URL, first: URL, creds: Record<string, string>): Record<string, string> {
   const out: Record<string, string> = {};
   if (hop.origin !== first.origin || hop.protocol !== 'https:' || hop.port !== '') return out;
-  if (AI_HOSTS.has(hop.hostname)) {
-    if (creds.authorization !== undefined) out.authorization = creds.authorization;
-    if (creds['x-api-key'] !== undefined) out['x-api-key'] = creds['x-api-key'];
-  } else if (isPushHost(hop)) {
+  if (isPushHost(hop)) {
     if (creds.authorization !== undefined && /^vapid /i.test(creds.authorization)) out.authorization = creds.authorization;
     if (creds['crypto-key'] !== undefined) out['crypto-key'] = creds['crypto-key'];
   }
@@ -301,7 +296,7 @@ const agent = vettedAgent(isGlobalUnicast);
  * `redirect:'error'` (any 3xx rejects), one budget across all hops (`timeoutMs`, default 5 s, cap 10 s,
  * merged with `opts.signal`), fixed UA, no proxy env. Cookie/proxy-auth/host headers are always dropped;
  * credential headers (`authorization`, `x-api-key`, `crypto-key`) require `redirect:'error'` (else
- * rejected) and are sent only per `credentialsFor`: AI hosts, VAPID auth to N1 push hosts (S1b/v0.8);
+ * rejected) and are sent only per `credentialsFor`: VAPID auth to N1 push hosts (S1b/v0.8);
  * silently dropped for any other host. Web push can therefore deliver through safeFetch directly. The returned Response is fully buffered: at most
  * `opts.maxBytes` (default 2 MB) of decoded body, `content-encoding`/`content-length` removed.
  * @throws UnsafeTargetError for a refused target; SafeFetchError for every other failure

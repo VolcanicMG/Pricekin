@@ -1,4 +1,4 @@
-import type { AdminUserRow, AiConfig, AuditRow, InviteRow, Me, MySession, SecretStatus, SetupStatus } from '@/lib/types';
+import type { AdminUserRow, AuditRow, InviteRow, Me, MySession, SetupStatus } from '@/lib/types';
 import { ApiFailure } from '../api';
 import { LONG, type FixtureRoute } from './types';
 
@@ -28,16 +28,9 @@ const invites: InviteRow[] = [
   { id: 'a7b8', kind: 'account', groupId: null, groupName: null, email: 'old@example.com', createdBy: admin, maxUses: 1, uses: 0, expiresAt: day(-1), createdAt: day(-15), revokedAt: null },
 ];
 
-const secrets: SecretStatus[] = [
-  { name: 'ai_key', configured: true, source: 'db', updatedAt: day(-5) },
-  { name: 'vapid_private_key', configured: true, source: 'db', updatedAt: day(-90) },
-];
-
-let ai: AiConfig = { provider: 'anthropic', model: 'claude-sonnet-5-5', dailyPerUser: 0, dailyGlobal: 0 };
 let trustedRetailers: string[] = ['crutchfield.com', 'shop.example-outdoor-gear-cooperative.co.uk'];
 let registrationMode: 'invite_only' | 'approval' = 'invite_only';
 let totpPolicy: 'off' | 'admins' | 'everyone' = 'off';
-let aiItemTypes = false;
 
 const audit = (from: number): AuditRow[] =>
   Array.from({ length: 20 }, (_, i) => {
@@ -49,7 +42,7 @@ const audit = (from: number): AuditRow[] =>
       ipPrefix: n % 2 ? '203.0.113.0/32' : '2001:db8:85a3:8d3:1319:8a2e::/64',
       action: ['auth.login', 'admin.user.approve', 'secret.set', 'invite.mint', 'auth.lockout'][n % 5]!,
       target: n % 4 === 0 ? null : n % 3 === 0 ? LONG.email : 'u3',
-      meta: n % 3 === 0 ? { name: 'ai_key', reason: LONG.occasion, attempts: 5, nested: { a: 1 } } : { ok: true },
+      meta: n % 3 === 0 ? { name: 'vapid_private_key', reason: LONG.occasion, attempts: 5, nested: { a: 1 } } : { ok: true },
     };
   }).filter((r) => Number(r.id) > 0);
 
@@ -112,15 +105,6 @@ export const routes: FixtureRoute[] = [
       return { registrationMode, trustedRetailers, totpPolicy };
     },
   },
-  { method: 'GET', path: /^\/api\/admin\/secrets$/, handle: () => secrets },
-  { method: 'PUT', path: /^\/api\/admin\/secrets\/(?<name>[a-z_]+)$/, handle: () => undefined },
-  { method: 'DELETE', path: /^\/api\/admin\/secrets\/(?<name>[a-z_]+)$/, handle: () => undefined },
-  { method: 'GET', path: /^\/api\/admin\/ai$/, handle: () => ai },
-  { method: 'PUT', path: /^\/api\/admin\/ai$/, handle: ({ body }) => (ai = body as AiConfig) },
-  { method: 'GET', path: /^\/api\/admin\/ai\/models$/, handle: () => ({ models: ['claude-sonnet-5-5', 'claude-opus-5-5', 'claude-haiku-5-5', 'claude-a-very-long-model-identifier-2026-11-01-preview-extended-context'] }) },
-  { method: 'GET', path: /^\/api\/admin\/ai\/item-types$/, handle: () => ({ enabled: aiItemTypes }) },
-  { method: 'PUT', path: /^\/api\/admin\/ai\/item-types$/, handle: ({ body }) => ({ enabled: (aiItemTypes = (body as { enabled: boolean }).enabled) }) },
-  { method: 'POST', path: /^\/api\/admin\/ai\/test$/, handle: () => ({ ok: false, error: 'Provider returned 401: invalid x-api-key. Check the key and that it belongs to the selected provider.' }) },
   { method: 'GET', path: /^\/api\/admin\/audit$/, handle: ({ query }) => {
     const rows = audit(query.get('before') ? Number(query.get('before')) - 1 : 45);
     const last = rows.at(-1);

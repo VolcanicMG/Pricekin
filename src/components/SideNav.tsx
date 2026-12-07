@@ -6,6 +6,8 @@ import type { ThemePref } from '@/lib/theme';
 import { Bell, useUnread } from './Bell';
 import { LogoutButton } from './LogoutButton';
 import { ThemeCycle } from './ThemeToggle';
+import { WhatsNew } from './WhatsNew';
+import type { Release } from '@/lib/whatsNew';
 
 // Icons: hand-drawn for Pricekin, 24-unit grid, drawn with stroke="currentColor" at 1.75.
 const ICONS = {
@@ -63,7 +65,7 @@ const subscribeCollapsed = (cb: () => void) => {
  * Wide screens can collapse the sidebar to an icon-only rail (remembered in localStorage); rail links carry an
  * `aria-label` and show their label as a tooltip on hover and keyboard focus. The drawer is always full width.
  */
-export function SideNav({ admin, theme, children }: { admin: boolean; theme: ThemePref; children: ReactNode }) {
+export function SideNav({ admin, theme, version, releases, children }: { admin: boolean; theme: ThemePref; version: string; releases: Release[]; children: ReactNode }) {
   const path = usePathname();
   const unread = useUnread();
   const [open, setOpen] = useState(false);
@@ -152,6 +154,7 @@ export function SideNav({ admin, theme, children }: { admin: boolean; theme: The
             </div>
           ))}
         </nav>
+        <WhatsNew version={version} releases={releases} rail={collapsed} />
         <div className="side-foot">
           <Bell unread={unread} />
           <ThemeCycle initial={theme} />

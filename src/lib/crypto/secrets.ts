@@ -3,9 +3,9 @@ import { createCipheriv, createDecipheriv, createHash, createHmac, hkdfSync, ran
 import { readFileSync } from 'node:fs';
 import { audit } from '@/lib/audit/audit';
 import type { PoolClient } from 'pg';
-import { query, tx, type Db } from '@/lib/db';
+import { query, tx } from '@/lib/db';
 import { HttpError } from '@/lib/http/errors';
-import type { AiConfig, SecretName, SecretStatus } from '@/lib/types';
+import type { SecretName } from '@/lib/types';
 
 // C1 envelope: 0x01 | keyId | iv(12) | tag(16) | ct
 const VERSION = 0x01;
@@ -14,12 +14,8 @@ const TAG = 16;
 const HEAD = 2 + IV + TAG;
 const MAX_SECRET = 8192;
 
-// C6 env fallbacks; the keys double as the list of live secret names (Best Buy/eBay dropped, v0.8 removes them from SecretName).
-const ENV_FALLBACK: Partial<Record<SecretName, string | null>> = {
-  ai_key: 'AI_API_KEY',
-  vapid_private_key: null,
-};
-const NAMES = Object.keys(ENV_FALLBACK) as SecretName[];
+// Live secret names. v0.28: AI removed, so no env fallbacks remain (C6); the VAPID key is generated server-side.
+const NAMES: readonly SecretName[] = ['vapid_private_key'];
 
 type Key = { id: number; aes: Buffer; mac: Buffer };
 let ring: Key[] | null = null;
@@ -139,46 +135,23 @@ export function hmacAll(data: string | Buffer): Buffer[] {
   return keyring().map((k) => createHmac('sha256', k.mac).update(data).digest());
 }
 
-/** AAD for a secret (C1): the name, plus the provider for `ai_key` (v0.4). */
-async function aadFor(name: SecretName, db?: Db): Promise<string> {
-  if (name !== 'ai_key') return name;
-  const [row] = await query<{ value: Partial<AiConfig> }>("select value from app_settings where key = 'ai'", [], db);
-  const p = row?.value?.provider;
-  return `ai_key|${p === 'anthropic' || p === 'openai' ? p : 'none'}`;
-}
-
 /** Opens a stored secret under its current AAD; null if absent or no longer valid. */
 async function openStored(name: SecretName): Promise<{ value: string; updatedAt: Date } | null> {
   const [row] = await query<{ envelope: Buffer; updated_at: Date }>('select envelope, updated_at from app_secrets where name = $1', [name]);
   if (!row) return null;
-  const value = tryOpen(row.envelope, await aadFor(name), keyring());
+  // AAD = the name (C1)
+  const value = tryOpen(row.envelope, name, keyring());
   return value === null ? null : { value, updatedAt: row.updated_at };
 }
 
 /**
- * C6 env fallback. `AI_API_KEY` counts only while `AI_PROVIDER` names the configured provider (N5), so
- * flipping the provider in the admin UI can never ship the operator's key to the other vendor.
- */
-async function envValue(name: SecretName): Promise<string | null> {
-  const env = ENV_FALLBACK[name];
-  const v = env ? process.env[env] : undefined;
-  if (!v) return null;
-  if (name === 'ai_key') {
-    const bound = process.env.AI_PROVIDER?.trim();
-    if ((bound !== 'anthropic' && bound !== 'openai') || (await aadFor('ai_key')) !== `ai_key|${bound}`) return null;
-  }
-  return v;
-}
-
-/**
  * Plaintext of a secret, in-process only (C4): never log, return or embed it in errors.
- * DB envelope first (an envelope that no longer opens, e.g. `ai_key` after a provider change,
- * counts as not configured), else the C6 env fallback.
+ * An envelope that no longer opens counts as not configured.
  * @returns The value, or null if not configured.
  */
 export async function getSecret(name: SecretName): Promise<string | null> {
   if (!NAMES.includes(name)) return null;
-  return (await openStored(name))?.value ?? (await envValue(name));
+  return (await openStored(name))?.value ?? null;
 }
 
 /** Audit context and optional transaction for secret writes. */
@@ -198,7 +171,7 @@ export async function setSecret(name: SecretName, value: string, actorId: string
   if (!NAMES.includes(name)) throw new HttpError('bad_request', 400, 'unknown secret');
   if (typeof value !== 'string' || value.length < 1 || value.length > MAX_SECRET) throw new HttpError('bad_request', 400, 'secret value must be 1..8192 chars');
   await inTx(o.db, async (c) => {
-    const aad = await aadFor(name, c);
+    const aad = name;
     await query(
       `insert into app_secrets (name, envelope, aad_context, updated_by, updated_at) values ($1, $2, $3, $4, now())
        on conflict (name) do update set envelope = excluded.envelope, aad_context = excluded.aad_context,
@@ -220,24 +193,6 @@ export async function deleteSecret(name: SecretName, actorId: string | null, o: 
     await query('delete from app_secrets where name = $1', [name], c);
     await audit({ action: 'secret.delete', actorId, ipPrefix: o.ipPrefix ?? null, target: name }, c);
   });
-}
-
-/**
- * C4: the only read of secrets that leaves the process. Never contains values.
- * @returns One status per known secret name.
- */
-export async function secretStatus(): Promise<SecretStatus[]> {
-  const out: SecretStatus[] = [];
-  for (const name of NAMES) {
-    const db = await openStored(name);
-    const env = !db && (await envValue(name)) !== null;
-    out.push(
-      db
-        ? { name, configured: true, source: 'db', updatedAt: db.updatedAt.toISOString() }
-        : { name, configured: env, source: env ? 'env' : null, updatedAt: null },
-    );
-  }
-  return out;
 }
 
 /**

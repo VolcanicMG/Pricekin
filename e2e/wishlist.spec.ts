@@ -92,6 +92,8 @@ test('admin makes a group and mints a group invite', async () => {
   groupId = g.json.id;
   await adminPage.goto(groupPath());
   await axe(adminPage);
+  // v0.28: the invite flow is a dialog opened from the group header
+  await adminPage.getByRole('button', { name: 'Invite', exact: true }).click();
   await adminPage.getByRole('button', { name: 'Create invite link' }).click();
   await stepUp(adminPage);
   inviteUrl = (await adminPage.getByTestId('invite-link').inputValue()).trim();

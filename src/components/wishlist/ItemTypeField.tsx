@@ -18,7 +18,7 @@ export function TypeOptions() {
 /** Type chip: "Kitchen · guessed" unless the owner chose it. */
 export function TypeChip({ type, source }: { type: ItemType | null; source: ItemTypeSource | null }) {
   return (
-    <span className="badge" title={source && source !== 'owner' ? `Guessed from the ${source === 'product' ? 'linked product' : source === 'rules' ? 'title' : 'AI'}` : undefined}>
+    <span className="badge" title={source && source !== 'owner' ? `Guessed from the ${source === 'product' ? 'linked product' : 'title'}` : undefined}>
       {typeLabel(type)}{source && source !== 'owner' ? ' · guessed' : ''}
     </span>
   );

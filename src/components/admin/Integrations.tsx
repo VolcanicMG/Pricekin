@@ -1,53 +1,7 @@
 'use client';
-import type { SecretName, SecretStatus } from '@/lib/types';
-import { api, useApi, when } from '../api';
-import { ConfirmButton, Field, Note, useAction } from '../forms';
+import { api, useApi } from '../api';
+import { ConfirmButton, Note, useAction } from '../forms';
 import { Panel, Status } from '../ui';
-
-/** "Configured · db · updated …" / "Set via environment" / "Not set". Values are never readable (C4). */
-export function secretStatusText(s: SecretStatus | undefined): string {
-  if (!s?.configured) return 'Not set';
-  if (s.source === 'env') return 'Set via environment';
-  return `Configured · db · updated ${when(s.updatedAt)}`;
-}
-
-/** One write-only secret: status, replace, remove. */
-export function SecretRow({ name, label, status, onChanged }: { name: SecretName; label: string; status: SecretStatus | undefined; onChanged: () => void }) {
-  const { run, busy, error, ok, dialog } = useAction();
-  return (
-    <form
-      className="stack-sm"
-      onSubmit={(e) => {
-        e.preventDefault();
-        const form = e.currentTarget;
-        const value = String(new FormData(form).get('value') ?? '');
-        void run(async () => {
-          await api(`/api/admin/secrets/${name}`, { method: 'PUT', body: { value } });
-          form.reset();
-          onChanged();
-        }, 'Saved.');
-      }}
-    >
-      <div className="row-between">
-        <strong>{label}</strong>
-        <Status label={secretStatusText(status)} tone={status?.configured ? 'buy' : 'unknown'} />
-      </div>
-      <div className="pk-secret-row">
-        <Field label={`New ${label}`} id={`secret-${name}`} name="value" type="password" autoComplete="new-password" spellCheck={false} required />
-        <div className="row" style={{ gap: 6 }}>
-          <button className="btn btn-sm" disabled={busy}>Save</button>
-          {status?.source === 'db' && (
-            <ConfirmButton confirm="Remove" disabled={busy} onConfirm={() => run(async () => { await api(`/api/admin/secrets/${name}`, { method: 'DELETE' }); onChanged(); }, 'Removed.')}>
-              Remove
-            </ConfirmButton>
-          )}
-        </div>
-      </div>
-      <Note error={error} ok={ok} />
-      {dialog}
-    </form>
-  );
-}
 
 /** Web push (N1): POST /api/admin/push generates (rotate: POST /api/admin/push/rotate, step-up) the VAPID keypair server-side; the private key is never shown. */
 export function Integrations() {

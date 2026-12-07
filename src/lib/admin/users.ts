@@ -2,7 +2,7 @@ import 'server-only';
 import { audit } from '@/lib/audit/audit';
 import { issueResetToken, resetUrl } from '@/lib/auth/account';
 import { revokeInvitesBy } from '@/lib/auth/invites';
-import { joinGroup } from '@/lib/auth/seams';
+import { dropInvitations, joinGroup } from '@/lib/auth/seams';
 import { revokeAllSessions } from '@/lib/auth/session';
 import { query, tx } from '@/lib/db';
 import { HttpError } from '@/lib/http/errors';
@@ -105,6 +105,7 @@ export async function updateUser(
         await query("update users set status = 'suspended' where id = $1", [id], c);
         await revokeAllSessions(id, c);
         await revokeInvitesBy({ createdBy: id }, c);
+        await dropInvitations({ invitedBy: id }, c);
         await log(u.status === 'pending' ? 'user_reject' : 'user_suspend');
       }
     } else if (p.role && p.role !== u.role) {

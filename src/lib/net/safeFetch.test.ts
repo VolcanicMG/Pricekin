@@ -117,8 +117,8 @@ describe('credentialsFor / isPushHost (S1b, v0.8 N1)', () => {
   const for1 = (s: string, c: Record<string, string>) => credentialsFor(u(s), u(s), c);
 
   it.each(['https://api.anthropic.com/v1/messages', 'https://api.openai.com/v1/responses'])(
-    'AI host %s gets authorization + x-api-key, never crypto-key', (s) => {
-      expect(for1(s, all)).toEqual({ authorization: 'Bearer k', 'x-api-key': 'k' });
+    'v0.28: former AI host %s gets no credentials', (s) => {
+      expect(for1(s, all)).toEqual({});
     });
 
   it.each(['https://fcm.googleapis.com/fcm/send/abc', 'https://updates.push.services.mozilla.com/wpush/v2/x',
@@ -144,9 +144,8 @@ describe('credentialsFor / isPushHost (S1b, v0.8 N1)', () => {
   });
 
   it('drops credentials on a cross-origin hop, even to another allowlisted host', () => {
-    const first = u('https://api.openai.com/v1/responses');
-    expect(credentialsFor(u('https://api.openai.com/v1/models'), first, all)).toEqual({ authorization: 'Bearer k', 'x-api-key': 'k' });
-    expect(credentialsFor(u('https://api.anthropic.com/v1/messages'), first, all)).toEqual({});
+    const first = u('https://fcm.googleapis.com/fcm/send/a');
+    expect(credentialsFor(u('https://fcm.googleapis.com/fcm/send/b'), first, vapid)).toEqual({ authorization: 'vapid t=jwt, k=pub', 'crypto-key': 'p256ecdsa=x' });
     expect(credentialsFor(u('https://web.push.apple.com/x'), u('https://fcm.googleapis.com/x'), vapid)).toEqual({});
   });
 

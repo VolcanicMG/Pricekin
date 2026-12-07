@@ -14,7 +14,7 @@ export type Session = { userId: string; role: 'admin' | 'member'; totpPending: b
 export type ErrorCode =
   | 'bad_request' | 'unauthenticated' | 'not_found' | 'rate_limited' | 'busy' | 'locked' | 'csrf'
   | 'step_up_required' | 'totp_required' | 'totp_enroll_required' | 'totp_code_required' | 'pending_approval' | 'invalid_invite'
-  | 'conflict' | 'claim_changed' | 'track_limit' | 'ai_unavailable' | 'internal';
+  | 'conflict' | 'claim_changed' | 'track_limit' | 'internal';
 
 /** JSON error body every failing route returns (H9). */
 export type ApiError = { error: { code: ErrorCode; message: string } };
@@ -62,15 +62,15 @@ export type RouteHandler<A extends AuthLevel = AuthLevel> = (req: Request, ctx: 
 
 // ───────────── platform ─────────────
 
-/** Names in `app_secrets` (C1-C6). `ai_key`'s AAD is `ai_key|<provider>` (v0.4). */
-export type SecretName = 'ai_key' | 'vapid_private_key';
+/** Names in `app_secrets` (C1-C5); AAD = the name. v0.28: `ai_key` removed with AI. */
+export type SecretName = 'vapid_private_key';
 
 /**
  * One audit_log row to write (H11). The action namespace excludes grabs and reveals by type (A8).
  * `meta` must never carry secret values (C4).
  */
 export type AuditEvent = {
-  action: `${'setup' | 'auth' | 'admin' | 'user' | 'invite' | 'secret' | 'settings' | 'ai'}.${string}`;
+  action: `${'setup' | 'auth' | 'admin' | 'user' | 'invite' | 'secret' | 'settings'}.${string}`;
   actorId: string | null;
   ipPrefix?: string | null;
   target?: string | null;
@@ -130,18 +130,6 @@ export type AuditRow = {
   target: string | null;
   meta: Record<string, unknown>;
 };
-
-/** C4: the only thing a secret read ever returns. */
-export type SecretStatus = { name: SecretName; configured: boolean; source: 'db' | 'env' | null; updatedAt: string | null };
-
-/** v0.4: cloud providers only, fixed base URLs (api.anthropic.com, api.openai.com). */
-export type AiProvider = 'anthropic' | 'openai';
-
-/**
- * GET/PUT /api/admin/ai, stored in `app_settings.ai`. `provider: null` = AI off. `model` is picked
- * from the provider's own `GET /v1/models` list (no hardcoded ID). Key status comes from SecretStatus.
- */
-export type AiConfig = { provider: AiProvider | null; model: string | null; dailyPerUser: number; dailyGlobal: number };
 
 export type InviteKind = 'account' | 'group';
 
@@ -281,12 +269,20 @@ export type Group = { id: string; name: string; myRole: Role; memberCount: numbe
 export type Member = { userId: string; displayName: string; role: Role; joinedAt: string };
 /** GET /api/groups/:id. */
 export type GroupDetail = Group & { members: Member[] };
+/** v0.28 GET /api/groups/:id/invitations (group admins): every pending invite by the email typed; never says whether it matched an account. */
+export type GroupInvitation = { id: string; email: string; invitedBy: UserRef; createdAt: string };
+/** v0.28 GET /api/group-invitations: invitations waiting for the caller. */
+export type MyGroupInvitation = { id: string; group: { id: string; name: string }; invitedBy: UserRef; createdAt: string };
+/** v0.28 POST /api/groups/:id/invitations result: always `sent`, whether or not an active account matched (no enumeration). */
+export type InviteUserResult = { status: 'sent' };
+/** v0.28 GET /api/groups/:id/invitable (instance admins only): active accounts not in the group or invited. */
+export type InvitableUser = { id: string; displayName: string; email: string };
 export type Occasion = { id: string; name: string; onDate: string; recurs: 'yearly' | null; createdAt: string };
 
 /** v0.16 item type: wishlist's `CATEGORIES` plus `'other'`. Null reads as "Other". */
 export type ItemType = (typeof import('@/lib/wishlist/categories').CATEGORIES)[number] | 'other';
 /** Where an item's type came from; anything but `owner` is a guess the owner can fix in one click. */
-export type ItemTypeSource = 'owner' | 'product' | 'rules' | 'ai';
+export type ItemTypeSource = 'owner' | 'product' | 'rules';
 /** The linked product as the viewer sees it (A7 viewer-relative deal stats; never grab-derived). */
 export type ItemProduct = { imageId: string | null; cents: number | null; verdict: Verdict };
 
@@ -431,6 +427,8 @@ export type NotificationPayloads = {
   approval_needed: { userId: string; email: string; displayName: string };
   /** v0.27: to every other active admin when an account invite is minted (minting needs no step-up). */
   invite_minted: { inviteId: string; mintedBy: UserRef; maxUses: number; expiresAt: string; emailBound: boolean };
+  /** v0.28: to an existing user a group admin invited; Accept/Decline (deleted once resolved). */
+  group_invited: { invitationId: string; groupId: string; groupName: string; invitedBy: UserRef };
 };
 
 export type NotificationKind = keyof NotificationPayloads;
