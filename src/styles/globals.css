@@ -224,7 +224,7 @@ td { padding: 10px 8px; border-bottom: 1px solid var(--line); vertical-align: to
 .nav a[aria-current='page'] { color: var(--accent-text); background: var(--accent-soft); }
 
 /* ── dialog ── */
-dialog { background: var(--bg-2); color: var(--text); border: 1px solid var(--line-2); border-radius: var(--r); padding: 20px; max-width: min(480px, calc(100vw - 32px)); box-shadow: 0 20px 60px rgba(0, 0, 0, 0.5); }
+dialog { background: var(--bg-2); color: var(--text); border: 1px solid var(--line-2); border-radius: var(--r); padding: 20px; max-width: min(480px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); overflow-y: auto; box-shadow: 0 20px 60px rgba(0, 0, 0, 0.5); }
 dialog::backdrop { background: rgba(43, 29, 31, 0.45); }
 
 @media (prefers-reduced-motion: reduce) {
@@ -398,7 +398,7 @@ a.cal-chip:hover, .cal-entry a.cal-open:hover { text-decoration: underline; }
 .ai-price { gap: 6px; flex-wrap: wrap; }
 .ai-action { min-width: 140px; max-width: 210px; }
 .all-items td[data-label='Due'], .ai-price .mono { white-space: nowrap; overflow-wrap: normal; }
-@media (max-width: 699.98px) {
+@media (max-width: 1099.98px) {
   .all-items thead { display: none; }
   .all-items, .all-items tbody { display: block; }
   .all-items tr { display: grid; grid-template-columns: 72px minmax(0, 1fr); gap: 4px 12px; padding: 12px 0; border-bottom: 1px solid var(--line); }
@@ -540,4 +540,29 @@ section > h3.wl-title, .member-sec > summary > h3.wl-title { color: var(--pine-t
 @media (max-width: 480px) {
   .wl-item > .row-between { flex-wrap: wrap; }
   .wl-item > .row-between > .grow { flex-basis: 100%; order: 3; }
+}
+
+/* Phones and tablets: 44px tap targets, 16px fields (no iOS focus zoom), notch/home-bar safe areas (viewport-fit=cover) */
+@media (max-width: 899.98px), (pointer: coarse) {
+  html { scroll-padding-top: 72px; }
+  .btn { min-height: 44px; }
+  .btn-icon { min-height: 44px; width: 44px; }
+  .btn-sm { min-height: 36px; }
+  .bell { min-width: 44px; }
+  .input, .select, .textarea, .search-input { min-height: 44px; font-size: 16px; }
+  .select-sm { min-height: 36px; font-size: 16px; }
+  .brand { min-height: 44px; }
+  .side-link, .nav a, .gifts-tabs a { min-height: 44px; }
+  .nav a { display: inline-flex; align-items: center; justify-content: center; min-width: 44px; }
+  /* standalone link rows (flex/block children) reach 28px; links inside sentences are left alone */
+  .row > a, .row-between > a, .stack-sm > a, .cal-entry a, a.trunc, .all-items .ai-title a { padding-block: 4px; }
+  .seg-opt { min-height: 36px; }
+  .cal-day { min-width: 32px; min-height: 32px; }
+  summary { padding-block: 4px; }
+  .check input { width: 20px; height: 20px; }
+}
+@media (max-width: 899.98px) {
+  .topbar { min-height: calc(56px + env(safe-area-inset-top)); padding: env(safe-area-inset-top) max(12px, env(safe-area-inset-right)) 0 max(12px, env(safe-area-inset-left)); }
+  .side { padding: calc(12px + env(safe-area-inset-top)) 8px calc(10px + env(safe-area-inset-bottom)) calc(8px + env(safe-area-inset-left)); width: min(300px, 86vw); }
+  .page, .page-narrow { padding-left: max(12px, env(safe-area-inset-left)); padding-right: max(12px, env(safe-area-inset-right)); padding-bottom: calc(48px + env(safe-area-inset-bottom)); }
 }

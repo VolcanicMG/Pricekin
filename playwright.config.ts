@@ -28,5 +28,6 @@ export default defineConfig({
     { name: 'wishlist', testMatch: /wishlist\.spec\.ts/, use: { ...devices['Desktop Chrome'] } },
     { name: 'tracking', testMatch: /tracking\.spec\.ts/, use: { ...devices['Desktop Chrome'] } },
     { name: 'overflow', testMatch: /overflow\.spec\.ts/, use: { ...devices['Desktop Chrome'], viewport: { width: 320, height: 640 } } },
+    { name: 'mobile', testMatch: /mobile\.spec\.ts/, use: { ...devices['Desktop Chrome'] } },
   ],
 });

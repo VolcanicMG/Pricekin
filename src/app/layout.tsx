@@ -26,6 +26,7 @@ export async function generateViewport(): Promise<Viewport> {
   return {
     width: 'device-width',
     initialScale: 1,
+    viewportFit: 'cover', // lets env(safe-area-inset-*) pad the bars on notched phones
     colorScheme: pref === 'system' ? 'light dark' : pref,
     themeColor: [
       { media: '(prefers-color-scheme: light)', color: color('light') },
