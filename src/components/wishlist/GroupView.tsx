@@ -9,6 +9,7 @@ import { filterRows, rowStatus, sortRows, SORTS, type GroupRow, type RowStatus, 
 import { TypeOptions } from './ItemTypeField';
 import { A9_NOTE, day, estimateText, groupBy, isNotFound, itemDomId, today, useJumpToItem } from './util';
 import { amazonUnread, camelUrlFor } from '@/lib/ingest/cleanUrl';
+import { markGroupSeen } from '../NewGifts';
 
 type Layout = 'member' | 'all';
 
@@ -31,10 +32,27 @@ export function GroupView({ id, jumpTo = null, onLeft }: { id: string; jumpTo?: 
   };
   useJumpToItem(jumpTo, !!detail.data && !!items.data);
 
+  // v0.32: NEW tags hold for this whole visit (reloads after a grab would otherwise drop them); opening = seen
+  const [newIds, setNewIds] = useState<ReadonlySet<string>>(() => new Set());
+  const seen = useRef(false);
+  useEffect(() => {
+    const list = items.data;
+    if (!list) return;
+    const fresh = list.filter((i) => i.isNew).map((i) => i.id);
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- merges each load's flags into this visit's set
+    if (fresh.length) setNewIds((s) => new Set([...s, ...fresh]));
+    if (!seen.current) {
+      seen.current = true;
+      markGroupSeen(id);
+    }
+  }, [items.data, id]);
+
   if (isNotFound(detail.error)) return <Empty>Not found.</Empty>;
   if (!g) return detail.error ? <Note error={detail.error} /> : <Loading />;
   const admin = g.myRole === 'admin';
-  const memberGroups = groupBy(items.data ?? [], (i) => i.owner.id);
+  // new gifts first within each person's list (stable otherwise)
+  const ordered = [...(items.data ?? [])].sort((a, b) => Number(newIds.has(b.id)) - Number(newIds.has(a.id)));
+  const memberGroups = groupBy(ordered, (i) => i.owner.id);
   const firstUpcoming = memberGroups.find(([, rows]) => rows.some((i) => i.occasion && i.occasion.onDate.slice(0, 10) >= today()))?.[0];
   // Small groups start fully open; bigger ones open only the first member with an upcoming occasion.
   const defaultOpen = (ownerId: string) => (items.data?.length ?? 0) <= SMALL_GROUP || ownerId === firstUpcoming;
@@ -61,7 +79,7 @@ export function GroupView({ id, jumpTo = null, onLeft }: { id: string; jumpTo?: 
       <Note error={error} />
       {dialog}
       {inviting && <InviteDialog gid={gid} name={g.name} instanceAdmin={me.data?.role === 'admin'} onInvited={() => void pending.reload()} onClose={() => setInviting(false)} />}
-      {layout === 'all' && <AllItems groupId={id} members={g.members} items={items.data} error={items.error} me={me.data} askCtx={askCtx} onChange={reload} />}
+      {layout === 'all' && <AllItems groupId={id} members={g.members} items={items.data} error={items.error} me={me.data} askCtx={askCtx} onChange={reload} newIds={newIds} />}
       <div className="grid-2">
         {layout === 'member' && (
         <Panel title="Wishlists">
@@ -71,7 +89,7 @@ export function GroupView({ id, jumpTo = null, onLeft }: { id: string; jumpTo?: 
           {items.data?.length === 0 && <Empty>No one has shared anything to this group yet.</Empty>}
           <div className="stack">
             {memberGroups.map(([ownerId, rows]) => (
-              <MemberSection key={ownerId} gid={id} ownerId={ownerId} rows={rows} defaultOpen={defaultOpen(ownerId)} jumpTo={jumpTo} askCtx={askCtx} onChange={reload} />
+              <MemberSection key={ownerId} gid={id} ownerId={ownerId} rows={rows} defaultOpen={defaultOpen(ownerId)} jumpTo={jumpTo} askCtx={askCtx} onChange={reload} newIds={newIds} />
             ))}
           </div>
         </Panel>
@@ -320,9 +338,10 @@ function readOpen(gid: string): Record<string, boolean> {
  * how many are still available (only other members' items reach here, A1). Shows the first 6, then "Show N more";
  * a `?item=` deep link opens the section and expands the list when the item is past the first 6.
  */
-function MemberSection({ gid, ownerId, rows, defaultOpen, jumpTo, askCtx, onChange }: {
-  gid: string; ownerId: string; rows: MemberItem[]; defaultOpen: boolean; jumpTo: string | null; askCtx: AskCtx; onChange: () => void;
+function MemberSection({ gid, ownerId, rows, defaultOpen, jumpTo, askCtx, onChange, newIds }: {
+  gid: string; ownerId: string; rows: MemberItem[]; defaultOpen: boolean; jumpTo: string | null; askCtx: AskCtx; onChange: () => void; newIds: ReadonlySet<string>;
 }) {
+  const fresh = rows.filter((i) => newIds.has(i.id)).length;
   const at = jumpTo ? rows.findIndex((i) => i.id === jumpTo) : -1;
   const [open, setOpen] = useState(() => at >= 0 || (readOpen(gid)[ownerId] ?? defaultOpen));
   const [all, setAll] = useState(at >= PAGE);
@@ -342,13 +361,15 @@ function MemberSection({ gid, ownerId, rows, defaultOpen, jumpTo, askCtx, onChan
         } catch { /* storage blocked: state stays in memory */ }
       }}
     >
-      <summary aria-label={`${name}'s list: ${rows.length} ${rows.length === 1 ? 'item' : 'items'}, ${available} available`}>
+      <summary aria-label={`${name}'s list: ${rows.length} ${rows.length === 1 ? 'item' : 'items'}, ${available} available${fresh ? `, ${fresh} new` : ''}`}>
         <Trunc as="h3" text={name} className="grow wl-title" />
-        <span className="small dim member-count">{rows.length} {rows.length === 1 ? 'item' : 'items'} · {available} available</span>
+        <span className="small dim member-count">
+          {rows.length} {rows.length === 1 ? 'item' : 'items'} · {available} available{fresh > 0 && <> · <span className="new-pill">{fresh} new</span></>}
+        </span>
       </summary>
       <div className="stack-sm">
         <ul className="list">
-          {shown.map((i) => <li key={i.id}><MemberItemCard item={i} askCtx={askCtx} onChange={onChange} /></li>)}
+          {shown.map((i) => <li key={i.id}><MemberItemCard item={i} askCtx={askCtx} onChange={onChange} isNew={newIds.has(i.id)} /></li>)}
         </ul>
         {rows.length > PAGE && (
           <button type="button" className="btn btn-sm wl-self-start" onClick={() => setAll(!all)}>
@@ -396,8 +417,9 @@ const STATUS_LABEL: Record<RowStatus, string> = {
 const STATUS_CLASS: Partial<Record<RowStatus, string>> = { available: 'claim-none', reserved: 'claim-reserved', bought: 'claim-bought', group_open: 'claim-open', group_funded: 'claim-funded', group_bought: 'claim-bought' };
 
 /** Gifts → Groups → All items: every item shared to the group, yours included (with no claim status, A1). */
-function AllItems({ groupId, members, items, error, me, askCtx, onChange }: {
+function AllItems({ groupId, members, items, error, me, askCtx, onChange, newIds }: {
   groupId: string; members: GroupDetail['members']; items: MemberItem[] | undefined; error: unknown; me: Me | undefined; askCtx: AskCtx; onChange: () => void;
+  newIds: ReadonlySet<string>;
 }) {
   const own = useApi<OwnerItem[]>('/api/items?owner=me');
   const occ = useApi<Occasion[]>('/api/occasions');
@@ -478,7 +500,7 @@ function AllItems({ groupId, members, items, error, me, askCtx, onChange }: {
               </tr>
             </thead>
             <tbody>
-              {rows.map((r) => <AllItemsRow key={r.item.id} r={r} due={r.mine ? (ownDue.get(r.item.id) ?? null) : (r.item.occasion?.onDate ?? null)} askCtx={askCtx} onChange={onChange} />)}
+              {rows.map((r) => <AllItemsRow key={r.item.id} r={r} due={r.mine ? (ownDue.get(r.item.id) ?? null) : (r.item.occasion?.onDate ?? null)} askCtx={askCtx} onChange={onChange} isNew={!r.mine && newIds.has(r.item.id)} />)}
             </tbody>
           </table>
         )}
@@ -487,13 +509,14 @@ function AllItems({ groupId, members, items, error, me, askCtx, onChange }: {
   );
 }
 
-function AllItemsRow({ r, due, askCtx, onChange }: { r: GroupRow; due: string | null; askCtx: AskCtx; onChange: () => void }) {
+function AllItemsRow({ r, due, askCtx, onChange, isNew }: { r: GroupRow; due: string | null; askCtx: AskCtx; onChange: () => void; isNew: boolean }) {
   const s = rowStatus(r);
   const i = r.item;
   return (
-    <tr id={itemDomId(i.id)} aria-label={i.title} className={!r.mine && isTaken(r.item) ? 'is-taken' : undefined}>
+    <tr id={itemDomId(i.id)} aria-label={isNew ? `New: ${i.title}` : i.title} className={[!r.mine && isTaken(r.item) ? 'is-taken' : '', isNew ? 'is-new' : ''].join(' ').trim() || undefined}>
       <td className="ai-img"><ProductImage imageId={i.product?.imageId} size={72} /></td>
       <td data-label="Item" className="ai-title">
+        {isNew && <><span className="new-pill">New</span>{' '}</>}
         {i.productId ? <Link prefetch={false} href={`/products/${encodeURIComponent(i.productId)}`}><Trunc text={i.title} /></Link> : <Trunc text={i.title} />}
       </td>
       <td data-label="Member"><Trunc text={r.mine ? `${r.ownerName} (you)` : r.item.owner.displayName} /></td>
@@ -548,7 +571,7 @@ function RowAction({ item, askCtx, onChange }: { item: MemberItem; askCtx: AskCt
 }
 
 /** One item exactly as the view matrix allows (contract, Anonymity). */
-function MemberItemCard({ item, askCtx, onChange }: { item: MemberItem; askCtx: AskCtx; onChange: () => void }) {
+function MemberItemCard({ item, askCtx, onChange, isNew = false }: { item: MemberItem; askCtx: AskCtx; onChange: () => void; isNew?: boolean }) {
   const { run, busy, error, ok, dialog } = useAction();
   const path = `/api/items/${encodeURIComponent(item.id)}/grab`;
   const grab = (method: 'POST' | 'PATCH' | 'DELETE', body?: unknown) =>
@@ -564,7 +587,7 @@ function MemberItemCard({ item, askCtx, onChange }: { item: MemberItem; askCtx: 
   const p = `g-${item.id}`;
 
   return (
-    <article id={itemDomId(item.id)} className={`wl-item${isTaken(item) ? ' is-taken' : ''}`} aria-label={item.title}>
+    <article id={itemDomId(item.id)} className={`wl-item${isTaken(item) ? ' is-taken' : ''}${isNew ? ' is-new' : ''}`} aria-label={isNew ? `New: ${item.title}` : item.title}>
       <div className="row-between">
         <ProductImage imageId={item.product?.imageId} size={96} />
         <Trunc as="strong" text={item.title} className="grow" />
@@ -573,6 +596,7 @@ function MemberItemCard({ item, askCtx, onChange }: { item: MemberItem; askCtx: 
           : <span className={`badge claim claim-${item.funded}`}>{FUNDED[item.funded]}</span>}
       </div>
       <p className="small muted wl-meta">
+        {isNew && <><span className="new-pill">New</span>{' '}</>}
         <span className="mono">Priority {item.priority}/5</span>
         {item.mode === 'group' && <span> · Group gift{item.targetCents !== null && <> · target <span className="mono">{money(item.targetCents)}</span></>}</span>}
       </p>

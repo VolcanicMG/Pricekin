@@ -1,4 +1,13 @@
-## [0.31.1] - 2026-12-08
+## [0.32.0] - 2026-12-08
+
+### New
+
+- **Know when someone adds a gift.** When someone shares a gift to one of your groups, you get a notification (and a
+  phone push if you turned those on) naming the gift, with a link straight to it.
+- **New-gift count.** A red number next to **Groups** (and on **Gifts** in the sidebar) shows how many gifts were added
+  since you last looked. The group picker shows the count for each group.
+- **New gifts stand out.** The first time you open a group after something was added, new gifts have a gold edge and a
+  **New** tag and sit at the top of that person's list. Next time they look like everything else.
 
 ### Improved
 

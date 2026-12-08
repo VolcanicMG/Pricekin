@@ -1,6 +1,7 @@
 'use client';
 import Link from 'next/link';
 import type { ReactNode } from 'react';
+import { CountPill, newLabel, useNewGifts } from '../NewGifts';
 import { Calendar } from './Calendar';
 import { GroupsHub } from './Groups';
 import { Shopping } from './Shopping';
@@ -21,16 +22,24 @@ const TABS: { view: GiftsView; label: string; icon: ReactNode }[] = [
  * to and highlighted in My wishlist / Groups.
  */
 export function Gifts({ view, group, item }: { view: GiftsView; group: string | null; item: string | null }) {
+  const fresh = useNewGifts();
   return (
     <div className="stack">
       <h1 className="wl-title">Gifts</h1>
       <nav className="gifts-tabs" aria-label="Gifts views">
         {TABS.map((t) => (
-          <Link key={t.view} prefetch={false} href={`/gifts?view=${t.view}`} aria-current={t.view === view ? 'page' : undefined}>
+          <Link
+            key={t.view}
+            prefetch={false}
+            href={`/gifts?view=${t.view}`}
+            aria-current={t.view === view ? 'page' : undefined}
+            aria-label={t.view === 'groups' && fresh.total ? newLabel(t.label, fresh.total) : undefined}
+          >
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden focusable="false">
               {t.icon}
             </svg>
             {t.label}
+            {t.view === 'groups' && <CountPill n={fresh.total} />}
           </Link>
         ))}
       </nav>

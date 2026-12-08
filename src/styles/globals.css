@@ -635,3 +635,13 @@ section > h3.wl-title, .member-sec > summary > h3.wl-title { color: var(--pine-t
 
 /* v0.31 phone how-to under Add an item: the text takes the line, Got it wraps below on narrow screens */
 .pk-share-tip > .grow { flex-basis: 16rem; }
+
+/* v0.32 new gifts: count pill on the Groups tab / sidebar Gifts link, and the first-look NEW treatment */
+.count-pill { display: inline-grid; place-items: center; flex: none; min-width: 20px; height: 20px; padding: 0 6px; border-radius: 999px; background: var(--accent); color: var(--accent-ink); font: 700 11.5px/1 var(--font-body); font-variant-numeric: tabular-nums; }
+.side-link .count-pill { margin-left: auto; }
+.app-rail .side-link .count-pill { position: absolute; top: 2px; right: 2px; min-width: 16px; height: 16px; padding: 0 4px; font-size: 10px; }
+@media (max-width: 440px) { .gifts-tabs .count-pill { min-width: 17px; height: 17px; padding: 0 5px; font-size: 10.5px; } }
+.new-pill { display: inline-flex; align-items: center; height: 20px; padding: 0 8px; border-radius: 999px; flex: none; vertical-align: middle; background: color-mix(in srgb, var(--gold) 22%, transparent); color: var(--gold-text); font: 700 11px/1 var(--font-body); letter-spacing: 0.08em; text-transform: uppercase; }
+.wl-item.is-new { box-shadow: inset 3px 0 0 var(--gold); background: color-mix(in srgb, var(--gold) 9%, transparent); padding: 10px 10px 10px 14px; border-radius: 0 var(--r-sm) var(--r-sm) 0; }
+tr.is-new > td:first-child { box-shadow: inset 3px 0 0 var(--gold); }
+tr.is-new { background: color-mix(in srgb, var(--gold) 9%, transparent); }

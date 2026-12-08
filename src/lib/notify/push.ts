@@ -105,6 +105,8 @@ export function pushText(n: KindPayload): string {
       return cap(`${n.payload.invitedBy.displayName} invited you to ${n.payload.groupName}`);
     case 'occasion_soon':
       return cap(`${n.payload.name} is ${inDays(n.payload.days)}. Is your wishlist up to date?`);
+    case 'item_added':
+      return cap(`${n.payload.owner.displayName} added a gift in ${n.payload.groupName}: ${n.payload.title}`);
     case 'gift_reminder':
       return cap(`${n.payload.owner.displayName}'s ${n.payload.name} is ${inDays(n.payload.days)}: ${n.payload.available} gift${n.payload.available === 1 ? '' : 's'} still open`);
   }

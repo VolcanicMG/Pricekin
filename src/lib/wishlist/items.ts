@@ -3,7 +3,7 @@ import { pool, query, tx, type Db } from '@/lib/db';
 import { HttpError } from '@/lib/http/errors';
 import { arr, int, nullable, obj, opt, str, url, type Infer } from '@/lib/http/validate';
 import { enqueue, enqueueItemJob } from '@/lib/notify/notify';
-import type { Contributor, FailReason, FundedState, GrabState, ItemMode, ItemProduct, ItemStatus, ItemType, ItemTypeSource, ListingStatus, MemberItem, OwnGrab, OwnerItem } from '@/lib/types';
+import type { Contributor, FailReason, FundedState, GrabState, ItemMode, ItemProduct, ItemStatus, ItemType, ItemTypeSource, ListingStatus, MemberItem, NewGifts, OwnGrab, OwnerItem } from '@/lib/types';
 import { notFound, uuid } from './common';
 import { ITEM_UNSHARED_JOB } from './groups';
 import { itemType, refreshItemType } from './itemType';
@@ -13,6 +13,8 @@ import { cleanUrl, getDealStatsBatch, getListingStatsBatch, isRedirectLink, MAX_
 export const ITEM_REMOVED_JOB = 'wishlist.item_removed';
 /** Job: link an item's URL to a catalog product via `trackUrl`. Payload `{ itemId }`. */
 export const TRACK_ITEM_JOB = 'wishlist.track_item';
+/** Job (v0.32): tell fellow members a gift was shared to their group. Payload `{ itemId, groupIds }` (the new shares only). */
+export const ITEM_ADDED_JOB = 'wishlist.item_added';
 
 const MAX_GROUPS = 50;
 
@@ -268,14 +270,42 @@ async function memberItemsWhere(viewerId: string, where: string, params: unknown
 
 /** Active items shared to a group, as member `viewerId` sees them. 404 unless they're in the group. */
 export async function memberItems(viewerId: string, groupId: string): Promise<MemberItem[]> {
-  const [m] = await query('select 1 from group_members where group_id = $1 and user_id = $2', [groupId, viewerId]);
+  const [m] = await query<{ seen_at: Date }>('select seen_at from group_members where group_id = $1 and user_id = $2', [groupId, viewerId]);
   if (!m) throw notFound();
-  return memberItemsWhere(
+  const items = await memberItemsWhere(
     viewerId,
     `i.status = 'active' and exists (select 1 from item_groups x where x.item_id = i.id and x.group_id = $2)`,
     [groupId],
     pool,
   );
+  // v0.32: shared here after the viewer last opened this group (item_groups only; never grabs)
+  const fresh = new Set((await query<{ item_id: string }>(
+    'select item_id from item_groups where group_id = $1 and added_at > $2', [groupId, m.seen_at],
+  )).map((r) => r.item_id));
+  return items.map((i) => ({ ...i, isNew: fresh.has(i.id) }));
+}
+
+/**
+ * v0.32 badge counts: active gifts by others shared to each of the viewer's groups after they last opened it.
+ * `total` counts a gift once even when it's new in two groups. Reads item_groups/items only (never grabs).
+ */
+export async function newGifts(viewerId: string): Promise<NewGifts> {
+  const rows = await query<{ group_id: string; item_id: string }>(
+    `select x.group_id, x.item_id from item_groups x
+       join group_members gm on gm.group_id = x.group_id and gm.user_id = $1
+       join items i on i.id = x.item_id and i.status = 'active' and i.owner_id <> $1
+      where x.added_at > gm.seen_at`,
+    [viewerId],
+  );
+  const byGroup: Record<string, number> = {};
+  for (const r of rows) byGroup[r.group_id] = (byGroup[r.group_id] ?? 0) + 1;
+  return { total: new Set(rows.map((r) => r.item_id)).size, byGroup };
+}
+
+/** v0.32: the viewer opened this group; its gifts stop counting as new. 404 unless they're a member. */
+export async function markGroupSeen(viewerId: string, groupId: string): Promise<void> {
+  const rows = await query('update group_members set seen_at = now() where group_id = $1 and user_id = $2 returning 1', [groupId, viewerId]);
+  if (!rows.length) throw notFound();
 }
 
 /** Every active item visible to `viewerId` across all their groups (view matrix; never their own, A1). */
@@ -338,7 +368,10 @@ export async function createItem(ownerId: string, input: Infer<typeof createItem
     if (!input.type) {
       await refreshItemType(id, c);
     }
-    if (groupIds.length) await query('insert into item_groups (item_id, group_id) select $1, unnest($2::uuid[])', [id, groupIds], c);
+    if (groupIds.length) {
+      await query('insert into item_groups (item_id, group_id) select $1, unnest($2::uuid[])', [id, groupIds], c);
+      await enqueue(c, ITEM_ADDED_JOB, { itemId: id, groupIds });
+    }
     if (u.url) await enqueue(c, TRACK_ITEM_JOB, { itemId: id });
     return (await ownerItem(ownerId, id, c))!;
   });
@@ -386,8 +419,9 @@ export async function updateItem(ownerId: string, itemId: string, p: Infer<typeo
       const next = [...new Set(p.groupIds)];
       await assertMyGroups(ownerId, next, c);
       const dropped = await query('delete from item_groups where item_id = $1 and not (group_id = any($2::uuid[])) returning group_id', [itemId, next], c);
-      await query('insert into item_groups (item_id, group_id) select $1, unnest($2::uuid[]) on conflict do nothing', [itemId, next], c);
+      const added = await query<{ group_id: string }>('insert into item_groups (item_id, group_id) select $1, unnest($2::uuid[]) on conflict do nothing returning group_id', [itemId, next], c);
       if (dropped.length) await enqueueItemJob(c, ITEM_UNSHARED_JOB, [itemId]);
+      if (added.length) await enqueue(c, ITEM_ADDED_JOB, { itemId, groupIds: added.map((r) => r.group_id) });
     }
     return (await ownerItem(ownerId, itemId, c))!;
   });
@@ -434,13 +468,15 @@ export async function relistItem(ownerId: string, itemId: string, b: Infer<typeo
       [itemId, ownerId, b.occasionId !== undefined, b.occasionId ?? null],
       c,
     );
-    await query(
+    const shared = await query<{ group_id: string }>(
       `insert into item_groups (item_id, group_id)
        select $1, ig.group_id from item_groups ig join group_members gm on gm.group_id = ig.group_id and gm.user_id = $3
-        where ig.item_id = $2`,
+        where ig.item_id = $2
+       returning group_id`,
       [row!.id, itemId, ownerId],
       c,
     );
+    if (shared.length) await enqueue(c, ITEM_ADDED_JOB, { itemId: row!.id, groupIds: shared.map((r) => r.group_id) });
     return (await ownerItem(ownerId, row!.id, c))!;
   });
 }

@@ -379,7 +379,12 @@ type MemberItemBase = ItemFields & {
   groupIds: string[];
   /** v0.16: the owner's occasion for this item (name + "for" date), for due dates and the calendar. */
   occasion: { name: string; onDate: string } | null;
+  /** v0.32: shared to this group after the viewer last opened it (set only by the group's item list). */
+  isNew?: boolean;
 };
+
+/** v0.32 GET /api/groups/new: gifts shared to the viewer's groups since they last opened each group. */
+export type NewGifts = { total: number; byGroup: Record<string, number> };
 
 /**
  * Item as a group member sees it (view matrix). Never the viewer's own items (A1); items not
@@ -473,6 +478,8 @@ export type NotificationPayloads = {
   occasion_soon: { occasionId: string; name: string; onDate: string; days: number };
   /** v0.31: to a fellow member who can see items on someone's occasion; `available` = what their own view shows open. */
   gift_reminder: { owner: UserRef; name: string; onDate: string; days: number; available: number };
+  /** v0.32: to fellow members when someone shares a gift to a group they're in (never the owner). */
+  item_added: { itemId: string; title: string; owner: UserRef; groupId: string; groupName: string };
 };
 
 export type NotificationKind = keyof NotificationPayloads;

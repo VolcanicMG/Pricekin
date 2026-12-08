@@ -6,7 +6,7 @@ import { sendPush } from '@/lib/notify/push';
 import type { JobHandlers } from '@/lib/types';
 import { uuid } from './common';
 import { ITEM_UNSHARED_JOB } from './groups';
-import { ITEM_REMOVED_JOB, TRACK_ITEM_JOB } from './items';
+import { ITEM_ADDED_JOB, ITEM_REMOVED_JOB, TRACK_ITEM_JOB } from './items';
 import { OCCASION_LIFECYCLE_JOB, runOccasionLifecycle } from './occasions';
 import { refreshItemType } from './itemType';
 import { runOccasionReminders } from './reminders';
@@ -42,6 +42,32 @@ export const jobs: JobHandlers = {
       `i.status <> 'removed' and not exists (select 1 from item_groups ig join group_members gm on gm.group_id = ig.group_id
                                               where ig.item_id = i.id and gm.user_id = g.user_id)`,
     ),
+
+  // v0.32: one notification per fellow member, naming the first of the new groups they share; only while the item
+  // is still active and still shared there. Never the owner; suspended/pending members are skipped (deleted: notifyMany).
+  [ITEM_ADDED_JOB]: async (p) => {
+    const { itemId, groupIds } = obj({ itemId: uuid(), groupIds: arr(uuid(), { max: 100 }) })(p);
+    const rows = await query<{ user_id: string; title: string; owner_id: string; owner_name: string; group_id: string; group_name: string }>(
+      `select distinct on (gm.user_id) gm.user_id, i.title, i.owner_id, ou.display_name as owner_name, g.id as group_id, g.name as group_name
+         from items i
+         join users ou on ou.id = i.owner_id
+         join item_groups ig on ig.item_id = i.id and ig.group_id = any($2::uuid[])
+         join groups g on g.id = ig.group_id
+         join group_members gm on gm.group_id = g.id and gm.user_id <> i.owner_id
+         join users m on m.id = gm.user_id and m.status = 'active'
+        where i.id = $1 and i.status = 'active'
+        order by gm.user_id, g.name, g.id`,
+      [itemId, groupIds],
+    );
+    if (!rows.length) return;
+    await tx(async (c) => {
+      for (const r of rows) {
+        await notifyMany(c, [r.user_id], 'item_added', {
+          itemId, title: r.title, owner: { id: r.owner_id, displayName: r.owner_name }, groupId: r.group_id, groupName: r.group_name,
+        });
+      }
+    });
+  },
 
   [TRACK_ITEM_JOB]: async (p) => {
     const { itemId } = obj({ itemId: uuid() })(p);

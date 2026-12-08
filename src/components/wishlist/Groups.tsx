@@ -6,6 +6,7 @@ import { api, ApiFailure, useApi, when } from '../api';
 import { Note, useAction } from '../forms';
 import { Loading, Panel, Trunc } from '../ui';
 import { GroupView } from './GroupView';
+import { useNewGifts } from '../NewGifts';
 
 /**
  * Gifts → Groups: one header row (group picker sized to its content + New group), invitations waiting for you,
@@ -13,6 +14,7 @@ import { GroupView } from './GroupView';
  */
 export function GroupsHub({ initial, jumpTo }: { initial: string | null; jumpTo: string | null }) {
   const groups = useApi<Group[]>('/api/groups');
+  const fresh = useNewGifts();
   const router = useRouter();
   const [creating, setCreating] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
@@ -48,7 +50,11 @@ export function GroupsHub({ initial, jumpTo }: { initial: string | null; jumpTo:
         <div className="groups-bar">
           <label className="label" htmlFor="group-pick">Group</label>
           <select id="group-pick" className="select groups-pick" value={selected ?? ''} onChange={(e) => { setNotice(null); pick(e.target.value); }}>
-            {list.map((g) => <option key={g.id} value={g.id}>{g.name} · {g.memberCount} {g.memberCount === 1 ? 'member' : 'members'}</option>)}
+            {list.map((g) => (
+              <option key={g.id} value={g.id}>
+                {g.name} · {g.memberCount} {g.memberCount === 1 ? 'member' : 'members'}{fresh.byGroup[g.id] ? ` · ${fresh.byGroup[g.id]} new` : ''}
+              </option>
+            ))}
           </select>
           {!creating && <button type="button" className="btn" onClick={() => { setNotice(null); setCreating(true); }}>New group</button>}
         </div>

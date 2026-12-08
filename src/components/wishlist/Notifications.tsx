@@ -84,6 +84,15 @@ function Body({ n }: { n: Notif }) {
       return <GroupInviteAnswer n={n} />;
     case 'occasion_soon':
       return <span><strong>{n.payload.name}</strong> is {inDays(n.payload.days)}. <Link prefetch={false} href="/gifts?view=mine">Is your wishlist up to date?</Link></span>;
+    case 'item_added': {
+      const p = n.payload;
+      const href = `/gifts?view=groups&group=${encodeURIComponent(p.groupId)}&item=${encodeURIComponent(p.itemId)}`;
+      return (
+        <span>
+          <strong>{p.owner.displayName}</strong> added <Link prefetch={false} href={href}><strong>{p.title}</strong></Link> to their list in {p.groupName}.
+        </span>
+      );
+    }
     case 'gift_reminder': {
       const p = n.payload;
       return (

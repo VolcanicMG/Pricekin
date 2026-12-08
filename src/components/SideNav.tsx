@@ -5,6 +5,7 @@ import { useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNod
 import type { ThemePref } from '@/lib/theme';
 import { Bell, useUnread } from './Bell';
 import { LogoutButton } from './LogoutButton';
+import { CountPill, newLabel, useNewGifts } from './NewGifts';
 import { ThemeCycle } from './ThemeToggle';
 import { WhatsNew } from './WhatsNew';
 import type { Release } from '@/lib/whatsNew';
@@ -68,6 +69,7 @@ const subscribeCollapsed = (cb: () => void) => {
 export function SideNav({ admin, theme, version, releases, children }: { admin: boolean; theme: ThemePref; version: string; releases: Release[]; children: ReactNode }) {
   const path = usePathname();
   const unread = useUnread();
+  const fresh = useNewGifts();
   const [open, setOpen] = useState(false);
   const collapsed = useSyncExternalStore(subscribeCollapsed, readCollapsed, () => false);
   const menuBtn = useRef<HTMLButtonElement>(null);
@@ -144,9 +146,10 @@ export function SideNav({ admin, theme, version, releases, children }: { admin: 
               <ul aria-labelledby={`${navId}-${g.label}`}>
                 {g.items.map((it) => (
                   <li key={it.href}>
-                    <Link prefetch={false} href={it.href} className="side-link" aria-current={isCurrent(it.href) ? 'page' : undefined} aria-label={it.label} title={collapsed ? undefined : it.label} data-tip={it.label} onClick={() => setOpen(false)}>
+                    <Link prefetch={false} href={it.href} className="side-link" aria-current={isCurrent(it.href) ? 'page' : undefined} aria-label={it.href === '/gifts' ? newLabel(it.label, fresh.total) : it.label} title={collapsed ? undefined : it.label} data-tip={it.label} onClick={() => setOpen(false)}>
                       <Icon name={it.icon} />
                       <span className="trunc side-label" aria-hidden>{it.label}</span>
+                      {it.href === '/gifts' && <CountPill n={fresh.total} />}
                     </Link>
                   </li>
                 ))}
