@@ -26,13 +26,16 @@ export function ShareTip() {
   useEffect(() => {
     let seen = false;
     try { seen = localStorage.getItem(SEEN_KEY) === '1'; } catch { /* storage blocked */ }
+    // dismissed: leave the browser's own install banner alone and never come back
+    if (seen) return;
     // eslint-disable-next-line react-hooks/set-state-in-effect -- navigator/matchMedia exist only after hydration
-    if (!seen) setKind(detect());
+    setKind(detect());
+    // usually fired before this mounts; when it isn't, the browser's prompt becomes our Install button
     const onPrompt = (e: Event) => {
       e.preventDefault();
       setInstall(e as InstallPrompt);
     };
-    const onInstalled = () => setKind('android-app');
+    const onInstalled = () => setKind((k) => (k ? 'android-app' : k));
     addEventListener('beforeinstallprompt', onPrompt);
     addEventListener('appinstalled', onInstalled);
     return () => {
@@ -45,6 +48,7 @@ export function ShareTip() {
   const dismiss = () => {
     try { localStorage.setItem(SEEN_KEY, '1'); } catch { /* storage blocked */ }
     setKind(null);
+    setInstall(null);
   };
 
   return (

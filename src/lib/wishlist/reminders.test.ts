@@ -74,6 +74,15 @@ describe('occasion reminders (v0.31)', () => {
     expect((await notes(owner, 'occasion_soon')).map((n) => n.payload.days)).toEqual([3]);
   });
 
+  it('set 7 days out: no 14-day reminder the day before the 5-day one; nothing on the day itself', async () => {
+    const { owner } = await family('2031-07-15');
+    for (const d of ['2031-07-08', '2031-07-09', '2031-07-10', '2031-07-15']) await runOccasionReminders(at(d));
+    expect((await notes(owner, 'occasion_soon')).map((n) => n.payload.days)).toEqual([5]);
+    const { owner: late } = await family('2031-08-15');
+    await runOccasionReminders(at('2031-08-15'));
+    expect(await notes(late, 'occasion_soon')).toHaveLength(0);
+  });
+
   it('no reminder for a giver with nothing left to get, or a suspended one', async () => {
     const { fan, other, a } = await family('2031-06-15');
     const b = (await query<{ id: string }>(`select id from items where title = 'B' and occasion_id = (select occasion_id from items where id = $1)`, [a.id]))[0]!;

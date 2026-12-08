@@ -8,7 +8,7 @@ import { query, tx, type Db } from '@/lib/db';
 import { HttpError } from '@/lib/http/errors';
 import type { AiStoreSearchConfig, FindStoresStatus, StoreSearch, StoreSuggestion } from '@/lib/types';
 import type { Extracted } from './adapters/types';
-import { AI_TURN_MS, EXTRACT_TIMEOUT_MS, MAX_AI_CANDIDATES, STORE_SEARCH_TTL_DAYS } from './caps';
+import { AI_FIND_JOB_TIMEOUT_MS, AI_TURN_MS, EXTRACT_TIMEOUT_MS, MAX_AI_CANDIDATES, STORE_SEARCH_TTL_DAYS } from './caps';
 import { cleanText } from './clean';
 import { amazonUnread, cleanUrl, hasAffiliateParams, isRedirectLink, retailerOf, storeNameOf } from './cleanUrl';
 import { instanceCurrency } from './currency';
@@ -65,7 +65,8 @@ export function buildRequest(p: ProductFacts, hosts: string[], cfg: AiStoreSearc
   ].join('\n');
   return {
     model: cfg.model,
-    max_tokens: 8000,
+    // also covers adaptive thinking at medium effort; billed only as used
+    max_tokens: 16000,
     output_config: { effort: 'medium' },
     system: systemPrompt(cfg.country, currency),
     messages: [{ role: 'user', content: record }],
@@ -187,6 +188,7 @@ export async function requestStoreSearch(requested: string, userId: string): Pro
   return tx(async (c) => {
     // serialises the count-then-insert so the caps hold under concurrent requests
     await query("select pg_advisory_xact_lock(hashtext('pricekin:ai_find'))", [], c);
+    await expireStale(c);
     const [open] = await query<{ id: string }>(
       "select id from store_searches where user_id = $1 and product_id = $2 and state in ('pending', 'searching', 'checking') limit 1",
       [userId, productId],
@@ -236,7 +238,7 @@ const setState = (id: string, from: string[], to: Record<string, unknown>) => {
  */
 export async function runStoreSearch(searchId: string, signal: AbortSignal, deps: FindStoresDeps): Promise<void> {
   const [s] = await query<{ user_id: string; product_id: string }>(
-    "update store_searches set state = 'searching' where id = $1 and state = 'pending' returning user_id, product_id",
+    "update store_searches set state = 'searching', started_at = now() where id = $1 and state = 'pending' returning user_id, product_id",
     [searchId],
   );
   if (!s) return;
@@ -324,8 +326,24 @@ async function toDto(r: Row): Promise<StoreSearch> {
 
 const COLS = 'id, state, found, checked, unmatched, fail_reason';
 
+/**
+ * Ends lookups whose worker died (crash, watchdog exit, rollback parking the job) as `failed/interrupted`, so they
+ * stop blocking a new lookup and the UI stops polling: running past the job's time box (+1 min), or still queued
+ * after an hour (AI lookups run one at a time per worker, so a short queue is normal).
+ */
+export async function expireStale(db?: Db): Promise<void> {
+  await query(
+    `update store_searches set state = 'failed', fail_reason = 'interrupted'
+      where (state in ('searching', 'checking') and started_at < now() - make_interval(secs => $1))
+         or (state = 'pending' and created_at < now() - interval '1 hour')`,
+    [AI_FIND_JOB_TIMEOUT_MS / 1000 + 60],
+    db,
+  );
+}
+
 /** v0.31 `GET /api/products/:id/find-stores/:searchId`: the caller's own lookup (anyone else's, or expired: 404). */
 export async function readStoreSearch(searchId: string, userId: string): Promise<StoreSearch> {
+  await expireStale();
   const [r] = await query<Row>(`select ${COLS} from store_searches where id = $1 and user_id = $2 and created_at > now() - make_interval(days => $3)`, [searchId, userId, STORE_SEARCH_TTL_DAYS]);
   if (!r) throw new HttpError('not_found');
   return toDto(r);
@@ -336,6 +354,7 @@ export async function storeSearchStatus(requested: string, userId: string): Prom
   const productId = await productOr404(requested);
   const cfg = await getAiConfig();
   if (!(await enabled(cfg))) return { enabled: false, remainingToday: 0, latest: null };
+  await expireStale();
   const [r] = await query<Row>(
     `select ${COLS} from store_searches where user_id = $1 and product_id = $2 and state <> 'cancelled'
        and created_at > now() - make_interval(days => $3) order by created_at desc, id desc limit 1`,
@@ -353,5 +372,6 @@ export async function cancelStoreSearch(searchId: string, userId: string): Promi
 
 /** Hourly (with the image sweep): lookups and their suggestions go after STORE_SEARCH_TTL_DAYS. */
 export async function sweepStoreSearches(): Promise<void> {
+  await expireStale();
   await query('delete from store_searches where created_at < now() - make_interval(days => $1)', [STORE_SEARCH_TTL_DAYS]);
 }

@@ -1,7 +1,7 @@
 import { setTimeout as sleep } from 'node:timers/promises';
 import { pool, tx } from '@/lib/db';
 import {
-  JOB_TIMEOUT_MS, JOB_TIMEOUTS_MS, LISTING_LEASE_MS, SHUTDOWN_GRACE_MS, WORKER_CONCURRENCY, WORKER_IDLE_MS,
+  JOB_TIMEOUT_MS, JOB_TIMEOUTS_MS, LISTING_LEASE_MS, SHUTDOWN_GRACE_MS, SOLO_KINDS, WORKER_CONCURRENCY, WORKER_IDLE_MS,
 } from '@/lib/ingest/caps';
 import { checkListing } from '@/lib/ingest/check';
 import { safeMessage } from '@/lib/ingest/errors';
@@ -34,17 +34,19 @@ export type WorkerOpts = {
  * Claims one due job (or one whose lock went stale). A job already at MAX_ATTEMPTS (its runner
  * died mid-job) is parked as dead (`run_at = infinity`) instead of run again.
  * @param exclude Ids still running in this process (a hung handler must not be re-run concurrently).
+ * @param skipKinds Kinds not to claim now (a one-at-a-time kind already running here).
  * @returns The job to run, `'parked'` if one was parked, or null when the queue is idle.
  */
-export async function claimJob(exclude: string[] = []): Promise<Job | 'parked' | null> {
+export async function claimJob(exclude: string[] = [], skipKinds: string[] = []): Promise<Job | 'parked' | null> {
   return tx(async (c) => {
     const { rows } = await c.query<Job>(
       `select id, kind, payload, attempts, dedupe_key from jobs
         where run_at <= now() and (locked_at is null or locked_at < now() - $1::interval) and id <> all($2::bigint[])
+          and kind <> all($3::text[])
         order by run_at, id
         limit 1
         for update skip locked`,
-      [STALE_LOCK, exclude],
+      [STALE_LOCK, exclude, skipKinds],
     );
     const job = rows[0];
     if (!job) return null;
@@ -87,7 +89,7 @@ export async function claimListings(n: number, busy: string[]): Promise<{ id: st
 }
 
 /** Runs one job under a time box: delete on success; back off or park on failure; on shutdown release it unspent. */
-async function runJob(job: Job, registry: Readonly<JobHandlers>, recurring: Recurring, signal: AbortSignal, released: { done: boolean }, timeoutMs: number, running: Set<string>): Promise<void> {
+async function runJob(job: Job, registry: Readonly<JobHandlers>, recurring: Recurring, signal: AbortSignal, released: { done: boolean }, timeoutMs: number, running: Map<string, string>): Promise<void> {
   const handler = registry[job.kind];
   const ctl = new AbortController();
   const onAbort = () => ctl.abort();
@@ -97,7 +99,7 @@ async function runJob(job: Job, registry: Readonly<JobHandlers>, recurring: Recu
     if (!handler) throw new Error(`no handler for job kind "${job.kind}"`);
     // race the handler against the time box: one that ignores its signal still frees the slot
     const work = Promise.resolve().then(() => handler(job.payload, ctl.signal));
-    running.add(job.id);
+    running.set(job.id, job.kind);
     void work.catch(() => {}).finally(() => running.delete(job.id));
     await Promise.race([
       work,
@@ -165,7 +167,7 @@ export async function runWorker(signal: AbortSignal, o: WorkerOpts = {}): Promis
   const idleMs = o.idleMs ?? WORKER_IDLE_MS;
   const grace = o.graceMs ?? SHUTDOWN_GRACE_MS;
   const jobTimeout = (kind: string) => o.jobTimeoutMs ?? (Object.hasOwn(JOB_TIMEOUTS_MS, kind) ? JOB_TIMEOUTS_MS[kind] : undefined) ?? JOB_TIMEOUT_MS;
-  const running = new Set<string>();
+  const running = new Map<string, string>(); // job id -> kind, until its handler settles
   const check = o.check ?? ((id, s) => checkListing(id, s));
 
   const inflight = new Set<Promise<void>>();
@@ -191,7 +193,8 @@ export async function runWorker(signal: AbortSignal, o: WorkerOpts = {}): Promis
         await ensureRecurring(recurring);
       }
       while (inflight.size < concurrency && !signal.aborted) {
-        const job = await claimJob([...running]);
+        const kinds = [...running.values()];
+        const job = await claimJob([...running.keys()], SOLO_KINDS.filter((k) => kinds.includes(k)));
         if (!job) break;
         claimed++;
         if (job === 'parked') continue;

@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { pool, query } from '@/lib/db';
-import { runWorker } from './loop';
+import { claimJob, runWorker } from './loop';
 
 afterAll(() => pool.end());
 beforeEach(async () => {
@@ -106,6 +106,14 @@ describe('jobs', () => {
     await query("update jobs set attempts = 5, locked_at = now() - interval '1 hour' where id = $1", [id]);
     await withWorker({ registry: { 'test.k': async () => {} } }, async () => (await job(id))!.last_error !== null);
     expect((await job(id))!.last_error).toMatch(/max attempts/);
+  });
+
+  it('a one-at-a-time kind already running here is not claimed again; other kinds still are', async () => {
+    await enqueue('test.solo');
+    const other = await enqueue('test.k');
+    const got = await claimJob([], ['test.solo']);
+    expect(got !== 'parked' && got?.id).toBe(other);
+    expect(await claimJob([other], ['test.solo'])).toBeNull();
   });
 
   it('calls onTick on every pass, even while idle', async () => {

@@ -44,5 +44,7 @@ export const WORKER_IDLE_MS = 2000;
 export const JOB_TIMEOUT_MS = 60_000;
 /** Job kinds with a longer time box than JOB_TIMEOUT_MS. */
 export const JOB_TIMEOUTS_MS: Readonly<Record<string, number>> = { 'catalog.ai_find_stores': AI_FIND_JOB_TIMEOUT_MS };
+/** Job kinds that run one at a time per worker, so minutes-long AI lookups never take every slot from pushes and checks. */
+export const SOLO_KINDS: readonly string[] = ['catalog.ai_find_stores'];
 export const SHUTDOWN_GRACE_MS = 10_000;
 

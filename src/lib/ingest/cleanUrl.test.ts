@@ -194,6 +194,10 @@ describe('v0.22 Amazon product pages', () => {
 describe('v0.30 storeNameOf (item form "Where")', () => {
   it('reduces a link to its store domain without fetching', () => {
     expect(storeNameOf('https://us.shop.xreal.com/products/xreal-1s')).toBe('xreal.com');
+    // v0.31: shops on a hosted platform stay distinct
+    expect(storeNameOf('https://acme.myshopify.com/products/x')).toBe('acme.myshopify.com');
+    expect(storeNameOf('https://other.myshopify.com/products/x')).toBe('other.myshopify.com');
+    expect(storeNameOf('https://www.etsy.com/listing/1')).toBe('etsy.com');
     expect(storeNameOf('https://www.amazon.com/dp/B0ABCDEFGH')).toBe('amazon.com');
     expect(storeNameOf('https://amazon.com/')).toBe('amazon.com');
     expect(storeNameOf('https://www.etsy.com/listing/1')).toBe('etsy.com');

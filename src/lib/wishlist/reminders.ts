@@ -14,7 +14,8 @@ type Due = { id: string; owner_id: string; owner_name: string; name: string; on_
 
 /**
  * v0.31: "{occasion} is in N days", 14 and 5 days before (in the owner's timezone), once per occasion date and window.
- * A window that had already passed when the occasion was set is skipped, never sent late.
+ * Each window spans 5 days (10–14 and 1–5 days left); one that had already passed when the occasion was set is skipped,
+ * never sent late, and nothing goes out on the day itself.
  * - Owner: a nudge to check their list. Built from the occasion alone; never reads grabs (A1, A7).
  * - Givers: active fellow members who can see items on it, with how many they can still get, counted from
  *   their own view (`visibleMemberItems`), so it tells them nothing new. Nothing left for them → no reminder.
@@ -28,8 +29,9 @@ export async function runOccasionReminders(now: Date): Promise<number> {
        join users u on u.id = o.owner_id and u.status = 'active'
        left join pg_timezone_names z on z.name = u.tz
        cross join lateral (select o.on_date - ($1::timestamptz at time zone coalesce(z.name, 'UTC'))::date as days) d
-       cross join lateral (select min(x)::int as win from unnest($2::int[]) x where d.days <= x) w
-      where d.days >= 0 and w.win is not null
+       -- each window is its own 5 days (14: 10..14 days left, 5: 1..5), so two never land back to back
+       cross join lateral (select min(x)::int as win from unnest($2::int[]) x where d.days <= x and d.days > x - 5) w
+      where w.win is not null
         and not exists (select 1 from occasion_reminders r where r.occasion_id = o.id and r.on_date = o.on_date and r.window_days = w.win)
       order by o.on_date, o.id`,
     [now, REMINDER_WINDOWS],

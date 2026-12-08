@@ -176,9 +176,14 @@ export function storeNameOf(raw: string): string | null {
   const host = u.hostname.toLowerCase().replace(/\.$/, '');
   const labels = host.split('.');
   if (labels.length < 2 || /^[\d.]+$|^\[|:/.test(host) || /^(localhost|local|internal|lan)$/.test(labels.at(-1)!)) return null;
-  const keep = labels.length > 2 && labels.at(-1)!.length === 2 && SLD.has(labels.at(-2)!) ? 3 : 2;
+  let keep = labels.length > 2 && labels.at(-1)!.length === 2 && SLD.has(labels.at(-2)!) ? 3 : 2;
+  // v0.31: on a shared shop platform the shop is the subdomain (`acme.myshopify.com` ≠ `other.myshopify.com`)
+  if (labels.length > keep && PLATFORMS.has(labels.slice(-keep).join('.'))) keep++;
   return labels.slice(-keep).join('.').slice(0, 100);
 }
+
+// hosted-shop platforms where every store is its own subdomain
+const PLATFORMS = new Set(['myshopify.com', 'wixsite.com', 'square.site', 'bigcartel.com', 'ecwid.com', 'storenvy.com']);
 
 const AMAZON_STORE = /(^|\.)amazon\.[a-z.]{2,6}$|^(www\.)?amzn\.com$/;
 const ASIN_PATH = /\/(?:dp|gp\/product|gp\/aw\/d)\/([A-Za-z0-9]{10})(?:[/?#]|$)/;

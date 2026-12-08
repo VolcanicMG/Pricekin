@@ -10,7 +10,9 @@ create table store_searches (
   checked     int not null default 0 check (checked between 0 and 8),
   unmatched   int not null default 0 check (unmatched between 0 and 8),
   fail_reason text check (fail_reason in ('ai', 'search', 'refused', 'interrupted')),
-  created_at  timestamptz not null default now()
+  created_at  timestamptz not null default now(),
+  -- set when the job takes it (pending -> searching); a run past the job's time box died with its worker
+  started_at  timestamptz
 );
 create index store_searches_user_idx on store_searches (user_id, created_at);
 create index store_searches_created_idx on store_searches (created_at);

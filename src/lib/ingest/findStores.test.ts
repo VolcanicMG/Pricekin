@@ -264,4 +264,15 @@ describe('v0.31 find other stores (endpoint + job)', () => {
     const other = await user();
     expect((await call(searchRoute.DELETE, other, { method: 'DELETE', params: { id: p, searchId: r.json.id } })).status).toBe(404);
   });
+
+  it('a lookup whose worker died ends as interrupted and no longer blocks a new one', async () => {
+    const [u, p] = [await user(), await product()];
+    const r = await start(u, p);
+    await query("update store_searches set state = 'searching', started_at = now() - interval '10 minutes' where id = $1", [r.json.id]);
+    expect((await read(u, p, r.json.id)).json).toMatchObject({ state: 'failed', failReason: 'interrupted' });
+    expect((await start(u, p)).json.id).not.toBe(r.json.id);
+    // a fresh run is left alone
+    await query("update store_searches set state = 'searching', started_at = now() where id = $1", [r.json.id]);
+    expect((await read(u, p, r.json.id)).json.state).toBe('searching');
+  });
 });
