@@ -1,3 +1,10 @@
+## [0.31.1] - 2026-12-08
+
+### Improved
+
+- **Notifications mark themselves read.** Opening Notifications marks what you see as read, so the bell clears on its
+  own. New ones keep their dot until you leave the page; the "Mark all read" button is gone.
+
 ## [0.31.0] - 2026-12-08
 
 ### New

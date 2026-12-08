@@ -654,6 +654,7 @@ A second deployment target next to Compose: one image on a Podstead server (mode
   - **Retention.** Lookups and suggestions go after 7 days (hourly with the image sweep); account deletion removes them.
 - **Types.** `NotificationPayloads` gains `occasion_soon` and `gift_reminder`; `SecretName` gains `ai_key`; new `AiModel`, `AiStoreSearchConfig`, `AiAdminView`, `StoreSuggestion`, `StoreSearch`, `FindStoresStatus`.
 - **Rollback.** Migrations 024/025 only add tables and widen the notification kind check, so the v0.30 image runs on the v0.31 schema (reminder notifications already sent show blank in its inbox).
+- **v0.31.1 (Ethan, 12-08): opening Notifications reads them.** "When someone looks at the notifications, automatically mark all as read." Once per visit, after the first load, the page posts `/api/notifications/read` with the ids of the unread ones it rendered (`{ all: true }` when the list is at its 100 cap, so older unread ones can't keep the bell lit); anything arriving meanwhile stays unread. The dots stay for that visit; the bell clears at once (`NOTIFS_CHANGED`). The "Mark all read" button is removed; the endpoint is unchanged.
 
 ## Definition of done (every role)
 Own colocated tests green, `npm run typecheck` + `npm run lint` clean, gitreach_finish verdict in the `done` message. UI: no text overflow at the longest real string at 320 px wide; axe clean; signature-ui style.

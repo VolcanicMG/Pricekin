@@ -1,6 +1,6 @@
 'use client';
 import Link from 'next/link';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { Notification as Notif, VapidKey } from '@/lib/types';
 import { api, ApiFailure, money, useApi, when } from '../api';
 import { Note, useAction } from '../forms';
@@ -10,23 +10,24 @@ const inDays = (d: number) => (d <= 0 ? 'today' : d === 1 ? 'tomorrow' : `in ${d
 
 export function Notifications() {
   const notifs = useApi<Notif[]>('/api/notifications');
-  const { run, busy, error, dialog } = useAction();
   const unread = (notifs.data ?? []).filter((n) => !n.readAt).length;
+  const marked = useRef(false);
+
+  // Opening the page reads them: mark exactly what was shown (anything arriving meanwhile stays unread). The dots
+  // stay for this visit so the new ones are still easy to spot; the bell clears at once.
+  useEffect(() => {
+    const list = notifs.data;
+    if (!list || marked.current) return;
+    marked.current = true;
+    const ids = list.filter((n) => !n.readAt).map((n) => n.id);
+    if (!ids.length) return;
+    // the list is the newest 100: at the cap, older unread ones would keep the bell lit forever
+    void api('/api/notifications/read', { method: 'POST', body: list.length >= 100 ? { all: true } : { ids } }).catch(() => {});
+  }, [notifs.data]);
+
   return (
     <div className="stack">
-      <div className="row-between">
-        <h1 style={{ margin: 0 }}>Notifications</h1>
-        <button
-          type="button"
-          className="btn btn-sm"
-          disabled={busy || unread === 0}
-          onClick={() => void run(() => api('/api/notifications/read', { method: 'POST', body: { all: true } })).then((ok) => { if (ok) void notifs.reload(); })}
-        >
-          Mark all read
-        </button>
-      </div>
-      <Note error={error} />
-      {dialog}
+      <h1 style={{ margin: 0 }}>Notifications</h1>
       <div className="grid-2">
         <Panel title={unread ? `Inbox · ${unread} unread` : 'Inbox'}>
           <Note error={notifs.error} />
