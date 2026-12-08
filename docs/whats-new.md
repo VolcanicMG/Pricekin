@@ -1,3 +1,30 @@
+## [0.31.0] - 2026-12-08
+
+### New
+
+- **Add from your phone's share sheet.** On Android, with Pricekin installed as an app, share a product page to
+  Pricekin and it opens your wishlist with the link filled in, ready for "Fill in details". A short how-to under
+  **Add an item** on your phone shows the steps (and an **Install** button when your browser offers one). iPhones
+  don't support sharing to web apps yet, so there it shows how to copy and paste the link instead.
+- **Gift reminders.** 14 and 5 days before an occasion, its owner gets a nudge to check their wishlist, and the people
+  who can see that list hear how many gifts on it are still open.
+- **Find other stores.** On a product page, ask AI to look for the same product at other stores. Pricekin opens every
+  link itself and shows only pages that are really this product, with their price. Tap **Track** on the ones you want.
+  Only you see the results.
+
+### Improved
+
+- The background worker now restarts itself if it ever gets stuck, so price checks and reminders keep running.
+
+### For admins
+
+- **AI store search** in Admin → Integrations: off until you turn it on and add an Anthropic API key. Choose the model
+  (Opus 5.5 by default), shoppers' country and daily limits (10 per member, 50 in all by default). Each look-up costs a
+  few cents to about $0.30 on your Anthropic account. Only the product's title, brand, model, barcode and store names
+  are sent. **Test** checks the key.
+- The API key is stored encrypted and can't be read back. Changing it or the settings needs your password and is
+  recorded in the audit log.
+
 ## [0.30.0] - 2026-12-07
 
 ### New
