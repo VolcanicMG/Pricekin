@@ -76,6 +76,8 @@ export async function vapidPublicKey(): Promise<string | null> {
   return r?.k ?? null;
 }
 
+const inDays = (d: number) => (d <= 0 ? 'today' : d === 1 ? 'tomorrow' : `in ${d} days`);
+
 const cap = (s: string) => (s.length > TEXT_MAX ? `${s.slice(0, TEXT_MAX - 1)}…` : s);
 
 /** Plain push text per kind. Payloads never carry grab info for owners (A7); emails never leave. */
@@ -101,6 +103,10 @@ export function pushText(n: KindPayload): string {
       return cap(`${n.payload.mintedBy.displayName} created an account invite`);
     case 'group_invited':
       return cap(`${n.payload.invitedBy.displayName} invited you to ${n.payload.groupName}`);
+    case 'occasion_soon':
+      return cap(`${n.payload.name} is ${inDays(n.payload.days)}. Is your wishlist up to date?`);
+    case 'gift_reminder':
+      return cap(`${n.payload.owner.displayName}'s ${n.payload.name} is ${inDays(n.payload.days)}: ${n.payload.available} gift${n.payload.available === 1 ? '' : 's'} still open`);
   }
 }
 

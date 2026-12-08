@@ -447,6 +447,10 @@ export type NotificationPayloads = {
   invite_minted: { inviteId: string; mintedBy: UserRef; maxUses: number; expiresAt: string; emailBound: boolean };
   /** v0.28: to an existing user a group admin invited; Accept/Decline (deleted once resolved). */
   group_invited: { invitationId: string; groupId: string; groupName: string; invitedBy: UserRef };
+  /** v0.31: to the owner, 14 and 5 days before their occasion. Nothing about grabs (A7). */
+  occasion_soon: { occasionId: string; name: string; onDate: string; days: number };
+  /** v0.31: to a fellow member who can see items on someone's occasion; `available` = what their own view shows open. */
+  gift_reminder: { owner: UserRef; name: string; onDate: string; days: number; available: number };
 };
 
 export type NotificationKind = keyof NotificationPayloads;

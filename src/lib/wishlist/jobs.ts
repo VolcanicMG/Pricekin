@@ -9,6 +9,7 @@ import { ITEM_UNSHARED_JOB } from './groups';
 import { ITEM_REMOVED_JOB, TRACK_ITEM_JOB } from './items';
 import { OCCASION_LIFECYCLE_JOB, runOccasionLifecycle } from './occasions';
 import { refreshItemType } from './itemType';
+import { runOccasionReminders } from './reminders';
 import { trackUrl } from './seams';
 
 const itemIds = obj({ itemIds: arr(uuid(), { max: 1000 }) }); // enqueueItemJob batches at 1000
@@ -70,7 +71,9 @@ export const jobs: JobHandlers = {
 
 
   [OCCASION_LIFECYCLE_JOB]: async () => {
-    await runOccasionLifecycle(new Date());
+    const now = new Date();
+    await runOccasionLifecycle(now);
+    await runOccasionReminders(now);
   },
 
   [PUSH_JOB]: async (p, signal) => sendPush(obj({ id: uuid() })(p).id, signal),

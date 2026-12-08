@@ -6,6 +6,8 @@ import { api, ApiFailure, money, useApi, when } from '../api';
 import { Note, useAction } from '../forms';
 import { Empty, Loading, Panel } from '../ui';
 
+const inDays = (d: number) => (d <= 0 ? 'today' : d === 1 ? 'tomorrow' : `in ${d} days`);
+
 export function Notifications() {
   const notifs = useApi<Notif[]>('/api/notifications');
   const { run, busy, error, dialog } = useAction();
@@ -79,6 +81,17 @@ function Body({ n }: { n: Notif }) {
       return <span><strong>{n.payload.displayName}</strong> ({n.payload.email}) is waiting for approval. <Link prefetch={false} href="/admin/users">Review</Link></span>;
     case 'group_invited':
       return <GroupInviteAnswer n={n} />;
+    case 'occasion_soon':
+      return <span><strong>{n.payload.name}</strong> is {inDays(n.payload.days)}. <Link prefetch={false} href="/gifts?view=mine">Is your wishlist up to date?</Link></span>;
+    case 'gift_reminder': {
+      const p = n.payload;
+      return (
+        <span>
+          <strong>{p.owner.displayName}</strong>&apos;s {p.name} is {inDays(p.days)}: {p.available} gift{p.available === 1 ? '' : 's'} on their list still open.{' '}
+          <Link prefetch={false} href="/gifts?view=groups">See their list</Link>
+        </span>
+      );
+    }
     case 'invite_minted':
       return (
         <span>
