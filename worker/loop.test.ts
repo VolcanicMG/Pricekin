@@ -108,6 +108,12 @@ describe('jobs', () => {
     expect((await job(id))!.last_error).toMatch(/max attempts/);
   });
 
+  it('calls onTick on every pass, even while idle', async () => {
+    let ticks = 0;
+    await withWorker({ registry: {}, onTick: () => void ticks++ }, async () => ticks >= 3);
+    expect(ticks).toBeGreaterThanOrEqual(3);
+  });
+
   it('on shutdown aborts the handler and leaves the job unlocked, queued, attempt not spent', async () => {
     const id = await enqueue('test.slow');
     let started = false;

@@ -26,6 +26,8 @@ export type WorkerOpts = {
   jobTimeoutMs?: number;
   /** Listing check; defaults to `checkListing`. */
   check?: (listingId: string, signal: AbortSignal) => Promise<void>;
+  /** Called at the top of every loop pass (liveness: heartbeat + stall watchdog in `index.ts`). */
+  onTick?: () => void;
 };
 
 /**
@@ -181,6 +183,7 @@ export async function runWorker(signal: AbortSignal, o: WorkerOpts = {}): Promis
   };
 
   while (!signal.aborted) {
+    o.onTick?.();
     let claimed = 0;
     try {
       if (Date.now() - lastEnsure > 30_000) {
