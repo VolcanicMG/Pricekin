@@ -97,6 +97,8 @@ export async function eraseAccount(userId: string, actorId: string, ipPrefix: st
   // v0.30: their "Add another store" links and link previews
   await query('delete from user_store_links where user_id = $1', [userId], c);
   await query('delete from link_previews where user_id = $1', [userId], c);
+  // v0.31: their AI store look-ups and suggestions
+  await query('delete from store_searches where user_id = $1', [userId], c);
   await revokeInvitesBy({ createdBy: userId }, c);
   await removeAllItemsForUser(userId, c);
   await leaveAllGroups(userId, c);

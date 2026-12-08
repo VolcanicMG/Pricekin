@@ -1,7 +1,8 @@
 'use client';
 import { useRouter } from 'next/navigation';
-import { AMAZON_RETAILER } from '@/lib/ingest/cleanUrl';
-import type { DealStats as Deal, ManualEntry, Me, MyListingRow, ProductPage, Watch } from '@/lib/types';
+import { useEffect, useState } from 'react';
+import { AMAZON_RETAILER, storeNameOf } from '@/lib/ingest/cleanUrl';
+import type { DealStats as Deal, FindStoresStatus, ManualEntry, Me, MyListingRow, ProductPage, StoreSearch, Watch } from '@/lib/types';
 import { api, ApiFailure, money, useApi, when } from '../api';
 import { Field, Note, useAction } from '../forms';
 import { usePricePoll } from '../usePricePoll';
@@ -211,6 +212,7 @@ function Listings({ product, reload }: { product: ProductPage; reload: () => Pro
     <Panel title="Retailers" className="retailers">
       <ul className="list">{product.listings.map(row)}</ul>
       <AddStore productId={product.id} onAdded={reload} />
+      <FindStores product={product} onAdded={reload} />
       <FindAt product={product} />
       <Note error={act.error} ok={act.ok} />
       {act.dialog}
@@ -249,6 +251,111 @@ function AddStore({ productId, onAdded }: { productId: string; onAdded: () => Pr
       <Note error={error} ok={ok} />
       {dialog}
     </form>
+  );
+}
+
+const RUNNING = new Set<StoreSearch['state']>(['pending', 'searching', 'checking']);
+const FAILED: Record<NonNullable<StoreSearch['failReason']>, string> = {
+  ai: "The store search didn't work this time. Try again later.",
+  search: "Web search wasn't available. Try again later.",
+  refused: "The AI wouldn't search for this product.",
+  interrupted: 'The search was interrupted. Try again.',
+};
+// a store key for "already on this product": us.shop.xreal.com and xreal.com are the same store
+const storeKey = (host: string) => storeNameOf(`https://${host}`) ?? host;
+
+/**
+ * v0.31 "Find other stores" (shown only when an admin turned it on): asks the worker to have Claude look for this
+ * product at other stores; Pricekin reads each link itself and lists only pages that match, with their price.
+ * Track sends a suggestion through "Add another store" (`POST /api/products/:id/listings`). Suggestions are the
+ * caller's alone. Progress is polled every 2 s (paused in a hidden tab) and announced politely.
+ */
+function FindStores({ product, onAdded }: { product: ProductPage; onAdded: () => Promise<void> }) {
+  const base = `/api/products/${encodeURIComponent(product.id)}/find-stores`;
+  const status = useApi<FindStoresStatus>(base);
+  const [search, setSearch] = useState<StoreSearch | null>(null);
+  const start = useAction();
+  const track = useAction();
+  const cur = search ?? status.data?.latest ?? null;
+  const running = !!cur && RUNNING.has(cur.state);
+  const curId = cur?.id;
+  const reloadStatus = status.reload;
+
+  useEffect(() => {
+    if (!running || !curId) return;
+    let stop = false;
+    const t = setInterval(() => {
+      if (document.visibilityState === 'hidden') return;
+      void api<StoreSearch>(`${base}/${encodeURIComponent(curId)}`).then((s) => {
+        if (stop) return;
+        setSearch(s);
+        if (!RUNNING.has(s.state)) void reloadStatus();
+      }, () => {});
+    }, 2000);
+    return () => {
+      stop = true;
+      clearInterval(t);
+    };
+  }, [running, curId, base, reloadStatus]);
+
+  if (!status.data?.enabled) return null;
+  const have = new Set(product.listings.map((l) => storeKey(l.retailer)));
+  const shown = cur?.state === 'done' ? cur.suggestions.filter((x) => !have.has(storeKey(x.retailer))) : [];
+  const left = status.data.remainingToday;
+  return (
+    <div className="stack-sm find-stores">
+      <div className="row" style={{ gap: 8 }}>
+        <button type="button" className="btn btn-sm" disabled={running || start.busy || left <= 0} onClick={() => void start.run(async () => {
+          const { id } = await api<{ id: string }>(base, { method: 'POST' });
+          setSearch(await api<StoreSearch>(`${base}/${encodeURIComponent(id)}`));
+        })}>Find other stores</button>
+        {running && (
+          <button type="button" className="btn-link small" onClick={() => void start.run(async () => {
+            await api(`${base}/${encodeURIComponent(cur.id)}`, { method: 'DELETE' });
+            setSearch(null);
+            await status.reload();
+          })}>Cancel</button>
+        )}
+        <span className="hint">{left > 0 ? `${left} look-up${left === 1 ? '' : 's'} left today` : 'No look-ups left today'}</span>
+      </div>
+      <div aria-live="polite" className="small">
+        {cur && running && (
+          <span className="muted row" style={{ gap: 6 }}>
+            <Spinner /> {cur.state === 'checking' ? `Checking ${cur.found} link${cur.found === 1 ? '' : 's'}… (${cur.checked} of ${cur.found})` : 'Searching stores…'}
+          </span>
+        )}
+        {cur?.state === 'failed' && <span className="muted">{FAILED[cur.failReason ?? 'ai']}</span>}
+        {cur?.state === 'done' && !shown.length && <span className="muted">No new stores found. </span>}
+        {cur?.state === 'done' && cur.unmatched > 0 && <span className="muted">{cur.unmatched} link{cur.unmatched === 1 ? " didn't" : "s didn't"} match this product.</span>}
+      </div>
+      {shown.length > 0 && (
+        <ul className="list" aria-label="Stores found">
+          {shown.map((x) => (
+            <li key={x.id} className="stack-sm" style={{ gap: 4 }}>
+              <div className="row-between" style={{ flexWrap: 'nowrap' }}>
+                <ExtLink url={x.url} className="trunc grow" title={`${x.store} · ${x.url}`}>{x.store}</ExtLink>
+                <span className="mono nowrap">{money(x.priceCents, product.deal.currency)}</span>
+              </div>
+              <div className="row-between small">
+                <div className="row" style={{ gap: 6, minWidth: 0 }}>
+                  <Trunc text={x.retailer} className="dim mono" />
+                  <span className={`badge ${x.inStock ? 'badge-buy' : ''}`}>{x.inStock ? 'in stock' : 'out of stock'}</span>
+                  <span className="badge">{x.matchedOn === 'gtin' ? 'same barcode' : x.matchedOn === 'model' ? 'same model' : 'same name'}</span>
+                </div>
+                <button type="button" className="btn btn-sm" disabled={track.busy} aria-label={`Track ${x.store}`} onClick={() => void track.run(async () => {
+                  await api(`/api/products/${encodeURIComponent(product.id)}/listings`, { method: 'POST', body: { url: x.url } });
+                  await onAdded();
+                }, 'Added. Pricekin is reading the store now.')}>Track</button>
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+      {shown.length > 0 && <span className="hint">Found by AI and checked by Pricekin. Only you see these.</span>}
+      <Note error={start.error ?? track.error} ok={track.ok} />
+      {start.dialog}
+      {track.dialog}
+    </div>
   );
 }
 

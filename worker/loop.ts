@@ -1,7 +1,7 @@
 import { setTimeout as sleep } from 'node:timers/promises';
 import { pool, tx } from '@/lib/db';
 import {
-  JOB_TIMEOUT_MS, LISTING_LEASE_MS, SHUTDOWN_GRACE_MS, WORKER_CONCURRENCY, WORKER_IDLE_MS,
+  JOB_TIMEOUT_MS, JOB_TIMEOUTS_MS, LISTING_LEASE_MS, SHUTDOWN_GRACE_MS, WORKER_CONCURRENCY, WORKER_IDLE_MS,
 } from '@/lib/ingest/caps';
 import { checkListing } from '@/lib/ingest/check';
 import { safeMessage } from '@/lib/ingest/errors';
@@ -22,7 +22,7 @@ export type WorkerOpts = {
   concurrency?: number;
   idleMs?: number;
   graceMs?: number;
-  /** Per-job time box; defaults to JOB_TIMEOUT_MS. */
+  /** Per-job time box; defaults to JOB_TIMEOUTS_MS[kind] ?? JOB_TIMEOUT_MS. */
   jobTimeoutMs?: number;
   /** Listing check; defaults to `checkListing`. */
   check?: (listingId: string, signal: AbortSignal) => Promise<void>;
@@ -162,7 +162,7 @@ export async function runWorker(signal: AbortSignal, o: WorkerOpts = {}): Promis
   const concurrency = o.concurrency ?? WORKER_CONCURRENCY;
   const idleMs = o.idleMs ?? WORKER_IDLE_MS;
   const grace = o.graceMs ?? SHUTDOWN_GRACE_MS;
-  const jobTimeout = o.jobTimeoutMs ?? JOB_TIMEOUT_MS;
+  const jobTimeout = (kind: string) => o.jobTimeoutMs ?? (Object.hasOwn(JOB_TIMEOUTS_MS, kind) ? JOB_TIMEOUTS_MS[kind] : undefined) ?? JOB_TIMEOUT_MS;
   const running = new Set<string>();
   const check = o.check ?? ((id, s) => checkListing(id, s));
 
@@ -193,7 +193,7 @@ export async function runWorker(signal: AbortSignal, o: WorkerOpts = {}): Promis
         claimed++;
         if (job === 'parked') continue;
         const flag = { done: false };
-        start(runJob(job, registry, recurring, signal, flag, jobTimeout, running), async () => {
+        start(runJob(job, registry, recurring, signal, flag, jobTimeout(job.kind), running), async () => {
           if (flag.done) return;
           flag.done = true;
           await pool.query('update jobs set locked_at = null, attempts = greatest(attempts - 1, 0) where id = $1', [job.id]);
