@@ -28,10 +28,14 @@ const UA = 'Pricekin/0.1 (+self-hosted price tracker)';
 const MAX_REDIRECTS = 3;
 const TIMEOUT_MS = 5_000;
 const MAX_TIMEOUT_MS = 10_000;
+// v0.31: a Claude web-search turn runs for minutes, so the AI host alone may wait longer.
+const AI_MAX_TIMEOUT_MS = 180_000;
 const MAX_BYTES = 2 * 1024 * 1024;
 const NEVER_HEADERS = new Set(['cookie', 'proxy-authorization', 'host', 'user-agent']);
 const CRED_HEADERS = new Set(['authorization', 'x-api-key', 'crypto-key', 'x-subscription-token']);
-// S1b: the only hosts that may receive caller credentials (https, default port): N1 push services.
+// S1b: the only hosts that may receive caller credentials (https, default port): N1 push services, and (v0.31) the
+// Anthropic API, which gets `x-api-key` only.
+const AI_HOST = 'api.anthropic.com';
 const PUSH_HOSTS = new Set(['fcm.googleapis.com', 'updates.push.services.mozilla.com']);
 const PUSH_SUFFIXES = ['.push.apple.com', '.notify.windows.com'];
 const REDIRECTS = new Set([301, 302, 303, 307, 308]);
@@ -186,7 +190,7 @@ export function isPushHost(url: string | URL): boolean {
 
 /**
  * S1b: which caller credential headers may go to this hop. N1 push hosts get only `authorization: vapid …`
- * and `crypto-key`; anything else (v0.28: AI hosts are gone), or any cross-origin hop, gets none.
+ * and `crypto-key`; `api.anthropic.com` (v0.31) gets only `x-api-key`; anything else, or any cross-origin hop, gets none.
  * @param hop the URL about to be requested
  * @param first the caller's original URL
  * @param creds lower-cased credential headers the caller supplied
@@ -194,7 +198,9 @@ export function isPushHost(url: string | URL): boolean {
 export function credentialsFor(hop: URL, first: URL, creds: Record<string, string>): Record<string, string> {
   const out: Record<string, string> = {};
   if (hop.origin !== first.origin || hop.protocol !== 'https:' || hop.port !== '') return out;
-  if (isPushHost(hop)) {
+  if (hop.hostname === AI_HOST) {
+    if (creds['x-api-key'] !== undefined) out['x-api-key'] = creds['x-api-key'];
+  } else if (isPushHost(hop)) {
     if (creds.authorization !== undefined && /^vapid /i.test(creds.authorization)) out.authorization = creds.authorization;
     if (creds['crypto-key'] !== undefined) out['crypto-key'] = creds['crypto-key'];
   }
@@ -207,7 +213,9 @@ function build(dispatcher: Dispatcher, policy: Policy, defaultTimeoutMs: number,
   return async (url, opts = {}) => {
     const max = opts.maxBytes ?? MAX_BYTES;
     if (!Number.isSafeInteger(max) || max < 0) throw new SafeFetchError('bad_option', 'invalid maxBytes');
-    const timeoutMs = Math.min(opts.timeoutMs ?? defaultTimeoutMs, MAX_TIMEOUT_MS);
+    const first = vetUrl(url, undefined, policy);
+    const cap = first.hostname === AI_HOST && first.protocol === 'https:' && first.port === '' ? AI_MAX_TIMEOUT_MS : MAX_TIMEOUT_MS;
+    const timeoutMs = Math.min(opts.timeoutMs ?? defaultTimeoutMs, cap);
     if (!(timeoutMs > 0)) throw new SafeFetchError('bad_option', 'invalid timeoutMs');
     const base: Record<string, string> = { 'user-agent': UA };
     const creds: Record<string, string> = {};
@@ -220,7 +228,6 @@ function build(dispatcher: Dispatcher, policy: Policy, defaultTimeoutMs: number,
     if (Object.keys(creds).length && opts.redirect !== 'error') {
       throw new SafeFetchError('bad_option', "credential headers require redirect:'error'");
     }
-    const first = vetUrl(url, undefined, policy);
     const headersFor = (u: URL) => ({ ...base, ...credentialsFor(u, first, creds) });
 
     const ac = new AbortController();
@@ -293,10 +300,10 @@ const agent = vettedAgent(isGlobalUnicast);
 /**
  * The only outbound HTTP for user-influenced URLs and API calls (S1/S1b): vetted-address undici Agent,
  * http(s) on the scheme-default port, manual redirects (≤3, each re-vetted, never https→http) or
- * `redirect:'error'` (any 3xx rejects), one budget across all hops (`timeoutMs`, default 5 s, cap 10 s,
- * merged with `opts.signal`), fixed UA, no proxy env. Cookie/proxy-auth/host headers are always dropped;
+ * `redirect:'error'` (any 3xx rejects), one budget across all hops (`timeoutMs`, default 5 s, cap 10 s; 180 s for
+ * `https://api.anthropic.com`, v0.31; merged with `opts.signal`), fixed UA, no proxy env. Cookie/proxy-auth/host headers are always dropped;
  * credential headers (`authorization`, `x-api-key`, `crypto-key`) require `redirect:'error'` (else
- * rejected) and are sent only per `credentialsFor`: VAPID auth to N1 push hosts (S1b/v0.8);
+ * rejected) and are sent only per `credentialsFor`: VAPID auth to N1 push hosts (S1b/v0.8), `x-api-key` to the Anthropic API (v0.31);
  * silently dropped for any other host. Web push can therefore deliver through safeFetch directly. The returned Response is fully buffered: at most
  * `opts.maxBytes` (default 2 MB) of decoded body, `content-encoding`/`content-length` removed.
  * @throws UnsafeTargetError for a refused target; SafeFetchError for every other failure

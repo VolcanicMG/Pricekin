@@ -163,15 +163,16 @@ describe('write-only secrets (C4-C5)', () => {
     log.mockRestore();
   });
 
-  it('rejects empty, oversized and unknown secrets; no env fallback (v0.28: ai_key and AI_API_KEY are gone)', async () => {
+  it('rejects empty, oversized and unknown secrets; no env fallback (v0.31: ai_key is back, AI_API_KEY is not)', async () => {
     await expect(setSecret('vapid_private_key', '', null)).rejects.toMatchObject({ code: 'bad_request' });
     await expect(setSecret('vapid_private_key', 'x'.repeat(8193), null)).rejects.toMatchObject({ code: 'bad_request' });
     // Untrusted names can still arrive; dropped names (v0.8, v0.28) must be refused.
-    for (const dropped of ['bestbuy_api_key', 'ebay_client_id', 'ebay_client_secret', 'ai_key']) {
+    for (const dropped of ['bestbuy_api_key', 'ebay_client_id', 'ebay_client_secret', 'brave_key']) {
       await expect(setSecret(dropped as unknown as SecretName, 'x', null)).rejects.toMatchObject({ code: 'bad_request' });
     }
+    await query("delete from app_secrets where name = 'ai_key'");
     process.env.AI_API_KEY = 'env-ai-value';
-    expect(await getSecret('ai_key' as unknown as SecretName)).toBeNull();
+    expect(await getSecret('ai_key')).toBeNull();
     delete process.env.AI_API_KEY;
     await expect(setSecret('nope' as never, 'x', null)).rejects.toThrow();
   });

@@ -8,6 +8,12 @@ export const TRACK_LIMIT_MESSAGE = `You're tracking ${MAX_TRACKED_PER_USER} item
 export const MAX_NEW_LISTINGS_PER_USER_DAY = 50;
 /** v0.30: item-form link previews one user may ask for per day (each is one page read). */
 export const MAX_PREVIEWS_PER_USER_DAY = 100;
+/** v0.31 "Find other stores": links one AI lookup may suggest (each is one page read), and how long a lookup is kept. */
+export const MAX_AI_CANDIDATES = 8;
+export const STORE_SEARCH_TTL_DAYS = 7;
+/** v0.31: the whole Claude turn (pause_turn resumes included), then the job's own time box (turn + page reads). */
+export const AI_TURN_MS = 180_000;
+export const AI_FIND_JOB_TIMEOUT_MS = 240_000;
 /** Global cap on listings that have at least one tracker. */
 export const MAX_LISTINGS_GLOBAL = 5000;
 
@@ -36,5 +42,7 @@ export const LISTING_LEASE_MS = 10 * 60_000;
 export const WORKER_CONCURRENCY = 4;
 export const WORKER_IDLE_MS = 2000;
 export const JOB_TIMEOUT_MS = 60_000;
+/** Job kinds with a longer time box than JOB_TIMEOUT_MS. */
+export const JOB_TIMEOUTS_MS: Readonly<Record<string, number>> = { 'catalog.ai_find_stores': AI_FIND_JOB_TIMEOUT_MS };
 export const SHUTDOWN_GRACE_MS = 10_000;
 

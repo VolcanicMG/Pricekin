@@ -116,10 +116,13 @@ describe('credentialsFor / isPushHost (S1b, v0.8 N1)', () => {
   const vapid = { authorization: 'vapid t=jwt, k=pub', 'crypto-key': 'p256ecdsa=x', 'x-api-key': 'k' };
   const for1 = (s: string, c: Record<string, string>) => credentialsFor(u(s), u(s), c);
 
-  it.each(['https://api.anthropic.com/v1/messages', 'https://api.openai.com/v1/responses'])(
-    'v0.28: former AI host %s gets no credentials', (s) => {
-      expect(for1(s, all)).toEqual({});
-    });
+  it('v0.31: api.anthropic.com gets x-api-key only; api.openai.com (v0.28) gets nothing', () => {
+    expect(for1('https://api.anthropic.com/v1/messages', all)).toEqual({ 'x-api-key': 'k' });
+    expect(for1('https://api.anthropic.com/v1/messages', vapid)).toEqual({ 'x-api-key': 'k' });
+    expect(for1('https://api.openai.com/v1/responses', all)).toEqual({});
+    // a hop off the Anthropic origin loses it
+    expect(credentialsFor(u('https://example.com/x'), u('https://api.anthropic.com/v1/messages'), all)).toEqual({});
+  });
 
   it.each(['https://fcm.googleapis.com/fcm/send/abc', 'https://updates.push.services.mozilla.com/wpush/v2/x',
     'https://web.push.apple.com/QK', 'https://wns2-by3p.notify.windows.com/w/?token=x'])(
@@ -136,7 +139,7 @@ describe('credentialsFor / isPushHost (S1b, v0.8 N1)', () => {
 
   it.each(['http://api.anthropic.com/', 'https://api.anthropic.com.evil.test/', 'https://evil.api.openai.com/',
     'https://anthropic.com/', 'https://example.com/', 'https://api.openai.com:8443/', 'https://api.bestbuy.com/v1/x',
-    'https://api.ebay.com/buy', 'http://fcm.googleapis.com/', 'https://fcm.googleapis.com:8443/',
+    'https://api.ebay.com/buy', 'https://api.anthropic.com:8443/', 'https://x.api.anthropic.com/', 'http://fcm.googleapis.com/', 'https://fcm.googleapis.com:8443/',
     'https://evilpush.apple.com.attacker.tld/', 'https://evilpush.apple.com/', 'https://push.apple.com/',
     'https://x.notify.windows.com.attacker.tld/', 'https://notify.windows.com/'])('%s gets no credentials', (s) => {
     expect(for1(s, all)).toEqual({});

@@ -158,7 +158,8 @@ p { margin: 0 0 0.75em; }
 .link-details { gap: 8px; flex-wrap: wrap; padding: 8px 10px; border: 1px dashed var(--line-2); border-radius: var(--r); font-size: 13px; }
 .link-details-note { margin: 0; }
 /* v0.30 product page: Add another store + Find it at */
-.add-store, .find-at { margin-top: 12px; }
+.add-store, .find-at, .find-stores { margin-top: 12px; }
+.find-stores .row > .trunc { flex: 0 1 auto; }
 .add-store .inline-form { align-items: flex-end; }
 .add-store .field { flex: 1 1 220px; min-width: 0; margin: 0; }
 .find-at a { overflow-wrap: anywhere; }

@@ -1,4 +1,4 @@
-import type { AdminUserRow, AuditRow, InviteRow, Me, MySession, SetupStatus } from '@/lib/types';
+import type { AdminUserRow, AiAdminView, AiStoreSearchConfig, AuditRow, InviteRow, Me, MySession, SetupStatus } from '@/lib/types';
 import { ApiFailure } from '../api';
 import { LONG, type FixtureRoute } from './types';
 
@@ -6,6 +6,8 @@ const day = (n: number) => new Date(Date.now() + n * 86400e3).toISOString();
 const admin = { id: 'u1', displayName: 'Ada Admin' };
 
 const me: Me = { id: 'u1', email: LONG.email, displayName: LONG.name, role: 'admin', tz: 'America/New_York', totpEnabled: true, totpPending: false, totpRequired: false, stepUpAt: null, createdAt: day(-90), birthday: '02-29', birthdayShared: true };
+
+let ai: AiAdminView = { enabled: false, model: 'claude-opus-5-5', country: 'US', perUserDay: 10, perInstanceDay: 50, keySet: false, usedToday: 3 };
 
 const sessions: MySession[] = [
   { id: 's1', current: true, createdAt: day(-2), lastSeenAt: day(0), expiresAt: day(28), ipPrefix: '203.0.113.0/32', ua: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36' },
@@ -53,6 +55,11 @@ let vapidPublicKey: string | null = 'BEl62iUYgUivxIkv69yViEuiBIa-Ib9-SkvMeAtA3LF
 let pushOn = true;
 
 export const routes: FixtureRoute[] = [
+  { method: 'GET', path: /^\/api\/admin\/ai$/, handle: (): AiAdminView => ai },
+  { method: 'PUT', path: /^\/api\/admin\/ai$/, handle: ({ body }) => (ai = { ...ai, ...(body as AiStoreSearchConfig) }) },
+  { method: 'PUT', path: /^\/api\/admin\/ai\/key$/, handle: () => void (ai = { ...ai, keySet: true }) },
+  { method: 'DELETE', path: /^\/api\/admin\/ai\/key$/, handle: () => void (ai = { ...ai, keySet: false }) },
+  { method: 'POST', path: /^\/api\/admin\/ai\/test$/, handle: () => (ai.keySet ? { ok: true } : { ok: false, error: 'not_configured' }) },
   { method: 'GET', path: /^\/api\/admin\/push$/, handle: () => ({ enabled: pushOn, vapidPublicKey }) },
   { method: 'POST', path: /^\/api\/admin\/push$/, handle: () => ({ enabled: (pushOn = true), vapidPublicKey: (vapidPublicKey ??= `BK${Date.now()}`) }) },
   { method: 'POST', path: /^\/api\/admin\/push\/rotate$/, handle: () => ({ enabled: (pushOn = true), vapidPublicKey: (vapidPublicKey = `BK${Date.now()}`) }) },

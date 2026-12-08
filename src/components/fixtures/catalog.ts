@@ -1,7 +1,7 @@
 import { ApiFailure } from '../api';
 import type { MyListingRow, PriceHistory } from '@/lib/types';
 import { LONG, type FixtureRoute } from './types';
-import type { DealStats, ManualEntry, ManualEntryPage, ManualPrice, ProductPage, Watch } from '@/lib/types';
+import type { DealStats, FindStoresStatus, ManualEntry, ManualEntryPage, ManualPrice, ProductPage, StoreSearch, Watch } from '@/lib/types';
 
 const DAY = 86_400_000;
 const NOW = Date.now();
@@ -175,7 +175,33 @@ function product(id: string): ProductPage {
   return p;
 }
 
+// v0.31 "Find other stores": one finished look-up with the longest real store name and URL (overflow check)
+let storeSearch: StoreSearch | null = null;
+const finishedSearch = (): StoreSearch => ({
+  id: 'ss1', state: 'done', found: 4, checked: 4, unmatched: 2, failReason: null,
+  suggestions: [
+    { id: 'sg1', url: LONG.url, store: LONG.store, retailer: 'example-retailer-with-a-very-long-domain-name.com', priceCents: 32999, inStock: true, matchedOn: 'gtin' },
+    { id: 'sg2', url: 'https://www.target.com/p/sony-wh-1000xm6/-/A-90000001', store: 'Target', retailer: 'target.com', priceCents: 34999, inStock: false, matchedOn: 'title' },
+  ],
+});
 export const routes: FixtureRoute[] = [
+  {
+    method: 'GET', path: /^\/api\/products\/(?<id>[^/]+)\/find-stores$/,
+    handle: (): FindStoresStatus => ({ enabled: true, remainingToday: 9, latest: storeSearch }),
+  },
+  { method: 'POST', path: /^\/api\/products\/(?<id>[^/]+)\/find-stores$/, handle: () => ((storeSearch = { ...finishedSearch(), state: 'searching', found: 0, checked: 0, unmatched: 0, suggestions: [] }), { id: 'ss1' }) },
+  {
+    method: 'GET', path: /^\/api\/products\/(?<id>[^/]+)\/find-stores\/(?<sid>[^/]+)$/,
+    // each poll moves the fake look-up along: searching → checking → done
+    handle: (): StoreSearch => {
+      if (!storeSearch) throw new ApiFailure('not_found', 'Not found.', 404);
+      if (storeSearch.state === 'searching') storeSearch = { ...storeSearch, state: 'checking', found: 4, checked: 1 };
+      else if (storeSearch.state === 'checking') storeSearch = finishedSearch();
+      return storeSearch;
+    },
+  },
+  { method: 'DELETE', path: /^\/api\/products\/(?<id>[^/]+)\/find-stores\/(?<sid>[^/]+)$/, handle: () => void (storeSearch = null) },
+  { method: 'POST', path: /^\/api\/products\/(?<id>[^/]+)\/listings$/, handle: () => ({ listingId: 'l99' }) },
   { method: 'GET', path: /^\/api\/products\/(?<id>[^/]+)$/, handle: ({ params }) => product(params.id!) },
   {
     method: 'GET', path: /^\/api\/products\/(?<id>[^/]+)\/history$/,

@@ -33,6 +33,7 @@ export function imageJob(fetch: ImageFetch): JobHandler {
 export const jobs: JobHandlers = {
   'catalog.image_sweep': async (_payload, signal) => {
     await (await import('./preview')).sweepPreviews();
+    await (await import('./findStores')).sweepStoreSearches();
     await sweepOrphanImages({ signal });
   },
   // v0.30: one fresh read of a pasted link for the item form (readPreview serves the result)
@@ -41,6 +42,13 @@ export const jobs: JobHandlers = {
     if (typeof id !== 'string' || !UUID.test(id)) throw new Error('catalog.preview: bad payload');
     const [{ runPreview }, { ingestDeps, politeImageFetch }] = await Promise.all([import('./preview'), import('./deps')]);
     await runPreview(id, signal, { extract: ingestDeps.extract, imageFetch: politeImageFetch });
+  },
+  // v0.31: one AI "Find other stores" lookup (Claude web search, then Pricekin reads and matches each link)
+  'catalog.ai_find_stores': async (payload, signal) => {
+    const id = (payload as { searchId?: unknown } | null)?.searchId;
+    if (typeof id !== 'string' || !UUID.test(id)) throw new Error('catalog.ai_find_stores: bad payload');
+    const [{ runStoreSearch }, { ingestDeps }, { callClaude }] = await Promise.all([import('./findStores'), import('./deps'), import('@/lib/ai/claude')]);
+    await runStoreSearch(id, signal, { claude: callClaude, extract: ingestDeps.extract });
   },
   'catalog.image': async (payload, signal) => {
     const { politeImageFetch } = await import('./deps');
