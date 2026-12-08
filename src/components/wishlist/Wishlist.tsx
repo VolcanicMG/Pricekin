@@ -1,6 +1,6 @@
 'use client';
 import Link from 'next/link';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { Group, ItemType, Notification as Notif, Occasion, OwnerItem } from '@/lib/types';
 import { api, ApiFailure, money, toCents, useApi } from '../api';
 import { ConfirmButton, Field, Note, useAction } from '../forms';
@@ -8,6 +8,7 @@ import { CheckReason } from '../catalog/CheckReason';
 import { AmazonNote, Empty, ExtLink, Loading, Panel, ProductImage, Spinner, Trunc, VerdictBadge } from '../ui';
 import { TypeOptions, typeLabel } from './ItemTypeField';
 import { useLinkDetails } from './LinkDetails';
+import { takeShare, type Shared } from './share';
 import { usePricePoll } from '../usePricePoll';
 import { day, estimateText, groupBy, itemDomId, today, useJumpToItem } from './util';
 
@@ -35,6 +36,10 @@ export function Wishlist({ jumpTo = null }: { jumpTo?: string | null }) {
     void occasions.reload();
   };
   useJumpToItem(jumpTo, !!items.data && !!occasions.data);
+  // a share from the phone (/share) waits in this tab's storage; read once after mount (no SSR storage)
+  const [shared, setShared] = useState<Shared | null>(null);
+  // eslint-disable-next-line react-hooks/set-state-in-effect -- sessionStorage exists only after hydration
+  useEffect(() => setShared(takeShare()), []);
   const polling = usePricePoll(all.filter((i) => i.priceCheck?.state === 'pending').map((i) => i.id).join(','), items.reload);
 
   return (
@@ -68,7 +73,7 @@ export function Wishlist({ jumpTo = null }: { jumpTo?: string | null }) {
         </div>
         <div className="stack">
           <Panel title="Add an item" focal>
-            <ItemForm ctx={ctx} onSaved={reload} />
+            <ItemForm ctx={ctx} onSaved={reload} shared={shared} />
           </Panel>
           <OccasionsPanel occ={ctx.occ} error={occasions.error} onChange={reload} />
         </div>
@@ -174,7 +179,7 @@ function manualPriceChange(item: OwnerItem | undefined, amount: string, store: s
 }
 
 /** Add (no `item`) or edit form. No gift type: givers choose solo or group (v0.12). The occasion and its date are set here. */
-function ItemForm({ item, ctx, onSaved, onCancel }: { item?: OwnerItem; ctx: Ctx; onSaved: (saved: OwnerItem) => void; onCancel?: () => void }) {
+function ItemForm({ item, ctx, onSaved, onCancel, shared = null }: { item?: OwnerItem; ctx: Ctx; onSaved: (saved: OwnerItem) => void; onCancel?: () => void; shared?: Shared | null }) {
   const { run, busy, error, ok, dialog } = useAction();
   const [picked, setPicked] = useState<string[]>(item?.groupIds ?? []);
   const [occId, setOccId] = useState(item?.occasionId ?? '');
@@ -183,6 +188,11 @@ function ItemForm({ item, ctx, onSaved, onCancel }: { item?: OwnerItem; ctx: Ctx
   const current = ctx.occ.find((o) => o.id === occId);
   const formRef = useRef<HTMLFormElement>(null);
   const link = useLinkDetails(formRef, item?.url ?? '');
+  const { prefill } = link;
+  useEffect(() => {
+    if (shared) prefill(shared.title, shared.url);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once per share; `prefill` is recreated every render
+  }, [shared]);
 
   return (
     <form
@@ -225,6 +235,7 @@ function ItemForm({ item, ctx, onSaved, onCancel }: { item?: OwnerItem; ctx: Ctx
         onSaved(saved);
       }}
     >
+      {shared && !shared.url && <p className="small muted" role="status">No link in what you shared, so it went into the title.</p>}
       <Field id={`${p}-title`} label="Title" name="title" required maxLength={300} defaultValue={item?.title} />
       <Field id={`${p}-url`} label="Link (optional)" name="url" type="url" inputMode="url" placeholder="https://" defaultValue={item?.url ?? ''} hint="Affiliate and tracking tags are stripped." {...link.urlProps} />
       {link.panel}

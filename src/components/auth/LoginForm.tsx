@@ -2,6 +2,7 @@
 import { useState } from 'react';
 import { api, ApiFailure, errorText } from '../api';
 import { Field } from '../forms';
+import { hasShare } from '../wishlist/share';
 
 /** Login-specific error text: pending/locked/bad-credentials get their own words. */
 function loginError(e: unknown): string {
@@ -29,8 +30,8 @@ export function LoginForm() {
     try {
       if (recovery) await api('/api/auth/recovery', { method: 'POST', body: { email: f.email, password: f.password, recoveryCode: f.recoveryCode?.trim() } });
       else await api('/api/auth/login', { method: 'POST', body: { email: f.email, password: f.password, ...(f.code ? { code: f.code.trim() } : {}) } });
-      // eslint-disable-next-line @next/next/no-location-assign-relative-destination -- hard nav loads the new session
-      location.assign('/tracking');
+      // hard nav loads the new session
+      location.assign(hasShare() ? '/gifts?view=mine' : '/tracking');
     } catch (err) {
       if (err instanceof ApiFailure && err.code === ('totp_code_required' as string)) setShowCode(true);
       setError(loginError(err));

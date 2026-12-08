@@ -160,6 +160,20 @@ export function useLinkDetails(formRef: RefObject<HTMLFormElement | null>, initi
       onBlur: (e: React.FocusEvent<HTMLInputElement>) => consider(e.currentTarget.value),
     },
     panel,
+    /** A share from the phone: fill empty Title/Link, then make the usual fill-in offer for the link. */
+    prefill: (title: string, url: string | null) => {
+      const form = formRef.current;
+      const put = (name: string, v: string) => {
+        const el = field(form, name);
+        if (el && v && !el.value.trim()) el.value = v.slice(0, el.maxLength > 0 ? el.maxLength : undefined);
+      };
+      put('title', title);
+      if (url) {
+        put('url', url);
+        consider(url);
+      }
+      form?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+    },
     /** After the add form saves and clears. */
     reset: () => {
       abort.current?.abort();
