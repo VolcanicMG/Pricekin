@@ -632,3 +632,6 @@ section > h3.wl-title, .member-sec > summary > h3.wl-title { color: var(--pine-t
   .side { padding: calc(12px + env(safe-area-inset-top)) 8px calc(10px + env(safe-area-inset-bottom)) calc(8px + env(safe-area-inset-left)); width: min(300px, 86vw); }
   .page, .page-narrow { padding-left: max(12px, env(safe-area-inset-left)); padding-right: max(12px, env(safe-area-inset-right)); padding-bottom: calc(48px + env(safe-area-inset-bottom)); }
 }
+
+/* v0.31 phone how-to under Add an item: the text takes the line, Got it wraps below on narrow screens */
+.pk-share-tip > .grow { flex-basis: 16rem; }

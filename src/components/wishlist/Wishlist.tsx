@@ -9,6 +9,7 @@ import { AmazonNote, Empty, ExtLink, Loading, Panel, ProductImage, Spinner, Trun
 import { TypeOptions, typeLabel } from './ItemTypeField';
 import { useLinkDetails } from './LinkDetails';
 import { takeShare, type Shared } from './share';
+import { ShareTip } from './ShareTip';
 import { usePricePoll } from '../usePricePoll';
 import { day, estimateText, groupBy, itemDomId, today, useJumpToItem } from './util';
 
@@ -73,6 +74,7 @@ export function Wishlist({ jumpTo = null }: { jumpTo?: string | null }) {
         </div>
         <div className="stack">
           <Panel title="Add an item" focal>
+            <ShareTip />
             <ItemForm ctx={ctx} onSaved={reload} shared={shared} />
           </Panel>
           <OccasionsPanel occ={ctx.occ} error={occasions.error} onChange={reload} />
