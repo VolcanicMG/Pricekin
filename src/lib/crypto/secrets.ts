@@ -14,8 +14,8 @@ const TAG = 16;
 const HEAD = 2 + IV + TAG;
 const MAX_SECRET = 8192;
 
-// Live secret names. v0.28: AI removed, so no env fallbacks remain (C6); the VAPID key is generated server-side.
-const NAMES: readonly SecretName[] = ['vapid_private_key'];
+// Live secret names. No env fallbacks (C6); the VAPID key is generated server-side; v0.31 `ai_key` is admin-entered.
+const NAMES: readonly SecretName[] = ['vapid_private_key', 'ai_key'];
 
 type Key = { id: number; aes: Buffer; mac: Buffer };
 let ring: Key[] | null = null;

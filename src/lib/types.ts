@@ -62,8 +62,15 @@ export type RouteHandler<A extends AuthLevel = AuthLevel> = (req: Request, ctx: 
 
 // ───────────── platform ─────────────
 
-/** Names in `app_secrets` (C1-C5); AAD = the name. v0.28: `ai_key` removed with AI. */
-export type SecretName = 'vapid_private_key';
+/** Names in `app_secrets` (C1-C5); AAD = the name. v0.28: `ai_key` removed with AI; v0.31: back for "Find other stores" (no env fallback). */
+export type SecretName = 'vapid_private_key' | 'ai_key';
+
+/** v0.31 models an admin can pick for AI store search. */
+export type AiModel = 'claude-opus-5-5' | 'claude-sonnet-5-5' | 'claude-haiku-5-5';
+/** v0.31 `app_settings.ai_store_search` (GET/PUT /api/admin/ai). Off by default. */
+export type AiStoreSearchConfig = { enabled: boolean; model: AiModel; country: string; perUserDay: number; perInstanceDay: number };
+/** v0.31 GET /api/admin/ai: the config, whether `ai_key` is set (never its value), and today's lookups. */
+export type AiAdminView = AiStoreSearchConfig & { keySet: boolean; usedToday: number };
 
 /**
  * One audit_log row to write (H11). The action namespace excludes grabs and reveals by type (A8).
@@ -196,6 +203,21 @@ export type LinkPreview =
   | { state: 'pending'; store: string | null }
   | { state: 'failed'; store: string | null; failReason: FailReason | null }
   | { state: 'ready'; store: string | null; title: string; imageId: string | null; imagePending: boolean; category: string | null; priceCents: number | null; inStock: boolean | null };
+/** v0.31 one link Pricekin read and matched to the product ("Find other stores"). Plain data only (S3). */
+export type StoreSuggestion = { id: string; url: string; store: string; retailer: string; priceCents: number; inStock: boolean; matchedOn: 'gtin' | 'model' | 'title' };
+/** v0.31 `GET /api/products/:id/find-stores/:searchId`: one AI store lookup, visible to its requester only. */
+export type StoreSearch = {
+  id: string;
+  state: 'pending' | 'searching' | 'checking' | 'done' | 'failed' | 'cancelled';
+  /** Links the AI found that Pricekin is reading / has read / that didn't match (fetch failed, no price, other product). */
+  found: number;
+  checked: number;
+  unmatched: number;
+  failReason: 'ai' | 'search' | 'refused' | 'interrupted' | null;
+  suggestions: StoreSuggestion[];
+};
+/** v0.31 `GET /api/products/:id/find-stores`: whether the button shows, lookups left today, and the caller's latest lookup here. */
+export type FindStoresStatus = { enabled: boolean; remainingToday: number; latest: StoreSearch | null };
 /** v0.20 `listings.fail_reason`: why the last page check failed (null after a success). */
 export type FailReason = 'blocked' | 'robots' | 'no_product' | 'too_large' | 'redirect' | 'not_found' | 'network' | 'http' | 'amazon';
 
@@ -480,7 +502,7 @@ export type SafeFetch = (
     method?: 'GET' | 'HEAD' | 'POST'; body?: Uint8Array | string; headers?: Record<string, string>; maxBytes?: number; signal?: AbortSignal;
     /** 'manual' (default): ≤3 re-validated hops. 'error': any 3xx rejects (AI + API adapters, S1b). */
     redirect?: 'manual' | 'error';
-    /** Total budget, default 5000, capped at 10000 (AI uses 10000). */
+    /** Total budget, default 5000, capped at 10000 (v0.31: 180000 for https://api.anthropic.com). */
     timeoutMs?: number;
   },
 ) => Promise<Response>;
